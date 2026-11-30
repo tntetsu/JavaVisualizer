@@ -19,6 +19,8 @@
 
 **現在のステータス**: Phase 0〜4 が終わり、2026-11-26 に公開した（https://tntetsu.github.io/JavaVisualizer/ 、リポジトリ `tntetsu/JavaVisualizer` も公開）。**Phase 5（対象の拡大）も済んだ**（2026-11-26、`docs/phase5-report.md`）：`ArrayList` など（ADR-007）、インターフェース・`enum`・`switch` 式など（ADR-008）、`HashMap`・`HashSet` など（ADR-009）、ラムダ式・メソッド参照（ADR-010）、ストリーム・`Optional`（ADR-011）、サンプル 30 本、マニュアル・README の更新。2026-11-26 に Phase 5 の機能も公開した。**公開（デプロイ）はワークフローの手動の実行（workflow_dispatch）で行い、main への push ではテストとビルドだけ**。公開版を変える操作（手動の実行）は、実行する前に確認を取る。
 
+**次の作業（2026-11-30 に計画）**: CppVisualizer と同じ成熟度にするため、ハーネス・コンテキストの層を仕組みにする。計画は [docs/harness-plan.md](docs/harness-plan.md)。
+
 ## 関連リポジトリ
 
 | リポジトリ | 役割 | JavaVisualizer との関係 |

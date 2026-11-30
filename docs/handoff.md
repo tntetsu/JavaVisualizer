@@ -6,15 +6,15 @@
 
 ### 今の状態
 
-- [harness-plan.md](harness-plan.md) の段階 A〜D と 3.5 節を行い、利用者の確認を取って push した（`4ac7a91` まで）。結果は計画書の 6 節、記録は [harness/README.md](harness/README.md)（HAR-001〜005）
+- [harness-plan.md](harness-plan.md) の段階 A〜D と 3.5 節を行い、利用者の確認を取って push した（`12af2b5` まで。CI は通った）。結果は計画書の 6 節、記録は [harness/README.md](harness/README.md)（HAR-001〜005）
 - ゲート：全テスト 510 件・`coverage:check`・`test:dom`（30 本・2130 件が同じ）・わざと壊す確認（mutation、39 通り）を通し、印がそろっている
 - 画面のタグを `multilang-2026.11.30.2` に上げた（CI と CLAUDE.md）。`capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で Java の表示が変わらないことを確かめた
-- `4ac7a91` の push で CI が失敗した（Chromium がない・`tests/.cache/` を探した。HAR-006）。直したコミットを push し、CI が通るかを確かめる
+- `4ac7a91` の push で CI が失敗した（Chromium がない・ubuntu-26.04・`tests/.cache/` を探した。HAR-006）。3 回直して、`12af2b5` で CI が通った
 - 本物の Java の結果を `tests/.cache/` に残すようにした（HAR-004）。全テストは 2 回目から十数秒
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb` で、push していないものを確かめる。push は利用者に確認を取ってから。push したら CI（タグを上げたので、兄弟リポジトリの取得から）が通るかを見る
+1. `git status -sb` で、push していないものを確かめる（このセッションの最後の引継ぎのコミットは push していない）。push は利用者に確認を取ってから
 2. 利用者の依頼で、agentic-coding-notes の 07 章に 2.2 節を書き、台帳に XR-011（CppVisualizer の取り込みの読み込み待ち）を足して、向こうでコミットした（`4562299`。push はしていない）。台帳の一覧（README.md）と XR-010 は別のセッションの作業中の変更なので、コミットしていない
 3. 台帳の XR-010（ポートの衝突）：このリポジトリの側は済み（Cpp-HAR-023 を写し、配信のサーバーを立てる 5 か所を `scripts/lib/serve-free.mjs` にした）。XR-010 のファイルは別のセッションのコミット前のものなので、書き換えていない。PyVisualizer の側が残る
 4. CppVisualizer に HAR が増えたら、読んで要るものを写し、[harness/README.md](harness/README.md) の印を上げる（`tests/docs.test.js` が知らせる）

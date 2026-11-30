@@ -80,4 +80,4 @@ exprStmt:   ['ExpressionStatement'],
 
 - いずれも JS 版・Python 版のトレースには影響しない（Java の評価器だけが記録する）
 - 新しいノード型を足したら、変数の状態の比較（`tests/tools/state-changes.js`）のチェックポイントも確かめる。Java の比較は「行が変わった最初のイベント」をチェックポイントにしているので、文の一覧を持たない（JDI の行単位のステップに合わせた）
-- 画面が AST の形に頼っている所のうち、Java で合わなかったもの（制御フローのビューがクラスの中のメソッドを拾わない、置換のビューが呼び出し先の式の値で判定する、式評価のビューが宣言を `let`・`const` の正規表現で探す）は Phase 1 で直した。制御フローと式評価は画面の側（JSVisualizer の ADR-055 追記。言語プロファイルの `controlFlow: { classMethods: true, switchCases: true }`）、置換はエンジンの側（上の表の「呼び出し先のイベント」）
+- 画面が AST の形に頼っている所のうち、Java で合わなかったもの（制御フローのビューがクラスの中のメソッドを拾わない、置換のビューが呼び出し先の式の値で判定する、式評価のビューが宣言を `let`・`const` の正規表現で探す）は Phase 1 で直した。制御フローと式評価は画面の側（JSVisualizer の ADR-055 追記。言語プロファイルの `controlFlow: { classMethods: true, switchCases: true }`）、置換はエンジンの側（上の表の「呼び出し先のイベント」）。済み

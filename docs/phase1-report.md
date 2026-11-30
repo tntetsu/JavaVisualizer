@@ -39,7 +39,7 @@
 - 制御フローの `switch` の `case` の回数（×N）は、その `case` に**当てはまった**回数（Java のエンジンは当てはまった `case` だけを記録する）。試した回数ではない
 - メモリのビューで、オブジェクトの `String` のフィールドも矢印になり、オブジェクトの多い題材では矢印が増える。授業で見にくければ、フィールドの `String` だけはその場に書く選択肢を考える
 - 呼び出しツリーの `main({})`（引数 `args` が毎回出る）は、そのままにした
-- タグ：JSVisualizer の作業ブランチに `multilang-2026.11.26` を付けた（JSInterpreter は `multilang-core-2026.11.25.2` のまま）。JavaVisualizer の CI（Phase 4）はこれらを参照する
+- タグ：JSVisualizer の作業ブランチに `multilang-2026.11.26` を付けた（JSInterpreter は `multilang-core-2026.11.25.2` のまま）。JavaVisualizer の CI（Phase 4）はこれらを参照する（済み）
 
 ## 6. 再現方法
 

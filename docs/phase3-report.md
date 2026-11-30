@@ -40,4 +40,4 @@
 
 - `switch`（文字列）と拡張 `for` の `NullPointerException` は、本物ではコンパイラが作った変数の名前（`"<local7>"`）になるので、実際の式の名前を書いている（本物と違う）
 - プログラムの中で `catch` した `NullPointerException` の `getMessage()` も詳しい文面を返す。`java Main.java`（`-g` なし）で実行した本物とは、変数名の部分が違う（`"<local1>"`）。比較テストは、`NullPointerException` のクラスだけを比べている
-- マニュアル（日本語・英語）、サンプル（JS 版の 21 本に対応）、デプロイの準備は Phase 4
+- マニュアル（日本語・英語）、サンプル（JS 版の 21 本に対応）、デプロイの準備は Phase 4（このリポジトリで直す。済み）

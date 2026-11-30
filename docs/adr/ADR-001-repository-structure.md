@@ -27,5 +27,5 @@ PyVisualizer と同じ形にする。
 
 ## 影響
 
-- 画面・共通コアに Java のために足すもの（[development-plan.md](../development-plan.md) 6 節）は、作業ブランチに入れてタグを付け、参照を上げる（Phase 1）
-- CI（Phase 4）は、兄弟リポジトリをタグで取得する（PyVisualizer と同じ）
+- 画面・共通コアに Java のために足すもの（[development-plan.md](../development-plan.md) 6 節）は、作業ブランチに入れてタグを付け、参照を上げる（Phase 1。済み）
+- CI（Phase 4）は、兄弟リポジトリをタグで取得する（PyVisualizer と同じ。済み）

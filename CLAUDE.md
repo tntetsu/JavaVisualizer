@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+<!-- 反映済み: ADR-011 -->
+
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
 ## プロジェクト概要
@@ -17,9 +19,7 @@
 - 言語ごとの差（ノードの分類・値の見せ方・エディタ・サンプル・エラーメッセージの英語化）は**言語プロファイル**でフロントエンドに渡す
 - パーサーは `@lezer/java` ＋ 自前の AST 変換（構文エラーの説明は自前）
 
-**現在のステータス**: Phase 0〜4 が終わり、2026-11-26 に公開した（https://tntetsu.github.io/JavaVisualizer/ 、リポジトリ `tntetsu/JavaVisualizer` も公開）。**Phase 5（対象の拡大）も済んだ**（2026-11-26、`docs/phase5-report.md`）：`ArrayList` など（ADR-007）、インターフェース・`enum`・`switch` 式など（ADR-008）、`HashMap`・`HashSet` など（ADR-009）、ラムダ式・メソッド参照（ADR-010）、ストリーム・`Optional`（ADR-011）、サンプル 30 本、マニュアル・README の更新。2026-11-26 に Phase 5 の機能も公開した。**公開（デプロイ）はワークフローの手動の実行（workflow_dispatch）で行い、main への push ではテストとビルドだけ**。公開版を変える操作（手動の実行）は、実行する前に確認を取る。
-
-**次の作業（2026-11-30 に計画）**: CppVisualizer と同じ成熟度にするため、ハーネス・コンテキストの層を仕組みにする。計画は [docs/harness-plan.md](docs/harness-plan.md)。
+**現在のステータス**（2026-11-30）: **Phase 0〜5 は済み**。https://tntetsu.github.io/JavaVisualizer/ に公開している（**公開はワークフローの手動の実行（workflow_dispatch）だけ**で、main への push ではテストとビルドだけ。手動の実行は、実行する前に確認を取る）。Phase ごとの内容・完了条件・報告書は [docs/development-plan.md](docs/development-plan.md) の 4 節の表（経緯はそちらを正とし、ここには書き足さない）。ハーネス（hooks・印・わざと壊す確認。CppVisualizer の写し）は [docs/harness/](docs/harness/README.md)。今の作業の状態と次にやることは [docs/handoff.md](docs/handoff.md)。どの文書が正で、どれが写しかは [docs/sources-of-truth.md](docs/sources-of-truth.md)。
 
 ## 関連リポジトリ
 
@@ -45,13 +45,16 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に Java のために足すものは、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。JS 版の画面が変わらないことを、PyVisualizer の `scripts/capture-js-dom.mjs`（変更前後のビルドの画面の HTML を比べる）で確かめる。Python 版が壊れないことも PyVisualizer のテストで確かめる
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`（ADR-017 を含む）、JSVisualizer の `multilang-2026.11.26.2`（Java のための言語プロファイルの項目を含む）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`（ADR-017 を含む）、JSVisualizer の `multilang-2026.11.30.2`（Java のための言語プロファイルの項目と、CppVisualizer の C のメモリの見せ方を含む。2026-11-30 に上げ、Java の表示が変わらないことを `node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で確かめた）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（PyVisualizer の `package.json` と同じ）
 
 ### 確認を取ること
 
-- push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る
-- 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) とこのファイルのステータスを更新する
+- push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る（**hook が強制する**：`.claude/settings.json` の `permissions.ask` と `.claude/hooks/command-guard.py`）
+- 運用中の 3 つのリポジトリ（`../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer`）は書き換えない（**hook が強制する**：`.claude/hooks/protect-production.py`）
+- 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) の表を更新する（経緯の正はそちら。このファイルのステータスは表を指すだけ）
+- **引継ぎは、頼まれなくても応答を終える前に今の状態にする**（利用者がいつセッションを終えても、次のセッションで続きができるように）。[docs/handoff.md](docs/handoff.md) の「0. 最新」に、済んだこと・コミットしていない変更・push や公開の有無・確認待ちのこと・次にやることを書く（**hook が強制する**：Stop の hook `.claude/hooks/handoff-gate.py`）
+- ADR を足したら、写しの文書（[docs/sources-of-truth.md](docs/sources-of-truth.md) の 2 節）を読んで追いつかせ、「反映済みの印」を上げる（`tests/docs.test.js` が失敗して知らせる）
 
 ### ドキュメント
 
@@ -99,15 +102,20 @@ PyVisualizer で分かったこと（同じ失敗を避ける）：
 
 ```bash
 npm install                     # 兄弟ディレクトリに ../JSInterpreter-core・../JSVisualizer-multilang が必要（file: 依存）
-npm test                        # 全テスト（本物の Java との比較に java が必要。約 2 分）
+npm test                        # 全テスト（本物の Java との比較に java が必要。初回は約 2 分、本物の結果を tests/.cache/ に残すので 2 回目からは十数秒）
 npm run coverage                # 同じテストを、src/ の行・分岐の網羅率の計測つきで（Node 組み込み。表はテストの出力の最後）
 npm run coverage:check          # カバレッジの抜けの確認：テストが通っていない行のうち、理由（tests/coverage-allowlist.json）のないものを一覧にする
-npm run test:dom                # 画面の回帰テスト：HEAD（--base で変更可）と作業中のソースで、全サンプル × 5 位置 × 全タブの表示を比べる（約 5 分）
+npm run test:dom                # 画面の回帰テスト：HEAD（--base で変更可）と作業中のソースで、全サンプル × 5 位置 × 全タブの表示を比べる（約 4 分）
+node scripts/capture-dom.mjs --base-visualizer <画面のタグ>   # 比べる相手だけ古い画面でビルドする（画面のタグを上げるとき）
+npm run mutation:check          # わざと壊す確認（mutation）：表の壊し方をテストが見つけるか（テスト・hook を変えたとき）
+npm run doctor                  # 開発環境の点検（java・JDI・兄弟の worktree のタグ・Chromium・hooks）
 node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8124/ で確認（PyVisualizer は 8123）
 node scripts/run.mjs Main.java  # エンジンだけで実行（出力と例外を表示）
 java Main.java                  # 本物の Java で実行（比較の正解）
 java tests/tools/TraceStates.java Main.java   # 本物の Java の変数の状態の変化（JDI）
 node scripts/capture-spike.mjs <出力先>        # 全サンプル × 全タブのスクリーンショットとブラウザのエラー
+node scripts/shot.mjs 14_binary_tree --human 6 --tab memory -o <出力.png>   # 1 つの場面の撮影
+node scripts/harness-stamp.mjs check coverage｜test-dom｜mutation            # 印が今のソースと合うか
 ```
 
 ## 構成（Phase 0 時点）
@@ -132,14 +140,14 @@ Java で分かったこと（Phase 5 で足したもの）：
 - ラムダ式の本体は `lambda` という名前のフレームで実行し、とらえた外側の変数を作ったときに写す（本物と同じ）。`forEach` などがラムダ式を呼ぶ 1 回を `LambdaCall`、式だけの本体を `LambdaBody` のイベントにして、「人」のステップが各回に止まるようにした（共通コアの「呼び出しの直後のノードが本体の始まり」の判定のため。ADR-010）。変数の状態の比較では、ラムダ式のフレームは比べない
 - ストリームは JS のジェネレーターをつないだ遅延評価（`src/engine/streams.js`）。要素ごとに filter → map と進む順序を本物と同じにしている。`map(x -> …)` の結果の型は、静的な検査がラムダ式の本体の型（`bodyType`）から決める。メソッドの呼び出しの検査は、受け手の型を引数より先に求める（`collect(Collectors.groupingBy(s -> …))` の `s` の型のため。ADR-011）
 - 入れ子のクラス（`static class Point`）の値は、変数の状態の比較では JDI と同じく `Main$Point{…}` と書く
-- 画面（言語プロファイル・評価器のトレースの形）を変えたら、コミットの前に `npm run test:dom` を流し、出た違いが意図どおりかを読む。違いがなければ「表示は変わっていない」と言える。基準のファイルは置かない（全サンプルで 35 MB になるため。変更前は git worktree に HEAD をビルドして並べる）。矢印・図の座標と px の値は、フォントで変わるので取り除いて比べる（字間をわざと変える `--perturb` で、取り除けることを確かめた）
-- **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（`npm test` と同じテストを網羅率の計測つきで流す。約 2 分）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
+- 画面（言語プロファイル・評価器のトレースの形）を変えたら、コミットの前に `npm run test:dom` を流し、出た違いが意図どおりかを読む（**hook が強制する**：`.claude/hooks/commit-gate.py` が印 `.harness/test-dom.json` を照らし合わせ、表示が変わったときはコミットのメッセージに「test:dom」と意図を書かせる）。違いがなければ「表示は変わっていない」と言える。基準のファイルは置かない（全サンプルで 35 MB になるため。変更前は git worktree に HEAD をビルドして並べる）。矢印・図の座標と px の値は、フォントで変わるので取り除いて比べる（字間をわざと変える `--perturb` で、取り除けることを確かめた）
+- **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：`commit-gate.py` が印 `.harness/coverage.json` を照らし合わせる。テスト・hook を変えたら `npm run mutation:check` の印も。`npm test` と同じテストを網羅率の計測つきで流す。2 回目からは十数秒）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
   1. 届く行なら、テストを足す。本物の Java と比べられるもの → `tests/cases/*.java`（出力・例外・変数の状態）か `tests/compile-errors/*.java`。比べられないもの（ハッシュ値の形・`Math.random()`・画面への見せ方）→ `tests/value-model.test.js` などに、決めた形をテストにする
   2. 届かない行（静的な検査が先に止める守りの行など）なら、`tests/coverage-allowlist.json` に理由（why）を書いて登録する。登録は行の中身で照らし合わせ（行番号は使わない）、通るようになった登録は「古い登録」と出るので外す。古い登録は失敗にはしない（Node のカバレッジは、テストのファイルごとの結果を合わせるとき、実際には通っていない守りの行を「通った」と数えることがある。2026-11-26 に、テストのファイルを足しただけで起きた）
   - テストを足すと、本物との食い違いが見つかることが多い（2026-11-26 には `StringBuilder.delete` のメッセージ、`printf` の途中までの出力、`Math.round(int)` の型など 9 件）。その場合は直して、報告する
   - 2026-11-26 時点：行 99.0%・分岐 89.8%、通っていない 57 行はすべて理由つきで登録済み
   - CI（push のたびのテスト）も `npm run coverage:check` で流すので、理由のない行が残っていると push の時点で失敗する
-- テスト：`npm test` は約 1 分半（410 件ほど）。`tests/cases/*.java`（同じ名前の `.stdin` は入力）・`tests/compile-errors/*.java` に足すと、本物の Java との比較に自動で入る
+- テスト：`npm test` は初回が約 2 分、2 回目からは十数秒（510 件ほど。本物の Java の結果は `tests/.cache/` に、プログラム・入力・道具・JDK の版のハッシュで残す。`tests/tools/real-cache.js`。HAR-004）。`tests/cases/*.java`（同じ名前の `.stdin` は入力）・`tests/compile-errors/*.java` に足すと、本物の Java との比較に自動で入る
 
 Java で分かったこと：
 

@@ -66,7 +66,7 @@ check('Playwright の Chromium（画面のテスト・撮影）', chromiumOk, 'n
 
 // ハーネス
 check('hooks の設定（.claude/settings.json）', existsSync(join(ROOT, '.claude/settings.json')));
-for (const h of ['protect-production.py', 'command-guard.py', 'commit-gate.py', 'cross-repo-ledger.py', 'handoff-gate.py']) {
+for (const h of ['protect-production.py', 'command-guard.py', 'commit-gate.py', 'cross-repo-ledger.py', 'handoff-gate.py', 'handoff-show.py']) {
   check(`  hook ${h}`, existsSync(join(ROOT, '.claude/hooks', h)));
 }
 

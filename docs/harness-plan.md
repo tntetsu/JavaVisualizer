@@ -88,7 +88,7 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 
 ## 6. 結果（2026-11-30）
 
-段階 A〜D と 3.5 節を 1 セッションで行った。記録は [harness/README.md](harness/README.md)（HAR-001〜006）。
+段階 A〜D と 3.5 節を 1 セッションで行った。記録は [harness/README.md](harness/README.md)（HAR-001〜007）。
 
 ### 6.1 やったこと
 
@@ -119,7 +119,7 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 | H1 | 部分的 | 満たす | `npm run doctor`・`scripts/shot.mjs`、失敗したテストを CI のログに出す `coverage:check` |
 | H2 | 満たす（穴あり） | 満たす | わざと壊す確認（38 通り）・文書のテスト・マニュアルのテスト。初回で見逃し 3 通りを見つけて直した |
 | H3 | 部分的 | 満たす | hooks・権限・印。CI のタグと CLAUDE.md の一致のテスト |
-| H4 | 部分的 | 満たす | `docs/harness/` の HAR-001〜006（このセッションの失敗も、ハーネスの側を直して記録した） |
+| H4 | 部分的 | 満たす | `docs/harness/` の HAR-001〜007（このセッションの失敗も、ハーネスの側を直して記録した） |
 
 ### 6.4 残ったこと
 

@@ -98,6 +98,8 @@ const MUTATIONS = [
     from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
   { name: 'hook：引継ぎに触れないコミットを見ない', file: '.claude/hooks/handoff-gate.py',
     from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
+  { name: 'hook：セッションの始まりに、引継ぎの古い節まで見せる（HAR-007）', file: '.claude/hooks/handoff-show.py',
+    from: 'if lines[i].startswith("## ")), len(lines))', to: 'if False), len(lines))', test: 'tests/harness.test.js' },
   { name: 'test:dom：抜ける前に配信のサーバーを止めない（Cpp-HAR-017）', file: 'scripts/capture-dom.mjs',
     from: 'for (const ctx of servers) await ctx.dispose();\n', to: '', test: 'tests/harness.test.js' },
   { name: '道具：ポートがふさがっていても次のポートを試さない（Cpp-HAR-023）', file: 'scripts/lib/serve-free.mjs',

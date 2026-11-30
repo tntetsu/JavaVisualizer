@@ -28,11 +28,12 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 文書（CLAUDE.md・`docs/`・README・`manual/`）を変えたら、コミットの前に文書のテストを通す | `commit-gate.py` が、その場で `tests/docs.test.js`・`tests/manual.test.js`（数秒）を流し、失敗したら止める（印は使わない。Cpp-HAR-022） | `tests/harness.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残ったこと」「影響」で他のリポジトリに触れる行は台帳の番号を書く（Cpp-HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
 | 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更より古ければ、終わらせずに引継ぎを書かせる（Cpp-HAR-020） | `tests/harness.test.js` |
+| 次のセッションが、頼まなくても引継ぎを読んで始める | SessionStart の hook [`.claude/hooks/handoff-show.py`](../../.claude/hooks/handoff-show.py)：セッションの始まりに引継ぎの「0. 最新」の節を表示する（HAR-007。CppVisualizer にはない） | `tests/harness.test.js` |
 | 同じことを書いた文書のうち、どれが正かを決め、写しを古くしない。引継ぎ・CLAUDE.md を、毎回読むべき今のことだけに保つ | [`docs/sources-of-truth.md`](../sources-of-truth.md)。ADR の写し（README・マニュアル・開発計画書・CLAUDE.md）に「反映済みの印」を書き、最新の ADR と違えば失敗する。引継ぎは「0.」の節 1 つ・80 行まで、CLAUDE.md のステータスは 600 字まで（Cpp-HAR-021） | `tests/docs.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節・画像・使える範囲の表のコードがそろっている。サンプルの数が合っている | テスト（Cpp-HAR-019。写した時点で英語版の抜けを見つけた。HAR-003） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の Java と同じに動く | テスト（`java`・`javac`・JDI と比べる。本物の結果は `tests/.cache/` に残す。HAR-004） | `tests/oracle.test.js`・`tests/line-state.test.js` ほか |
 
-**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-11-30 時点で 39 通り。エンジンの過去の失敗 20・hook と道具 13・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
+**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-11-30 時点で 40 通り。エンジンの過去の失敗 20・hook と道具 14・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
 
 **まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」、JDK のクラスを足したら `TraceStates.java` と `state-changes.js` の書き方をそろえる（機械で確かめにくいもの）。
 
@@ -48,6 +49,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [004](HAR-004-real-java-cache.md) | 本物の Java を毎回起動していて、比較テスト（2 分半）を何度も流すわざと壊す確認が遅かった | `tests/tools/real-cache.js`（本物の結果を `tests/.cache/` に残す） | 済み |
 | [005](HAR-005-mutation-first-run.md) | わざと壊す確認を初めて流し、38 通りのうち 3 通りを見逃した（ADR の追記にテストがない 2 件・壊し方の誤り 1 件） | `tests/adr-examples.test.js` に 2 つのテスト、壊し方を直した | 済み |
 | [006](HAR-006-ci-missing-local-things.md) | 手元にだけあるもの（Chromium・`tests/.cache/`）に頼るテストが、CI で失敗した | CI に Chromium を入れる手順、`tests/docs.test.js` が git に入らないパスを数えない | 済み |
+| [007](HAR-007-handoff-show-at-start.md) | 引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の文章頼みだった（利用者の問い） | SessionStart の hook `handoff-show.py` | 済み |
 
 ## エージェントが使う道具
 

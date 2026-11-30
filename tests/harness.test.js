@@ -453,3 +453,21 @@ test('配信のサーバーは、ポートがふさがっていたら次のポ�
   const direct = files.filter(f => f !== 'scripts/lib/serve-free.mjs' && /\.serve\(\{/.test(readFileSync(join(ROOT, f), 'utf8')));
   assert.deepEqual(direct, []);
 });
+
+// HAR-007：引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の文章頼みだった
+test('セッションの始まりに、引継ぎの「0. 最新」の節だけを見せる（HAR-007）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-handoff-show-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const show = () => spawnSync('python3', [join(HOOKS, 'handoff-show.py')], { encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+  // 引継ぎがなければ何も出さない
+  assert.equal(show().stdout, '');
+  mkdirSync(join(dir, 'docs'));
+  writeFileSync(join(dir, 'docs/handoff.md'), '# 引継ぎ\n\n前書き\n\n## 0. 最新（x）\n\n### 今の状態\n\n- 作業中 probe\n\n## 1. 古い節\n\n- 出さない\n');
+  const r = show();
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /## 0\. 最新（x）/);
+  assert.match(r.stdout, /作業中 probe/);
+  assert.doesNotMatch(r.stdout, /前書き|古い節|出さない/);
+  // 設定に登録している
+  assert.ok(settings().hooks.SessionStart.flatMap(e => e.hooks.map(h => h.command)).some(c => c.includes('handoff-show.py')));
+});

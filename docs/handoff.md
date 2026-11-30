@@ -6,11 +6,12 @@
 
 ### 今の状態
 
-- [harness-plan.md](harness-plan.md) の段階 A〜D と 3.5 節を行い、利用者の確認を取って push した（`92b7be5` まで。CI は通った）。利用者の依頼でワークフローを手動で実行して公開した（run 46414998967。公開したサイトで 01・31・33 のサンプルを最後まで実行し、ブラウザのエラー 0 件）。結果は計画書の 6 節、記録は [harness/README.md](harness/README.md)（HAR-001〜005）
-- ゲート：全テスト 510 件・`coverage:check`・`test:dom`（30 本・2130 件が同じ）・わざと壊す確認（mutation、39 通り）を通し、印がそろっている
+- [harness-plan.md](harness-plan.md) の段階 A〜D と 3.5 節を行い、利用者の確認を取って push した（`92b7be5` まで。CI は通った）。利用者の依頼でワークフローを手動で実行して公開した（run 46414998967。公開したサイトで 01・31・33 のサンプルを最後まで実行し、ブラウザのエラー 0 件）。結果は計画書の 6 節、記録は [harness/README.md](harness/README.md)（HAR-001〜007）
+- ゲート：全テスト 510 件・`coverage:check`・`test:dom`（30 本・2130 件が同じ）・わざと壊す確認（mutation、40 通り）を通し、印がそろっている
 - 画面のタグを `multilang-2026.11.30.2` に上げた（CI と CLAUDE.md）。`capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で Java の表示が変わらないことを確かめた
 - `4ac7a91` の push で CI が失敗した（Chromium がない・ubuntu-26.04・`tests/.cache/` を探した。HAR-006）。3 回直して、`12af2b5` で CI が通った
 - 本物の Java の結果を `tests/.cache/` に残すようにした（HAR-004）。全テストは 2 回目から十数秒
+- 利用者の依頼で、セッションの始まりに引継ぎの「0. 最新」を表示する SessionStart の hook `handoff-show.py` を足した（HAR-007）。書く側（Stop の hook）と合わせて、頼まなくても続きができる
 
 ### 次のセッションの最初にやること
 

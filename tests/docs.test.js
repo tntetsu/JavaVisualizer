@@ -12,6 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -66,7 +67,9 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
   const missing = [];
   for (const f of files) {
     for (const p of referencedPaths(f)) {
-      if (!existsSync(join(ROOT, p)) && !planned.has(p) ) missing.push(`${f} → ${p}`);
+      // git に入らないもの（tests/.cache・.harness など。手元にだけできる）は、CI にはないので数えない
+      const ignored = spawnSync('git', ['check-ignore', '-q', p], { cwd: ROOT }).status === 0;
+      if (!existsSync(join(ROOT, p)) && !planned.has(p) && !ignored) missing.push(`${f} → ${p}`);
     }
   }
   assert.deepEqual(missing, []);

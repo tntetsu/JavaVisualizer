@@ -369,7 +369,8 @@ test('表示が落ち着くまで待つ取り込みは、2 段の requestAnimati
 
 test('esbuild.context を使うスクリプトは、どれも dispose で止める（Cpp-HAR-017）', () => {
   const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
-  const users = files.filter(f => readFileSync(join(ROOT, f), 'utf8').includes('esbuild.context('));
+  // 配信のサーバーは serveFree（Cpp-HAR-023）か esbuild.context で立てる
+  const users = files.filter(f => /esbuild\.context\(|serveFree\(/.test(readFileSync(join(ROOT, f), 'utf8')) && f !== 'scripts/lib/serve-free.mjs');
   assert.ok(users.includes('scripts/capture-dom.mjs'));
   // build.mjs --serve は、手で Ctrl-C で止めるまで配信し続けるのが役目（抜けない）
   for (const f of users.filter(x => x !== 'scripts/build.mjs')) assert.match(readFileSync(join(ROOT, f), 'utf8'), /\.dispose\(\)/, `${f} が配信のサーバーを止めていない`);
@@ -427,4 +428,28 @@ test('作業ツリーに重ねるファイル：ステージした移動・削�
     copy: ['a/edited.java', 'b/added.java', 'b/moved.java', 'b/new.java'],
     remove: ['a/deleted.java', 'a/moved.java'],
   });
+});
+
+// ポートを決め打ちにしていたので、ほかのリポジトリのセッションと同時に動かすと「address already in use」で止まった（台帳 XR-010）
+test('配信のサーバーは、ポートがふさがっていたら次のポートで立てる。scripts/ は esbuild の serve を直接呼ばない（Cpp-HAR-023）', async () => {
+  const { serveFree } = await import('../scripts/lib/serve-free.mjs');
+  const { createServer } = await import('node:net');
+  const blocker = createServer();
+  await new Promise(r => blocker.listen(0, '127.0.0.1', r));
+  const busy = blocker.address().port;
+  const dir = mkdtempSync(join(tmpdir(), 'javav-serve-'));
+  try {
+    const srv = await serveFree({ servedir: dir, host: '127.0.0.1', port: busy });
+    try {
+      assert.notEqual(srv.port, busy);
+      assert.ok(srv.port > busy && srv.port <= busy + 50, `${srv.port}`);
+    } finally { await srv.ctx.dispose(); }
+  } finally {
+    blocker.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // 道具は serveFree を通す（決め打ちのポートで ctx.serve を呼ぶと、また同時に動かせなくなる）
+  const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
+  const direct = files.filter(f => f !== 'scripts/lib/serve-free.mjs' && /\.serve\(\{/.test(readFileSync(join(ROOT, f), 'utf8')));
+  assert.deepEqual(direct, []);
 });

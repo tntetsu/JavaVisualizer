@@ -18,7 +18,7 @@ import { build } from './build.mjs';
 const ROOT    = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const WEB_DIR = path.join(ROOT, 'web');
 const OUT_DIR = path.join(ROOT, 'manual');
-const PORT    = 8021;
+let PORT      = 8021;   // ふさがっていたら次のポート（Cpp-HAR-023）。serveDir が使ったポートに書き換える
 const MIME    = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
 
 function serveDir(dir, port) {
@@ -31,7 +31,10 @@ function serveDir(dir, port) {
       res.end(data);
     });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+  return new Promise((resolve, reject) => {
+    server.once('error', (e) => (e.code === 'EADDRINUSE' && port < PORT + 50 ? resolve(serveDir(dir, port + 1)) : reject(e)));
+    server.listen(port, '127.0.0.1', () => { PORT = port; resolve(server); });
+  });
 }
 
 /**

@@ -21,4 +21,4 @@
 
 ## 残り
 
-CppVisualizer の元の部品（`scripts/lib/dom-capture.mjs`。C 版・兄弟の画面の比較が使う）にも同じ待ち方の穴がある。向こうのリポジトリで直す（このセッションからは直さない。利用者に伝えた）。
+CppVisualizer の元の部品（`scripts/lib/dom-capture.mjs`。C 版・兄弟の画面の比較が使う）にも同じ待ち方の穴がある。向こうのリポジトリで直す（台帳 XR-011）。

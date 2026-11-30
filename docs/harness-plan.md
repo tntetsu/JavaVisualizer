@@ -88,15 +88,15 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 
 ## 6. 結果（2026-11-30）
 
-段階 A〜D と 3.5 節を 1 セッションで行った。記録は [harness/README.md](harness/README.md)（HAR-001〜005）。
+段階 A〜D と 3.5 節を 1 セッションで行った。記録は [harness/README.md](harness/README.md)（HAR-001〜006）。
 
 ### 6.1 やったこと
 
 | 段階 | 結果 |
 |---|---|
 | A：hooks・権限・記録 | `.claude/settings.json`（`permissions.ask`・台帳・hooks の登録）、hooks 5 つ（運用中の main を守る・危ないコマンド・台帳・引継ぎ・コミットの前の確認）、`tests/harness.test.js`（21 件）、`docs/harness/` |
-| B：重い確認の印 | `scripts/harness-stamp.mjs`、`coverage:check`・`test:dom`・`mutation:check` が通ると印を書き、`commit-gate.py` が照らし合わせる。CppVisualizer にあとから増えた Cpp-HAR-022（文書だけのコミットでも文書のテストを流す）も写した。画面のタグの前は CppVisualizer の印 `siblings` を照らし合わせる |
-| C：機械で判定する範囲 | わざと壊す確認（mutation）38 通り（エンジンの過去の失敗 20・hook 12・文書 6）、`tests/docs.test.js`・`tests/manual.test.js`、`npm run doctor`、`scripts/shot.mjs` |
+| B：重い確認の印 | `scripts/harness-stamp.mjs`、`coverage:check`・`test:dom`・`mutation:check` が通ると印を書き、`commit-gate.py` が照らし合わせる。CppVisualizer にあとから増えた Cpp-HAR-022（文書だけのコミットでも文書のテストを流す）・Cpp-HAR-023（ポートがふさがっていたら次を使う。台帳 XR-010 の Java の側）も写した。画面のタグの前は CppVisualizer の印 `siblings` を照らし合わせる |
+| C：機械で判定する範囲 | わざと壊す確認（mutation）39 通り（エンジンの過去の失敗 20・hook と道具 13・文書 6）、`tests/docs.test.js`・`tests/manual.test.js`、`npm run doctor`、`scripts/shot.mjs` |
 | D：コンテキストの層 | `docs/handoff.md`（今の状態だけ）・`docs/sources-of-truth.md`・写し 6 つに「反映済み: ADR-011」の印・CLAUDE.md のステータスを表を指すだけに（600 字まで） |
 | 3.5 節：画面のタグ | CI と CLAUDE.md を `multilang-2026.11.30.2` に上げた。比べる相手だけ古い画面でビルドする `capture-dom.mjs --base-visualizer` を足し、`multilang-2026.11.26.2` と比べて 30 本・2130 件がすべて同じ |
 
@@ -105,6 +105,7 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 - **画面の回帰テストの取り込みの競合**（HAR-002）：サンプルを読み終える前に実行することがあり、変えていない表示を「変わった」と報告した。CppVisualizer の元の部品にも同じ穴がある（向こうで直す）
 - **英語のマニュアルの直し漏れ**（HAR-003）：写したテストが、Phase 5 から抜けていた `switch` 式・`instanceof` のパターンを見つけた
 - **本物の Java の結果のキャッシュ**（HAR-004）：全テストが約 2 分 → 2 回目から十数秒。わざと壊す確認 38 通りが約 2 分半
+- **CI の失敗**（HAR-006）：写したテストが使う Chromium を CI に入れていなかった・文書のテストが git に入らない `tests/.cache/` を探した。直して CI が通った
 - **わざと壊す確認の初回の見逃し 3 通り**（HAR-005）：ADR の追記 2 件にテストがなかった（足した）、壊し方の誤り 1 件
 - 文書のテストを写すと、ADR・報告書の「影響」「残ったこと」の 6 行が台帳の番号なしと出た。どれも済んだこと・影響のないことの記述だったので、「済み」と書き添え、テストは「済み」「影響しない」を認めるようにした
 
@@ -118,10 +119,10 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 | H1 | 部分的 | 満たす | `npm run doctor`・`scripts/shot.mjs`、失敗したテストを CI のログに出す `coverage:check` |
 | H2 | 満たす（穴あり） | 満たす | わざと壊す確認（38 通り）・文書のテスト・マニュアルのテスト。初回で見逃し 3 通りを見つけて直した |
 | H3 | 部分的 | 満たす | hooks・権限・印。CI のタグと CLAUDE.md の一致のテスト |
-| H4 | 部分的 | 満たす | `docs/harness/` の HAR-001〜005（このセッションの失敗も、ハーネスの側を直して記録した） |
+| H4 | 部分的 | 満たす | `docs/harness/` の HAR-001〜006（このセッションの失敗も、ハーネスの側を直して記録した） |
 
 ### 6.4 残ったこと
 
-- agentic-coding-notes の 07 章 2 節の表への書き添え（向こうのリポジトリに別のセッションの作業中の変更があったので、利用者に確かめてから）
-- CppVisualizer の `scripts/lib/dom-capture.mjs` の読み込み待ち（HAR-002。向こうで直す。台帳に載せるかは利用者に確かめる）
+- agentic-coding-notes の 07 章：利用者の依頼で、2 節の表に書き添え、2.2 節を足した（向こうの `4562299`）
+- CppVisualizer の `scripts/lib/dom-capture.mjs` の読み込み待ち（HAR-002。向こうで直す。台帳 XR-011）
 - 段階ごとに CI が通ることの確認は、push のあと（push は利用者の確認を取ってから）

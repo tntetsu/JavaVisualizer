@@ -20,7 +20,6 @@
  * 全サンプルを HEAD と比べ終わったら、確かめたソースの印（.harness/test-dom.json、表示が変わったサンプルの数も）を書く。
  * コミットの前に hook（.claude/hooks/commit-gate.py）が照らし合わせる。npm test には入れていない。
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
@@ -29,6 +28,7 @@ import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { captureScenes, compareRecords, normalize } from './lib/dom-capture.mjs';
+import { serveFree } from './lib/serve-free.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -72,13 +72,14 @@ const codes = await build();
 // 配信のサーバー（esbuild）は、抜ける前に必ず止める。止めずに process.exit すると esbuild のプロセスが残り、ポートと
 // 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。Cpp-HAR-017）
 const servers = [];
+// ポートがふさがっていたら次のポートを使う（ほかのリポジトリのセッションと同時に動かせるように。台帳 XR-010、Cpp-HAR-023）
 const serve = async (dir, port) => {
-  const ctx = await esbuild.context({});
-  servers.push(ctx);
-  return ctx.serve({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  const srv = await serveFree({ servedir: join(dir, 'web'), host: '127.0.0.1', port });
+  servers.push(srv.ctx);
+  return srv;
 };
 const before = await serve(baseDir, Number(process.env.PORT ?? 8128));
-const after = await serve(ROOT, Number(process.env.PORT ?? 8128) + 1);
+const after = await serve(ROOT, before.port + 1);
 const browser = await chromium.launch();
 
 /** 1 本のサンプルの、全位置 × 全タブの表示を記録する（lib/dom-capture.mjs。表示が落ち着くまで待つ） */

@@ -100,6 +100,8 @@ const MUTATIONS = [
     from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
   { name: 'test:dom：抜ける前に配信のサーバーを止めない（Cpp-HAR-017）', file: 'scripts/capture-dom.mjs',
     from: 'for (const ctx of servers) await ctx.dispose();\n', to: '', test: 'tests/harness.test.js' },
+  { name: '道具：ポートがふさがっていても次のポートを試さない（Cpp-HAR-023）', file: 'scripts/lib/serve-free.mjs',
+    from: "if (!/address already in use/.test(e.message) || i === tries - 1) throw e;", to: 'throw e;', test: 'tests/harness.test.js' },
   { name: 'test:dom：?code= のサンプルの読み込みを待たずに実行する（HAR-002）', file: 'scripts/lib/dom-capture.mjs',
     from: "  if (new URL(url).searchParams.has('code')) await page.waitForFunction(", to: "  if (false) await page.waitForFunction(", test: 'tests/harness.test.js' },
 

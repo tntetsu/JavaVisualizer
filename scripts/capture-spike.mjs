@@ -5,11 +5,11 @@
  *
  * 比較用に、JSVisualizer（JS 版、../JSVisualizer/web の公開版ビルド）の同じアルゴリズムのサンプルも撮る。
  */
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
+import { serveFree } from './lib/serve-free.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = resolve(process.argv[2] ?? 'spike-shots');
@@ -17,10 +17,11 @@ const only = process.argv.slice(3);
 mkdirSync(OUT, { recursive: true });
 
 const codes = await build();
-const javaCtx = await esbuild.context({});
-const jv = await javaCtx.serve({ servedir: join(ROOT, 'web'), host: '127.0.0.1', port: 8126 });
-const jsCtx = await esbuild.context({});
-const js = await jsCtx.serve({ servedir: join(realpathSync(join(ROOT, 'node_modules/js-visualizer')), 'web'), host: '127.0.0.1', port: 8127 });
+// ふさがっていたら次のポート（Cpp-HAR-023）
+const jv = await serveFree({ servedir: join(ROOT, 'web'), host: '127.0.0.1', port: 8126 });
+const javaCtx = jv.ctx;
+const js = await serveFree({ servedir: join(realpathSync(join(ROOT, 'node_modules/js-visualizer')), 'web'), host: '127.0.0.1', port: jv.port + 1 });
+const jsCtx = js.ctx;
 
 const browser = await chromium.launch();
 const report = [];

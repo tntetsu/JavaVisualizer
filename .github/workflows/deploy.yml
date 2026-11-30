@@ -28,7 +28,7 @@ concurrency:
 # ビルドとデプロイを別のジョブにする（PyVisualizer と同じ。1 つのジョブだと成果物が見えずに失敗することがあった）
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright 1.60 は ubuntu-26.04（latest）に対応していない（HAR-006。CppVisualizer と同じ）
 
     steps:
       - name: Checkout JavaVisualizer
@@ -83,7 +83,7 @@ jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright 1.60 は ubuntu-26.04（latest）に対応していない（HAR-006。CppVisualizer と同じ）
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

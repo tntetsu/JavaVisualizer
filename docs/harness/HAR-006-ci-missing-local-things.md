@@ -15,6 +15,7 @@ Cpp-HAR-009（手元にだけあるファイルにテストが頼っていた）
 ## 変えた仕組み
 
 - `.github/workflows/deploy.yml`：`npx playwright install --with-deps chromium` を、テストの前に足した
+- 続けて、`ubuntu-latest` が ubuntu-26.04 になっていて Playwright 1.60 がブラウザを入れられなかった。CppVisualizer と同じく `ubuntu-24.04` に固定した（ビルドと公開の 2 つのジョブ）
 - `tests/docs.test.js`：文書が指すパスのうち、git に入らないもの（`git check-ignore`）は数えない
 
 ## 確かめ方

@@ -68,7 +68,8 @@ test('CLAUDE.md・docs/ の文書が指す、このリポジトリのファイ�
   for (const f of files) {
     for (const p of referencedPaths(f)) {
       // git に入らないもの（tests/.cache・.harness など。手元にだけできる）は、CI にはないので数えない
-      const ignored = spawnSync('git', ['check-ignore', '-q', p], { cwd: ROOT }).status === 0;
+      // ディレクトリの形のパターン（tests/.cache/）は、ディレクトリがないと名前だけでは当たらないので、中のパスでも調べる（HAR-006）
+      const ignored = [p, `${p}/x`].some(q => spawnSync('git', ['check-ignore', '-q', q], { cwd: ROOT }).status === 0);
       if (!existsSync(join(ROOT, p)) && !planned.has(p) && !ignored) missing.push(`${f} → ${p}`);
     }
   }

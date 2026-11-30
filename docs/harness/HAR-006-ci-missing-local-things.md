@@ -16,12 +16,12 @@ Cpp-HAR-009（手元にだけあるファイルにテストが頼っていた）
 
 - `.github/workflows/deploy.yml`：`npx playwright install --with-deps chromium` を、テストの前に足した
 - 続けて、`ubuntu-latest` が ubuntu-26.04 になっていて Playwright 1.60 がブラウザを入れられなかった。CppVisualizer と同じく `ubuntu-24.04` に固定した（ビルドと公開の 2 つのジョブ）
-- `tests/docs.test.js`：文書が指すパスのうち、git に入らないもの（`git check-ignore`）は数えない
+- `tests/docs.test.js`：文書が指すパスのうち、git に入らないもの（`git check-ignore`）は数えない。最初の直しは CI でまた失敗した：`.gitignore` の `tests/.cache/` はディレクトリの形のパターンで、ディレクトリがない所（CI）では名前だけでは当たらない。中のパス（`tests/.cache/x`）でも調べるようにし、手元で `tests/.cache` をよけて確かめた
 
 ## 確かめ方
 
 - 直したあとの push で CI が通る
-- `git check-ignore -q tests/.cache` が真になる（ないときも、パターンで判定する）
+- `tests/.cache` をよけた状態（CI と同じ）で `tests/docs.test.js` が通る
 
 ## 教訓
 

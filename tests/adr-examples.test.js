@@ -316,3 +316,29 @@ test('ADR-011 例：ストリームは要素ごとに filter → map → forEach
   const e = compileError('import java.util.*;\n' + main('        List<Integer> xs = List.of(1, 2);\n        int c = xs.stream().count();'));
   assert.equal(e.javac, 'incompatible types: possible lossy conversion from long to int');
 });
+
+test('ADR-003 追記：型の名前（System・Math）と System.out はトレースに記録しない。Math.PI のような値は記録する', () => {
+  const dbg = new JavaDebugger(main('        System.out.println(Math.abs(-3) + Math.PI);'));
+  const exits = dbg.trace.filter(e => e.phase === 'exit');
+  // 型の名前は値を持つ式ではない（式評価のビューで class System.out.println(…) と置き換わっていた）
+  assert.deepEqual(exits.filter(e => e.nodeType === 'Identifier'), []);
+  assert.ok(exits.some(e => e.nodeType === 'MemberExpression' && Math.abs((e.value?.v ?? e.value) - Math.PI) < 1e-12), 'Math.PI の値が記録されていない');
+});
+
+test('ADR-006 追記：コード表示の色分けで、文字列の中の // をコメントにせず、16 進・指数の数と注釈を拾う', async () => {
+  const { createJavaProfile } = await import('../src/lang/java.js');
+  const tokens = createJavaProfile({}).syntaxTokens;
+  // 画面（JSVisualizer の code-view）と同じ手順：先頭 2 つ（文字列・コメント）はエスケープの前に、残りはあとに当てる
+  const highlight = (src) => {
+    const ph = [];
+    let s = src;
+    for (const { cls, re } of tokens.slice(0, 2)) s = s.replace(re, (m) => `\x00x${ph.push(`<${cls}>${m}</${cls}>`) - 1}\x00`);
+    for (const { cls, re } of tokens.slice(2)) s = s.replace(re, (_, g) => `\x00x${ph.push(`<${cls}>${g}</${cls}>`) - 1}\x00`);
+    return s.replace(/\x00x(\d+)\x00/g, (_, i) => ph[Number(i)]);
+  };
+  assert.equal(highlight('String u = "http://x"; // ok'),
+    'String u = <tok-string>"http://x"</tok-string>; <tok-comment>// ok</tok-comment>');
+  assert.match(highlight('int a = 0x1F;'), /<tok-number>0x1F<\/tok-number>/);
+  assert.match(highlight('double b = 1.5e3;'), /<tok-number>1\.5e3<\/tok-number>/);
+  assert.match(highlight('@Override'), /<tok-keyword>@Override<\/tok-keyword>/);
+});

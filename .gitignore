@@ -8,3 +8,9 @@ web/
 
 # 作業用の一時ファイル
 *.tmp.mjs
+
+# ハーネスの印（scripts/harness-stamp.mjs。確かめたソースのハッシュ）
+.harness/
+
+# 本物の Java の結果のキャッシュ（tests/tools/real-cache.js）
+tests/.cache/

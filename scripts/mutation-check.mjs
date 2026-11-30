@@ -1,0 +1,171 @@
+/**
+ * mutation-check.mjs — わざと壊す確認（mutation）：テストが誤りを見つけられるかを、わざと壊して確かめる（docs/harness-plan.md 3.3 節。CppVisualizer の写し、Cpp-HAR-001・010）
+ *
+ * ミューテーションテストの考え方だが、壊し方は機械的に作らず、見張り続けたい誤りを人が選んで下の表に書く（docs/harness/README.md）
+ *
+ *   node scripts/mutation-check.mjs [名前の一部...]   # 引数があれば、名前にそれを含むものだけ
+ *
+ * 一時的な作業ツリー（HEAD に、今の作業中の変更を重ねたもの）で、ソースやハーネスを 1 か所ずつわざと壊し、
+ * 対応するテストが**失敗する**ことを確かめる。失敗しなかった（見逃した）ものがあれば終了コード 1。
+ * テストやハーネスを変えたら流す。壊し方を足すときは、下の MUTATIONS に足す（見逃したら、テストを直す）。
+ * 本物の Java の結果（tests/.cache/。tests/tools/real-cache.js）は一時的な作業ツリーにも写すので、本物は流し直さない。
+ * 壊し方は、Java の過去の失敗（Phase 0〜5 の報告書・コミット）と、ADR の決定と、写した hook・文書の約束から選んだ（20〜30 通り。
+ * 網羅を目指さない。harness-plan.md 5 節）。
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { hashOf, writeStamp } from './harness-stamp.mjs';
+import { dirname, join, resolve } from 'node:path';
+import { overlayFiles } from './lib/worktree-overlay.mjs';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+
+/** { name, file, from, to, test }：file の from（1 か所だけあること）を to に変えると、test が失敗するはず */
+const MUTATIONS = [
+  // 整数の演算（ADR-002 例 1。Java は int があふれ、割り算は 0 の向きに切り捨てる）
+  { name: '演算：int の掛け算をあふれさせない', file: 'src/engine/interpreter.js',
+    from: "      case '*': return Math.imul(x, y);", to: "      case '*': return x * y;", test: 'tests/oracle.test.js' },
+  { name: '演算：int の割り算を負の向きに切り捨てる', file: 'src/engine/interpreter.js',
+    from: 'return (x / y) | 0;', to: 'return Math.floor(x / y);', test: 'tests/oracle.test.js' },
+  { name: '演算：Integer の == を、-128〜127 の外でも同じとする（ADR-007 例）', file: 'src/engine/interpreter.js',
+    from: "    case 'Integer': case 'Short': case 'Byte': return a === b && a >= -128 && a <= 127;", to: "    case 'Integer': case 'Short': case 'Byte': return a === b;", test: 'tests/adr-examples.test.js' },
+
+  // 本物との比較で見つけた食い違い（Phase 2 の報告書 3 節）
+  { name: 'オーバーロード：引数の宣言の型でなく、中身の型で選ぶ（ADR-002 追記）', file: 'src/engine/interpreter.js',
+    from: '  if (signature !== undefined) {\n    const m = cands.find(', to: '  if (false) {\n    const m = cands.find(', test: 'tests/oracle.test.js' },
+  { name: '条件演算子：結果の型に変換しない（true ? 1 : 2.0 が 1 になる）', file: 'src/engine/check.js',
+    from: '          return mark(promote(a, b));', to: '          return promote(a, b);', test: 'tests/oracle.test.js' },
+
+  // 実行前に見つけるコンパイルエラー（Phase 2 の報告書 4 節、ADR-004 追記）
+  { name: '検査：値を入れる前に使う変数を見逃す', file: 'src/engine/check.js',
+    from: '    if (tracked.has(name) && da !== ALL && !da.has(name)) {', to: '    if (false) {', test: 'tests/oracle.test.js' },
+  { name: '検査：到達できない文を見逃す', file: 'src/engine/check.js',
+    from: '      if (i > 0 && !canComplete(list[i - 1])) {', to: '      if (false) {', test: 'tests/oracle.test.js' },
+  { name: '検査：扱っていない検査例外を見逃す', file: 'src/engine/check.js',
+    from: '    if (!t || !isCheckedException(t, classes)) return;', to: '    return;', test: 'tests/oracle.test.js' },
+  { name: '検査：final の変数への再代入を見逃す', file: 'src/engine/check.js',
+    from: '      if (finals.has(name)) throw err(', to: '      if (false) throw err(', test: 'tests/oracle.test.js' },
+  { name: 'エラーの英語：javac の文面を対にしない（ADR-006 例 2）', file: 'src/engine/check.js',
+    from: "st.loc, 'unreachable statement');", to: 'st.loc);', test: 'tests/messages-en.test.js' },
+
+  // 値の見せ方・ステップ（ADR-003・ADR-006・ADR-010）
+  { name: 'トレース：型の名前（System・Math）も値として記録する（ADR-003 追記）', file: 'src/engine/interpreter.js',
+    from: "  if (node.type === 'Identifier') return isTypeName(node, env, rt);\n  if (node.type === 'MemberExpression' && !node.computed && isTypeName(node.object, env, rt)) {",
+    to: "  if (node.type === 'Identifier') return false;\n  if (node.type === 'MemberExpression' && !node.computed && isTypeName(node.object, env, rt)) {", test: 'tests/adr-examples.test.js' },
+  { name: 'NullPointerException：何が null だったかを書かない（ADR-006 例 3）', file: 'src/engine/interpreter.js',
+    from: '  const e = npe(loc, d ? `${action} because ${d.quoted ? `"${d.text}"` : d.text} is null` : action);', to: '  const e = npe(loc, action);', test: 'tests/npe.test.js' },
+  { name: '色分け：コメントの規則を文字列より先に当てる（文字列の中の // がコメントになる。ADR-006 追記）', file: 'src/lang/java.js',
+    from: String.raw`    { cls: 'tok-string',  re: /("""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g },
+    { cls: 'tok-comment', re: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g },`,
+    to: String.raw`    { cls: 'tok-comment', re: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g },
+    { cls: 'tok-string',  re: /("""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g },`, test: 'tests/adr-examples.test.js' },
+  { name: 'ラムダ式：forEach などがラムダ式を呼ぶ 1 回で「人」のステップが止まらない（ADR-010）', file: 'src/engine/java-debugger.js',
+    from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall'],", to: "  call:       ['CallExpression', 'NewExpression'],", test: 'tests/adr-examples.test.js' },
+  { name: '書式：printf の小数を HALF_UP でなく切り捨てで丸める', file: 'src/engine/builtins.js',
+    from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
+
+  // コレクション・ストリーム（ADR-007・009・011）
+  { name: 'HashMap：hashCode の上位 16 ビットを混ぜない（繰り返しの順序が本物と変わる。ADR-009）', file: 'src/engine/maps.js',
+    from: 'const spread = (h) => (h ^ (h >>> 16)) | 0;', to: 'const spread = (h) => h | 0;', test: 'tests/oracle.test.js' },
+  { name: 'HashMap：表を広げる時期を 1 つ遅らせる（ADR-009）', file: 'src/engine/maps.js',
+    from: 'm.entries.length > Math.floor(t.cap * 0.75)', to: 'm.entries.length > Math.floor(t.cap * 0.75) + 1', test: 'tests/oracle.test.js' },
+  { name: '型引数：入れ子の >> を閉じかっこに分けない（ADR-007）', file: 'src/engine/parse.js',
+    from: "    return depth >= 2 ? '> >' : m;", to: '    return m;', test: 'tests/oracle.test.js' },
+  { name: 'ストリーム：filter を要素ごとでなく、先にすべて調べる（ADR-011 例）', file: 'src/engine/streams.js',
+    from: "    case 'filter': nn(a0); return next(K, function* (it) { for (const x of it) if (ctx.call(a0, [x], 'test')) yield x; });",
+    to: "    case 'filter': nn(a0); return next(K, function* (it) { const xs = [...it].filter(x => ctx.call(a0, [x], 'test')); yield* xs; });", test: 'tests/adr-examples.test.js' },
+
+  // 比べる道具（tests/tools/）
+  { name: '比べる道具：こちらの側で char を数として書く（TraceStates.java と書き方がずれる）', file: 'tests/tools/state-changes.js',
+    from: "  if (isChar(v)) return `'${String.fromCharCode(v.code)}'`;", to: '  if (isChar(v)) return String(v.code);', test: 'tests/line-state.test.js' },
+
+  // ハーネス（写した hook。Cpp-HAR-005・007・010・016・020）
+  { name: 'hook：運用中のリポジトリの Edit を止めない', file: '.claude/hooks/protect-production.py',
+    from: '        if name:\n            deny(REASON.format(name=name))\n        return', to: '        return', test: 'tests/harness.test.js' },
+  { name: 'hook：pkill -f を止めない', file: '.claude/hooks/command-guard.py', from: '           for w in commands_of(command)):', to: '           for w in []):', test: 'tests/harness.test.js' },
+  { name: 'hook：同じコマンドの中の書き換え＋コミットを止めない', file: '.claude/hooks/commit-gate.py',
+    from: 'def writes_before_commit(command):\n', to: 'def writes_before_commit(command):\n    return False\n', test: 'tests/harness.test.js' },
+  { name: 'hook：コミットの前に coverage の印を照らし合わせない', file: '.claude/hooks/commit-gate.py',
+    from: '                r = check("coverage")\n                if not r.get("ok"):', to: '                r = check("coverage")\n                if False:', test: 'tests/harness.test.js' },
+  { name: 'hook：画面の入口（src/app.js）の変更に test:dom を求めない', file: '.claude/hooks/commit-gate.py',
+    from: 'TEST_DOM_PATHS = ("src/", "samples/", "scripts/build.mjs")', to: 'TEST_DOM_PATHS = ("src/engine/", "src/lang/", "samples/")', test: 'tests/harness.test.js' },
+  { name: 'hook：heredoc のコミットのメッセージの test:dom を読まない', file: '.claude/hooks/commit-gate.py',
+    from: 'if n and "test:dom" not in raw:', to: 'if n and "test:dom" not in command:', test: 'tests/harness.test.js' },
+  { name: 'hook：台帳の済みの項目も見せる', file: '.claude/hooks/cross-repo-ledger.py',
+    from: 'if not meta or meta.get("status") != "open":', to: 'if not meta:', test: 'tests/harness.test.js' },
+  { name: 'hook：引継ぎより新しい作業中のファイルを見ない', file: '.claude/hooks/handoff-gate.py',
+    from: 'if os.path.isfile(full) and os.path.getmtime(full) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
+  { name: 'hook：引継ぎに触れないコミットを見ない', file: '.claude/hooks/handoff-gate.py',
+    from: 'if HANDOFF not in touched.split("\\n") and int(ct) > handoff_time:', to: 'if False:', test: 'tests/harness.test.js' },
+  { name: 'test:dom：抜ける前に配信のサーバーを止めない（Cpp-HAR-017）', file: 'scripts/capture-dom.mjs',
+    from: 'for (const ctx of servers) await ctx.dispose();\n', to: '', test: 'tests/harness.test.js' },
+  { name: 'test:dom：?code= のサンプルの読み込みを待たずに実行する（HAR-002）', file: 'scripts/lib/dom-capture.mjs',
+    from: "  if (new URL(url).searchParams.has('code')) await page.waitForFunction(", to: "  if (false) await page.waitForFunction(", test: 'tests/harness.test.js' },
+
+  { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない（Cpp-HAR-022）', file: '.claude/hooks/commit-gate.py',
+    from: 'if any(f.startswith(DOCS_PATHS) for f in files):', to: 'if False:', test: 'tests/harness.test.js' },
+
+  // 文書の約束（tests/docs.test.js・tests/manual.test.js）
+  { name: 'マニュアル：日本語版だけ「まだ使えないもの」を直し忘れる（Cpp-HAR-019）', file: 'manual/manual.html',
+    from: '<code>float</code>、<code>record</code>、', to: '<code>float</code>、', test: 'tests/manual.test.js' },
+  { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
+  { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
+  { name: '文書：台帳の番号のない、他のリポジトリに回した課題（Cpp-HAR-016）', file: 'docs/adr/ADR-098-probe.md', from: null,
+    to: '# ADR-098\n\n## 影響\n\n- 画面の変更になるので、使ってみてから決める\n', test: 'tests/docs.test.js' },
+  { name: '文書：ADR を足しても、写しの反映済みの印を上げない（Cpp-HAR-021）', file: 'docs/adr/ADR-097-probe.md', from: null, to: '# ADR-097\n', test: 'tests/docs.test.js' },
+  { name: '文書：引継ぎに古い「0.」の節を残す（Cpp-HAR-021）', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
+];
+
+const only = process.argv.slice(2);
+const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。Cpp-HAR-004）
+const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
+
+// 一時的な作業ツリー：HEAD に、今の作業中の変更（追跡中・未追跡）を重ねる
+const dir = mkdtempSync(join(tmpdir(), 'javav-mutation-'));
+const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' });
+git('worktree', 'add', '--detach', dir, 'HEAD');
+process.on('exit', () => { try { git('worktree', 'remove', '--force', dir); } catch { rmSync(dir, { recursive: true, force: true }); } });
+const overlay = overlayFiles(ROOT);
+for (const f of overlay.copy) {
+  mkdirSync(dirname(join(dir, f)), { recursive: true });
+  cpSync(join(ROOT, f), join(dir, f));
+}
+for (const f of overlay.remove) rmSync(join(dir, f), { force: true });
+symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'));
+if (existsSync(join(ROOT, 'tests/.cache'))) cpSync(join(ROOT, 'tests/.cache'), join(dir, 'tests/.cache'), { recursive: true });
+
+/** テストを流し、通ったか */
+const passes = (test) => spawnSync('node', ['--test', test], { cwd: dir, encoding: 'utf8', timeout: 600_000 }).status === 0;
+
+// 壊す前に、使うテストがすべて通ることを確かめる（もともと失敗していたら、見つけたことにならない）
+for (const t of new Set(targets.map(m => m.test))) {
+  if (!passes(t)) { console.log(`✗ 壊す前から ${t} が失敗している（先に直す）`); process.exit(1); }
+}
+
+let missed = 0;
+for (const m of targets) {
+  const p = join(dir, m.file);
+  const orig = m.from === null ? null : readFileSync(p, 'utf8');
+  if (orig !== null && orig.split(m.from).length !== 2) {
+    console.log(`? ${m.name}：壊す場所が見つからない（${m.file}。ソースが変わったら、ここを直す）`);
+    missed++;
+    continue;
+  }
+  writeFileSync(p, orig === null ? m.to : orig.replace(m.from, m.to));
+  const caught = !passes(m.test);
+  if (orig === null) rmSync(p); else writeFileSync(p, orig);
+  console.log(`${caught ? '✓' : '✗'} ${m.name}${caught ? '' : `：${m.test} が見逃した`}`);
+  if (!caught) missed++;
+}
+console.log(missed ? `\n${targets.length} 通りのうち ${missed} 通りを見逃した（テストを直す）` : `\n${targets.length} 通りすべてを、テストが見つけた`);
+// 全部を流して見逃しがなければ、印を書く（テスト・hook を変えたコミットの前に、hook が照らし合わせる）
+if (!missed && !only.length) {
+  if (hashOf('mutation') === hashAtStart) {
+    writeStamp('mutation', { mutations: targets.length }, hashAtStart);
+    console.log('印を書いた（.harness/mutation.json）');
+  } else {
+    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+  }
+}
+process.exit(missed ? 1 : 0);

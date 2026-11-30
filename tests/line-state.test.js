@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { cpus } from 'node:os';
 import { JavaDebugger } from '../src/engine/java-debugger.js';
 import { stateChanges } from './tools/state-changes.js';
+import { cachedReal, contentOf } from './tools/real-cache.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const files = [
@@ -30,7 +31,13 @@ const files = [
 const stdinFile = (f) => join(ROOT, f.replace(/\.java$/, '.stdin'));
 const stdinOf = (f) => (existsSync(stdinFile(f)) ? readFileSync(stdinFile(f), 'utf8') : '');
 
+/** 本物の Java の変数の状態の変化（結果は tests/.cache/ に残す。tests/tools/real-cache.js） */
 function realChanges(file) {
+  const tool = join(ROOT, 'tests/tools/TraceStates.java');
+  return cachedReal('trace', [contentOf(tool), contentOf(join(ROOT, file)), stdinOf(file)], () => realChangesNow(file));
+}
+
+function realChangesNow(file) {
   return new Promise((resolve, reject) => {
     execFile('java', [join(ROOT, 'tests/tools/TraceStates.java'), join(ROOT, file), ...(existsSync(stdinFile(file)) ? [stdinFile(file)] : [])], { maxBuffer: 1 << 26, timeout: 120000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr || err.message)); else resolve(JSON.parse(stdout));

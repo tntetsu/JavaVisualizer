@@ -15,15 +15,17 @@
  * テストのファイルを足しただけで interpreter.js の throw の行が「通った」になった。どのテストを単独で流しても 0 回）。
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { hashOf, writeStamp } from './harness-stamp.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const ALLOW = join(ROOT, 'tests/coverage-allowlist.json');
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 
 let lcovFile = arg('--lcov');
+const hashAtStart = lcovFile ? null : hashOf('coverage');   // 確かめるソース（途中で変わったら印を書かない。Cpp-HAR-004）
 let tmp = null;   // 測った結果を置く一時ディレクトリ（最後に消す）
 if (!lcovFile) {
   tmp = mkdtempSync(join(tmpdir(), 'javavisualizer-coverage-'));
@@ -32,10 +34,14 @@ if (!lcovFile) {
   console.log('テストを流してカバレッジを測っています（2 分ほど）…');
   try {
     execFileSync('node', ['--test', '--experimental-test-coverage', '--test-coverage-include=src/**',
-      '--test-reporter=dot', '--test-reporter-destination=stdout', '--test-reporter=lcov', `--test-reporter-destination=${lcovFile}`,
+      '--test-reporter=spec', `--test-reporter-destination=${join(tmp, 'spec.txt')}`, '--test-reporter=lcov', `--test-reporter-destination=${lcovFile}`,
       'tests/**/*.test.js'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
   } catch {
+    // どのテストが、なぜ失敗したかを表示する（CI のログだけで直せるように。Cpp-HAR-008）
+    const spec = existsSync(join(tmp, 'spec.txt')) ? readFileSync(join(tmp, 'spec.txt'), 'utf8') : '';
+    const i = spec.indexOf('✖ failing tests:');
     console.log('テストが失敗した（先に npm test で直す）');
+    if (i >= 0) console.log(spec.slice(i, i + 6000));
     process.exit(1);
   }
 }
@@ -88,4 +94,14 @@ if (process.argv.includes('--write-template')) {
 }
 const empty = Object.values(allow).flat().filter(a => !a.why).length;
 if (empty) console.log(`\n理由（why）が空の登録が ${empty} 件ある`);
-process.exit(fresh.length || empty ? 1 : 0);
+const failed = fresh.length || empty;
+// 通ったら、確かめたソースの印を書く（コミットの前に hook が照らし合わせる。docs/harness/README.md）
+if (!failed && hashAtStart) {
+  if (hashOf('coverage') === hashAtStart) {
+    writeStamp('coverage', { lines: `${lh}/${lf}` }, hashAtStart);
+    console.log('印を書いた（.harness/coverage.json）');
+  } else {
+    console.log('確かめている途中でソースが変わったので、印は書かない（もう一度流す）');
+  }
+}
+process.exit(failed ? 1 : 0);

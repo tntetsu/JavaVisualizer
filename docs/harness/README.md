@@ -1,0 +1,62 @@
+<!-- 反映済み: Cpp-HAR-022 -->
+# ハーネス（エージェントが動く環境）の記録
+
+JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
+
+**ハーネスの正は CppVisualizer**（[sources-of-truth.md](../sources-of-truth.md) の 1 節）。ここにあるものの多くはその写しで（HAR-001）、写したファイルの中の `Cpp-HAR-NNN` は CppVisualizer の `docs/harness/` の記録を指す。先頭の `<!-- 反映済み: Cpp-HAR-NNN -->` は、CppVisualizer のどの HAR まで読んで、こちらに要るかを決めたか（`tests/docs.test.js` が、CppVisualizer が手元にあるときに向こうの最新と比べる）。
+
+## ルールと、それを強制している仕組み
+
+CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組みを足したら、ここと CLAUDE.md の該当の行を直す（CLAUDE.md の行は、仕組みを指す 1 行にする）。
+
+| ルール | 仕組み | 確かめているテスト |
+|---|---|---|
+| JSInterpreter・JSVisualizer・BhvVisualizer（運用中）の main を書き換えない | PreToolUse の hook [`.claude/hooks/protect-production.py`](../../.claude/hooks/protect-production.py)：そのファイルの Edit・Write と、書き換えるコマンドを止める（Cpp-HAR-007） | `tests/harness.test.js` |
+| push・タグの push・公開（ワークフローの手動の実行）につながる操作は、確認を取る | `.claude/settings.json` の `permissions.ask`（`git push`・`gh workflow run` など）と、hook [`.claude/hooks/command-guard.py`](../../.claude/hooks/command-guard.py)（`git -C x push` の形も拾う） | `tests/harness.test.js` |
+| `pkill -f`・`killall` を使わない（自分のシェルに当たる） | hook `command-guard.py` が止める（Cpp-HAR-005） | `tests/harness.test.js` |
+| リポジトリと一時ディレクトリの外を `rm -r` で消さない | hook `command-guard.py` が人に確かめる | `tests/harness.test.js` |
+| リポジトリの直下に、決まったもの以外を置かない | テスト（Cpp-HAR-006） | `tests/harness.test.js` |
+| テストが通り、通っていない行に理由がある状態で main に入れる。公開は手動の実行だけ | CI（[`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)。push・プルリクエストで `npm run coverage:check`、本物の Java との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致、公開のジョブが手動の実行だけ） |
+| `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる | `tests/harness.test.js` |
+| 画面に出るもの（エンジン・言語プロファイル・画面の入口・サンプル）を変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
+| テスト・hook を変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表の壊し方のすべてをテストが見つけたら印（`.harness/mutation.json`）を書き、`commit-gate.py` が `tests/`・`.claude/hooks/` を変えたコミットの前に照らし合わせる | `tests/harness.test.js` |
+| 画面（JSVisualizer の作業ブランチ）にタグを付ける前に、JS・Python・Java・C の画面が変わらないことを確かめる | `commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に、CppVisualizer の印（`../CppVisualizer/.harness/siblings.json`。CppVisualizer の `node scripts/check-siblings.mjs --all` が書く）を照らし合わせる | `tests/harness.test.js` |
+| 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom`・`mutation:check` は、始まりと終わりのハッシュが違えば印を書かない（Cpp-HAR-004） | — |
+| 利用者に見える例のある ADR には、例のテストを付ける。済みの Phase には報告書。文書が指すファイルは実在する | テスト | [`tests/docs.test.js`](../../tests/docs.test.js) |
+| エラーの日本語と英語（`javac`・JVM の文面）を対にする | テスト | `tests/messages-en.test.js` |
+| 文書（CLAUDE.md・`docs/`・README・`manual/`）を変えたら、コミットの前に文書のテストを通す | `commit-gate.py` が、その場で `tests/docs.test.js`・`tests/manual.test.js`（数秒）を流し、失敗したら止める（印は使わない。Cpp-HAR-022） | `tests/harness.test.js` |
+| 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残ったこと」「影響」で他のリポジトリに触れる行は台帳の番号を書く（Cpp-HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
+| 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更より古ければ、終わらせずに引継ぎを書かせる（Cpp-HAR-020） | `tests/harness.test.js` |
+| 同じことを書いた文書のうち、どれが正かを決め、写しを古くしない。引継ぎ・CLAUDE.md を、毎回読むべき今のことだけに保つ | [`docs/sources-of-truth.md`](../sources-of-truth.md)。ADR の写し（README・マニュアル・開発計画書・CLAUDE.md）に「反映済みの印」を書き、最新の ADR と違えば失敗する。引継ぎは「0.」の節 1 つ・80 行まで、CLAUDE.md のステータスは 600 字まで（Cpp-HAR-021） | `tests/docs.test.js` |
+| マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節・画像・使える範囲の表のコードがそろっている。サンプルの数が合っている | テスト（Cpp-HAR-019。写した時点で英語版の抜けを見つけた。HAR-003） | [`tests/manual.test.js`](../../tests/manual.test.js) |
+| 本物の Java と同じに動く | テスト（`java`・`javac`・JDI と比べる。本物の結果は `tests/.cache/` に残す。HAR-004） | `tests/oracle.test.js`・`tests/line-state.test.js` ほか |
+
+**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-11-30 時点で 38 通り。エンジンの過去の失敗 20・hook 12・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
+
+**まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」、JDK のクラスを足したら `TraceStates.java` と `state-changes.js` の書き方をそろえる（機械で確かめにくいもの）。
+
+## ハーネスの変更の記録（HAR）
+
+失敗が起きたら、指示を足すだけで済ませず、ハーネス（テスト・スクリプト・hooks・CI）の側を直し、ここに記録する。形は ADR と同じ：起きた失敗、変えた仕組み、その仕組みが失敗を止めることの確かめ方。
+
+| HAR | 失敗・きっかけ | 仕組み | 状態 |
+|---|---|---|---|
+| [001](HAR-001-copied-from-cppvisualizer.md) | 07 章の点検で、C3・C4 を満たさず、H3・H4 が部分的だった | CppVisualizer のハーネスを写し、Java の構成に合わせた | 済み |
+| [002](HAR-002-capture-before-code-loaded.md) | 画面の回帰テストが、`?code=` のサンプルを読み終える前に実行し、変えていない表示を「変わった」と報告した | `scripts/lib/dom-capture.mjs`・`scripts/lib/java-page.mjs` が読み込みを待つ | 済み |
+| [003](HAR-003-manual-en-drift.md) | 英語のマニュアルだけ、`switch` 式・`instanceof` のパターンが「使える範囲」から抜けていた | 写した `tests/manual.test.js` が見つけた。英語版を直した | 済み |
+| [004](HAR-004-real-java-cache.md) | 本物の Java を毎回起動していて、比較テスト（2 分半）を何度も流すわざと壊す確認が遅かった | `tests/tools/real-cache.js`（本物の結果を `tests/.cache/` に残す） | 済み |
+| [005](HAR-005-mutation-first-run.md) | わざと壊す確認を初めて流し、38 通りのうち 3 通りを見逃した（ADR の追記にテストがない 2 件・壊し方の誤り 1 件） | `tests/adr-examples.test.js` に 2 つのテスト、壊し方を直した | 済み |
+
+## エージェントが使う道具
+
+| 道具 | 使い方 |
+|---|---|
+| 全テスト | `npm test`（本物の Java との比較を含む。本物の結果は `tests/.cache/`） |
+| カバレッジの抜け | `npm run coverage:check`（通ると印を書く） |
+| 画面の回帰 | `npm run test:dom`（HEAD と作業中のソース。全サンプルを比べると印を書く）、`--base-visualizer <画面のタグ>`（比べる相手だけ古い画面で。画面のタグを上げるとき） |
+| わざと壊す確認（mutation） | `npm run mutation:check [名前の一部]`（全部を流して見逃しがなければ印を書く） |
+| 印の確認 | `node scripts/harness-stamp.mjs check coverage｜test-dom｜mutation` |
+| 環境の点検 | `npm run doctor`（java・JDI・兄弟の worktree のタグ・CI と同じ作ったファイル・Chromium・hooks） |
+| 全サンプル × 全タブの撮影 | `node scripts/capture-spike.mjs <出力先>` |
+| 1 つの場面の撮影 | `node scripts/shot.mjs <サンプル｜ファイル.java> --human 6 --tab memory -o 出力.png`（同じ名前の `.stdin` を入力欄に入れる） |
+| エンジンだけで実行 | `node scripts/run.mjs Main.java` |

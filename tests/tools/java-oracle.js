@@ -10,6 +10,7 @@
 import { execFile } from 'node:child_process';
 import { joinConsoleLines } from 'js-interpreter/core';
 import { runJava } from '../../src/engine/java-debugger.js';
+import { cachedReal, contentOf } from './real-cache.js';
 
 /**
  * 例外の 1 行を比べられる形にする。NullPointerException の詳しいメッセージ（JEP 358）は、変数名の情報（-g）の
@@ -20,8 +21,13 @@ export function normalizeException(line) {
   return line.startsWith('java.lang.NullPointerException') ? 'java.lang.NullPointerException' : line;
 }
 
-/** 本物の Java で実行する */
+/** 本物の Java で実行する（結果は tests/.cache/ に残す。tests/tools/real-cache.js） */
 export function runReal(file, { timeout = 20000, stdin = '' } = {}) {
+  return cachedReal('run', [contentOf(file), stdin], () => runRealNow(file, { timeout, stdin }),
+    (r) => !r.exception?.startsWith('<<java failed'));
+}
+
+function runRealNow(file, { timeout, stdin }) {
   return new Promise((resolve) => {
     const child = execFile('java', [file], { timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
       let exception = null, compileError = null;

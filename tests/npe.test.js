@@ -14,6 +14,7 @@ import { tmpdir, cpus } from 'node:os';
 import { join } from 'node:path';
 import { runOurs } from './tools/java-oracle.js';
 import { runJava } from '../src/engine/java-debugger.js';
+import { cachedReal, contentOf } from './tools/real-cache.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const program = (body) => `public class Main {
@@ -73,7 +74,10 @@ const CASES = {
 };
 
 const dir = mkdtempSync(join(tmpdir(), 'npe-'));
-const realOf = (name) => new Promise((resolve) => {
+// 本物の結果は tests/.cache/ に残す（tests/tools/real-cache.js）
+const realOf = (name) => cachedReal('npe', [contentOf(join(ROOT, 'tests/tools/RunWithDebugInfo.java')), program(CASES[name])],
+  () => realOfNow(name), (r) => !r.startsWith('<<'));
+const realOfNow = (name) => new Promise((resolve) => {
   const f = join(dir, `${name}.java`);
   writeFileSync(f, program(CASES[name]));
   execFile('java', [join(ROOT, 'tests/tools/RunWithDebugInfo.java'), f], { timeout: 60000 }, (err, stdout, stderr) => {

@@ -1,0 +1,430 @@
+/**
+ * harness.test.js — ハーネスの仕組み（.claude/hooks/ のフック・設定・CI）が、止めるべきものを止め、
+ * 通すべきものを通すことを確かめる（docs/harness-plan.md、docs/harness/）
+ *
+ * フックは CppVisualizer の写し（HAR-001）。テストも CppVisualizer の tests/harness.test.js を写し、Java の構成に合わせた。
+ * フックは、Claude Code と同じ形の JSON（{ tool_name, tool_input, cwd }）を標準入力で受け取り、止めるときは
+ * { hookSpecificOutput: { permissionDecision: 'deny' | 'ask', permissionDecisionReason } } を出す。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const PROJECTS = resolve(ROOT, '..');
+const HOOKS = join(ROOT, '.claude/hooks');
+
+/** フックを動かし、判定（'deny'・'ask'・null＝何もしない）を返す */
+function run(hook, tool_name, tool_input, cwd = ROOT, env = {}) {
+  const r = spawnSync('python3', [join(HOOKS, hook)], { input: JSON.stringify({ tool_name, tool_input, cwd }), encoding: 'utf8', env: { ...process.env, ...env } });
+  assert.equal(r.status, 0, r.stderr);
+  if (!r.stdout.trim()) return null;
+  return JSON.parse(r.stdout).hookSpecificOutput.permissionDecision;
+}
+const bash = (hook, command, cwd, env) => run(hook, 'Bash', { command }, cwd, env);
+const settings = () => JSON.parse(readFileSync(join(ROOT, '.claude/settings.json'), 'utf8'));
+
+// ── 運用中のリポジトリを守る（Cpp-HAR-007） ──
+
+test('運用中のリポジトリのファイルは Edit・Write できない（作業ブランチの worktree はできる）', () => {
+  const h = 'protect-production.py';
+  assert.equal(run(h, 'Edit', { file_path: join(PROJECTS, 'JSVisualizer/src/app.js') }), 'deny');
+  assert.equal(run(h, 'Write', { file_path: join(PROJECTS, 'BhvVisualizer/README.md') }), 'deny');
+  assert.equal(run(h, 'Write', { file_path: join(PROJECTS, 'JSInterpreter/src/x.js') }), 'deny');
+  assert.equal(run(h, 'NotebookEdit', { notebook_path: join(PROJECTS, 'BhvVisualizer/a.ipynb') }), 'deny');
+  assert.equal(run(h, 'Write', { file_path: '../JSVisualizer/web/style.css' }), 'deny');   // 相対パス
+  assert.equal(run(h, 'Edit', { file_path: join(PROJECTS, 'JSVisualizer-multilang/src/app.js') }), null);
+  assert.equal(run(h, 'Edit', { file_path: join(PROJECTS, 'JSInterpreter-core/src/core/recorder.js') }), null);
+  assert.equal(run(h, 'Edit', { file_path: join(PROJECTS, 'JSVisualizer-articles/a.md') }), null);
+  assert.equal(run(h, 'Edit', { file_path: join(ROOT, 'src/engine/interpreter.js') }), null);
+});
+
+test('運用中のリポジトリを書き換えるコマンドは止める', () => {
+  const h = 'protect-production.py';
+  for (const c of [
+    'cd ../JSVisualizer && git commit -m x',
+    'git -C ../JSVisualizer push origin main',
+    `git -C ${PROJECTS}/BhvVisualizer checkout -b x`,
+    'cd ../JSInterpreter && git pull',
+    'echo x > ../JSVisualizer/web/a.txt',
+    'cp src/a.js ../JSVisualizer/src/',
+    'rm -rf ../BhvVisualizer/web',
+    "sed -i 's/a/b/' ../JSVisualizer/README.md",
+    'cd ../JSVisualizer && npm install',
+    'cat a | tee ../BhvVisualizer/x.txt',
+  ]) assert.equal(bash(h, c), 'deny', c);
+  // その中で動いているシェルからの書き換え
+  assert.equal(bash(h, 'git commit -am x', join(PROJECTS, 'JSVisualizer')), 'deny');
+});
+
+test('運用中のリポジトリを読むだけのコマンド・作業ブランチでの書き換えは通す', () => {
+  const h = 'protect-production.py';
+  for (const c of [
+    'cat ../JSVisualizer/web/index.html',
+    'grep -rn foo ../BhvVisualizer/src 2>/dev/null',
+    'git -C ../JSVisualizer log --oneline -3',
+    'cd ../JSVisualizer && git status --short && git diff',
+    'cd ../JSVisualizer && git worktree list',
+    'cd ../JSVisualizer && git branch -a',
+    'cp ../JSVisualizer/web/style.css /tmp/claude-1000/x/style.css',
+    'ls ../JSVisualizer > /tmp/claude-1000/list.txt',
+    'cd ../JSVisualizer-multilang && git commit -am x && git tag v1',
+    'cd ../JSInterpreter-core && npm test',
+    'echo ../JSVisualizer',
+    'git commit -m "docs: ../JSVisualizer の main には触らない"',
+  ]) assert.equal(bash(h, c), null, c);
+  // その中で動いているシェルから、外へ書く
+  assert.equal(bash(h, 'git log > /tmp/claude-1000/log.txt', join(PROJECTS, 'JSVisualizer')), null);
+});
+
+// ── 危ないコマンド（Cpp-HAR-005）・確認を取る操作 ──
+
+test('pkill -f・killall は止める（自分のシェルにも当たる。Cpp-HAR-005）', () => {
+  const h = 'command-guard.py';
+  assert.equal(bash(h, 'pkill -f "capture-dom.mjs /x"'), 'deny');
+  assert.equal(bash(h, 'sleep 1; pkill -f node'), 'deny');
+  assert.equal(bash(h, 'killall node'), 'deny');
+  assert.equal(bash(h, 'pgrep -fa capture-dom'), null);
+  assert.equal(bash(h, 'kill 12345'), null);
+  // コミットのメッセージ・heredoc の中の語は数えない
+  assert.equal(bash(h, 'git commit -m "pkill -f は使わない（Cpp-HAR-005）"'), null);
+  assert.equal(bash(h, "python3 - <<'EOF'\nx = 'pkill -f node'\nEOF"), null);
+});
+
+test('push・公開につながる gh の操作は、利用者に確かめる（-C の形も）', () => {
+  const h = 'command-guard.py';
+  for (const c of ['git push origin main', 'cd x && git push', 'git -C ../JSVisualizer-multilang push origin v1',
+    'gh workflow run deploy.yml', 'gh release create v1', 'gh repo edit --visibility public']) {
+    assert.equal(bash(h, c), 'ask', c);
+  }
+  for (const c of ['git status', 'git log --oneline', 'gh run list', 'gh pr view 1', 'git commit -m "push the button"']) {
+    assert.equal(bash(h, c), null, c);
+  }
+});
+
+test('リポジトリと一時ディレクトリの外の rm -r は、利用者に確かめる', () => {
+  const h = 'command-guard.py';
+  assert.equal(bash(h, 'rm -rf ~/projects/CppVisualizer/web'), 'ask');
+  assert.equal(bash(h, `rm -rf ${ROOT}`), 'ask');
+  assert.equal(bash(h, 'rm -rf web/samples .harness'), null);
+  assert.equal(bash(h, 'rm -rf /tmp/claude-1000/abc/scratch'), null);
+  assert.equal(bash(h, 'rm a.txt'), null);
+});
+
+test('設定（.claude/settings.json）が、フックと確認を取る操作を登録している', () => {
+  const s = settings();
+  const commands = s.hooks.PreToolUse.flatMap(e => e.hooks.map(h => h.command));
+  assert.ok(commands.some(c => c.includes('protect-production.py')));
+  assert.ok(commands.some(c => c.includes('command-guard.py')));
+  const prot = s.hooks.PreToolUse.find(e => e.hooks.some(h => h.command.includes('protect-production.py')));
+  for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash']) assert.ok(prot.matcher.split('|').includes(t), t);
+  assert.ok(s.permissions.ask.includes('Bash(git push:*)'));
+  assert.ok(s.permissions.ask.includes('Bash(gh workflow run:*)'));   // 公開はワークフローの手動の実行
+  assert.ok(s.hooks.SessionStart.flatMap(e => e.hooks.map(h => h.command)).some(c => c.includes('cross-repo-ledger.py')));
+  assert.ok(s.hooks.Stop.flatMap(e => e.hooks.map(h => h.command)).some(c => c.includes('handoff-gate.py')));
+});
+
+// ── リポジトリの直下（Cpp-HAR-006） ──
+
+test('リポジトリの直下には、決まったものしか置かない（コマンドの途中の失敗で、ファイルが直下に書かれたのを見つける。Cpp-HAR-006）', () => {
+  const allowed = new Set([
+    '.git', '.github', '.claude', '.gitignore', '.harness', 'CLAUDE.md', 'LICENSE', 'README.md', 'README.en.md',
+    'docs', 'manual', 'samples', 'scripts', 'src', 'tests', 'web', 'node_modules', 'package.json', 'package-lock.json',
+  ]);
+  const stray = readdirSync(ROOT).filter(f => !allowed.has(f));
+  assert.deepEqual(stray, [], `直下に置かないもの：${stray.join(', ')}（置き場所に移すか、ここの一覧に足す）`);
+});
+
+// ── CI ──
+
+/** CLAUDE.md の「いまの最新は」に書いた、兄弟リポジトリのタグ（共通コア・JSInterpreter の master・画面） */
+function latestTags(claude) {
+  const m = claude.match(/いまの最新は JSInterpreter の `([^`]+)`・`([^`]+)`[^、]*、JSVisualizer の `([^`]+)`/);
+  return m && { core: m[1], master: m[2], visualizer: m[3] };
+}
+
+test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最新」と同じ（手元にだけあるものに頼らない。Cpp-HAR-009）', () => {
+  const ci = readFileSync(join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+  const latest = latestTags(readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8'));
+  assert.ok(latest, 'CLAUDE.md の「いまの最新は」の行が見つからない');
+  assert.deepEqual({
+    core: ci.match(/INTERP_CORE_REF:\s*(\S+)/)[1],
+    master: ci.match(/INTERP_MASTER_REF:\s*(\S+)/)[1],
+    visualizer: ci.match(/VISUALIZER_REF:\s*(\S+)/)[1],
+  }, latest);
+  // CI は npm run coverage:check を流す（テストとカバレッジの抜けの確認）。公開は手動の実行のときだけ
+  assert.match(ci, /npm run coverage:check/);
+  assert.match(ci, /deploy:\n\s+if: github\.event_name == 'workflow_dispatch'/);
+});
+
+// ── 他のリポジトリに関わる課題の台帳（Cpp-HAR-016） ──
+
+test('セッションの始まりに、台帳から、このリポジトリに関係する「まだ」の項目だけを見せる', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-ledger-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const item = (id, status, repos) => writeFileSync(join(dir, `${id}-x.md`),
+    `---\nid: ${id}\ntitle: 題 ${id}\nowner: JSVisualizer (feature/multilang)\nrepos: ${repos}\nstatus: ${status}   # 注釈\n---\n本文\n`);
+  item('XR-001', 'open', 'JavaVisualizer, JSVisualizer');
+  item('XR-002', 'done', 'JavaVisualizer');
+  item('XR-003', 'open', 'CppVisualizer');
+  const ledger = (dirPath) => spawnSync('python3', [join(HOOKS, 'cross-repo-ledger.py')],
+    { env: { ...process.env, CROSS_REPO_LEDGER: dirPath, CLAUDE_PROJECT_DIR: ROOT }, encoding: 'utf8' });
+  const r = ledger(dir);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /1 件/);
+  assert.match(r.stdout, /XR-001（直す先：JSVisualizer \(feature\/multilang\)）題 XR-001/);
+  assert.doesNotMatch(r.stdout, /XR-002|XR-003/);
+  // 台帳がなければ何も出さない（CI・ほかの PC）
+  const none = ledger(join(dir, 'nothing'));
+  assert.equal(none.status, 0);
+  assert.equal(none.stdout, '');
+});
+
+// ── 引継ぎ（Cpp-HAR-020） ──
+
+test('応答を終える所で、引継ぎが最後の変更（引継ぎに触れないコミット・作業中のファイル）より古ければ止める（Cpp-HAR-020）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-handoff-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const g = (...args) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const at = (rel, sec) => utimesSync(join(dir, rel), sec, sec);
+  const stop = (input = {}) => {
+    const r = spawnSync('python3', [join(HOOKS, 'handoff-gate.py')], { input: JSON.stringify({ cwd: dir, ...input }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  mkdirSync(join(dir, 'docs'));
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'docs/handoff.md'), '# 引継ぎ\n');
+  writeFileSync(join(dir, 'src/a.js'), '1\n');
+  g('init', '-q'); g('add', '.'); g('commit', '-qm', 'init');
+  // 引継ぎに触れたコミットが最新・作業ツリーがきれい：止めない
+  assert.equal(stop(), null);
+  // 作業中のファイルが引継ぎより新しい：止める
+  at('docs/handoff.md', now - 100);
+  writeFileSync(join(dir, 'src/a.js'), '2\n'); at('src/a.js', now - 50);
+  const b = stop();
+  assert.equal(b.decision, 'block');
+  assert.match(b.reason, /src\/a\.js/);
+  assert.match(b.reason, /docs\/handoff\.md/);
+  // 止めたあとの 2 度目は止めない（回り続けない）
+  assert.equal(stop({ stop_hook_active: true }), null);
+  // 未追跡のファイルも見る。.harness/ の印は見ない
+  at('docs/handoff.md', now - 10);
+  assert.equal(stop(), null);
+  mkdirSync(join(dir, '.harness'));
+  writeFileSync(join(dir, '.harness/x.json'), '{}');
+  assert.equal(stop(), null);
+  writeFileSync(join(dir, 'src/b.js'), '3\n');
+  assert.match(stop().reason, /src\/b\.js/);
+  // 引継ぎに触れないコミットが、引継ぎより新しい：止める
+  g('add', 'src'); g('commit', '-qm', 'feat: x');
+  at('docs/handoff.md', now - 1000);
+  assert.match(stop().reason, /コミット（.*feat: x）/);
+  // 引継ぎを書き直せば通る
+  at('docs/handoff.md', now + 10);
+  assert.equal(stop(), null);
+  // git のリポジトリでなければ何もしない
+  const plain = mkdtempSync(join(tmpdir(), 'javav-plain-'));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  const r = spawnSync('python3', [join(HOOKS, 'handoff-gate.py')], { input: '{}', encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: plain } });
+  assert.equal(r.stdout, '');
+});
+
+// ── コミット・タグの前の印（docs/harness-plan.md 3.2 節） ──
+
+import { writeStamp } from '../scripts/harness-stamp.mjs';
+
+test('コミットの前に、変えたものに応じて coverage:check・test:dom・mutation:check の印を求める', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const prev = process.env.HARNESS_STAMP_DIR;
+  process.env.HARNESS_STAMP_DIR = dir;
+  t.after(() => { if (prev === undefined) delete process.env.HARNESS_STAMP_DIR; else process.env.HARNESS_STAMP_DIR = prev; });
+  const h = 'commit-gate.py';
+  // 文書の確認（Cpp-HAR-022）は下の別のテストで確かめる。ここでは、すぐ通るテストのファイルに差し替える
+  const passing = join(dir, 'pass.test.js');
+  writeFileSync(passing, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  const env = (files) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n'), HARNESS_DOCS_TESTS: passing });
+  const engine = env(['src/engine/interpreter.js', 'docs/a.md']);
+
+  assert.equal(bash(h, 'git commit -m docs', ROOT, env(['docs/a.md', 'CLAUDE.md'])), null);   // 文書だけ
+  assert.equal(bash(h, 'git add -A && git commit -m x', ROOT, engine), 'deny');                 // 印がない
+  // coverage の印だけを求める変更（package.json）で、印がなければ止める。ほかの確認（test:dom・mutation）で止まる例では、
+  // coverage の確認が働いているかを区別できない（Cpp-HAR-011）
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['package.json'])), 'deny');
+  writeStamp('coverage', {}, 'old-hash');
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 流したあとで変わった
+  writeStamp('coverage');
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['package.json'])), null);
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), 'deny');              // テスト：わざと壊す確認も要る
+  writeStamp('mutation');
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['tests/a.test.js'])), null);
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['.claude/hooks/x.py'])), null);
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // エンジン：test:dom も要る
+  // 画面の入口・ビルドの変更も、test:dom を求める（Java は src/app.js・src/register-java.js・scripts/build.mjs も画面に出る）
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['src/app.js'])), 'deny');
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['scripts/build.mjs'])), 'deny');
+  writeStamp('test-dom', { changedSamples: 0 });
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), null);
+  writeStamp('test-dom', { changedSamples: 2 });
+  assert.equal(bash(h, 'git commit -m x', ROOT, engine), 'deny');                                // 表示が変わった：理由を書く
+  assert.equal(bash(h, 'git commit -m "feat: x（test:dom：意図した違い（2 本））"', ROOT, engine), null);
+  // heredoc で書いたメッセージの中の「test:dom」も読む（Cpp-HAR-016）
+  assert.equal(bash(h, "git commit -q -F - <<'EOF'\nfeat: x\n\ntest:dom：意図した違い（2 本）\nEOF", ROOT, engine), null);
+  assert.equal(bash(h, "git commit -q -F - <<'EOF'\nfeat: x\nEOF", ROOT, engine), 'deny');
+  // ほかのリポジトリでのコミット・コミットでない git は見ない
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git commit -am x', ROOT, engine), null);
+  assert.equal(bash(h, 'git status && git log', ROOT, engine), null);
+  // 同じコマンドの中で書き換えてからコミットすると、hook には変更が見えない（Cpp-HAR-010）
+  const none = env([]);
+  assert.equal(bash(h, 'echo "" >> tests/a.test.js && git commit -qam probe', ROOT, none), 'deny');
+  assert.equal(bash(h, "sed -i 's/a/b/' src/x.js && git commit -am x", ROOT, none), 'deny');
+  assert.equal(bash(h, 'node scripts/gen.mjs; git commit -am x', ROOT, none), 'deny');
+  assert.equal(bash(h, 'git add -A && git status --short && git commit -m x', ROOT, none), null);
+  assert.equal(bash(h, 'cd /x && git add a b && git commit -F - <<\'EOF\'\nmsg\nEOF', ROOT, none), null);
+  assert.equal(bash(h, 'git commit -m x && echo done > /tmp/x', ROOT, none), null);   // コミットの後の書き換えはよい
+  // heredoc の中の git commit は、コマンドではない
+  assert.equal(bash(h, "cat > docs/h.md <<'EOF'\n`echo x >> a && git commit -qam probe`\nEOF\ngit status", ROOT, none), null);
+});
+
+test('文書（CLAUDE.md・docs/・README・manual/）を変えたコミットの前に、文書のテストを流し、失敗したら止める（Cpp-HAR-022）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-docs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const passing = join(dir, 'pass.test.js'), failing = join(dir, 'fail.test.js');
+  writeFileSync(passing, "import { test } from 'node:test';\ntest('ok', () => {});\n");
+  writeFileSync(failing, "import { test } from 'node:test';\nimport assert from 'node:assert';\ntest('文書の決まり probe', () => assert.fail());\n");
+  const h = 'commit-gate.py';
+  const env = (files, tests) => ({ HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: files.join('\n'), HARNESS_DOCS_TESTS: tests });
+  for (const f of ['docs/handoff.md', 'CLAUDE.md', 'README.en.md', 'manual/manual.html']) {
+    assert.equal(bash(h, 'git commit -m docs', ROOT, env([f], failing)), 'deny', f);
+    assert.equal(bash(h, 'git commit -m docs', ROOT, env([f], passing)), null, f);
+  }
+  // 文書でない変更（印のいらないもの）では流さない
+  assert.equal(bash(h, 'git commit -m x', ROOT, env(['.gitignore'], failing)), null);
+  // 止めた理由に、失敗したテストの名前を書く
+  const r = spawnSync('python3', [join(HOOKS, h)], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m d' }, cwd: ROOT }), encoding: 'utf8', env: { ...process.env, ...env(['docs/a.md'], failing) } });
+  assert.match(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason, /文書の決まり probe/);
+});
+
+test('画面の作業ブランチのタグの前に、CppVisualizer の兄弟の画面の比較の印を求める', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const h = 'commit-gate.py';
+  const env = { HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: '' };
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git tag -a multilang-x -m x', ROOT, env), 'deny');
+  assert.equal(bash(h, 'git -C ../JSVisualizer-multilang tag multilang-x', ROOT, env), 'deny');
+  assert.equal(bash(h, 'cd ../JSVisualizer-multilang && git tag -l "multilang-*"', ROOT, env), null);
+  assert.equal(bash(h, 'git tag v1', ROOT, env), null);   // JavaVisualizer のタグ
+});
+
+test('設定が commit-gate を登録している', () => {
+  assert.ok(settings().hooks.PreToolUse.some(e => e.matcher === 'Bash' && e.hooks.some(x => x.command.includes('commit-gate.py'))));
+});
+
+// ── 画面の回帰テストの取り込み（Cpp-HAR-013・015・017） ──
+
+test('画面の取り込みは、あとから描かれる実行トレースの図の中身を空にし、ほかの表示は残す（Cpp-HAR-013）', async () => {
+  const { chromium } = await import('playwright');
+  const { pageSnapshot } = await import('../scripts/lib/page-snapshot.mjs');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<div id="view-container"><table><tr>
+      <td><div class="et-diag-scroll" data-row="3" style="min-height: 40px"><div class="cb-array-block">arr</div></div></td>
+      <td><div class="et-diag-scroll"></div></td><td><span class="v-num">5</span></td></tr></table></div>
+      <div id="step-counter">3 / 9</div><div id="error-msg" hidden>x</div>`);
+    const s = await page.evaluate(pageSnapshot);
+    assert.match(s.view, /<div class="et-diag-scroll" data-row="3"><\/div>/);
+    assert.match(s.view, /<span class="v-num">5<\/span>/);
+    assert.equal(s.counter, '3 / 9');
+    assert.equal(s.error, '');
+    assert.equal(await page.locator('.cb-array-block').count(), 1);   // 画面そのものは変えない（複製を空にする）
+  } finally {
+    await browser.close();
+  }
+});
+
+test('表示が落ち着くまで待つ取り込みは、2 段の requestAnimationFrame で遅れて描かれる表示を取りこぼさない（Cpp-HAR-015）', async () => {
+  const { chromium } = await import('playwright');
+  const { settledSnapshotScript } = await import('../scripts/lib/dom-capture.mjs');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="view-container">before</div><div id="step-counter">1</div>');
+    await page.evaluate(() => requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('#view-container').textContent = 'after'; })));
+    const s = await page.evaluate(settledSnapshotScript());
+    assert.equal(s.view, 'after');
+    assert.equal(s.unsettled, undefined);
+    // ずっと変わり続ける表示は、上限で打ち切って印を付ける
+    await page.evaluate(() => { let n = 0; const tick = () => { document.querySelector('#view-container').textContent = String(n++); requestAnimationFrame(tick); }; tick(); });
+    assert.equal((await page.evaluate(settledSnapshotScript(300))).unsettled, true);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('esbuild.context を使うスクリプトは、どれも dispose で止める（Cpp-HAR-017）', () => {
+  const files = ['scripts', 'scripts/lib'].flatMap(d => readdirSync(join(ROOT, d)).filter(f => f.endsWith('.mjs')).map(f => `${d}/${f}`));
+  const users = files.filter(f => readFileSync(join(ROOT, f), 'utf8').includes('esbuild.context('));
+  assert.ok(users.includes('scripts/capture-dom.mjs'));
+  // build.mjs --serve は、手で Ctrl-C で止めるまで配信し続けるのが役目（抜けない）
+  for (const f of users.filter(x => x !== 'scripts/build.mjs')) assert.match(readFileSync(join(ROOT, f), 'utf8'), /\.dispose\(\)/, `${f} が配信のサーバーを止めていない`);
+});
+
+test('画面の取り込みは、?code= のサンプルを読み終えてから実行する（networkidle のあとに読み込みが終わる画面でも。HAR-002）', async (t) => {
+  const { createServer } = await import('node:http');
+  const { chromium } = await import('playwright');
+  const { captureScenes } = await import('../scripts/lib/dom-capture.mjs');
+  // 画面と同じ動き：読み込みが終わるまでは既定のコード。終わるとサンプルの選択欄を無効にする
+  const html = `<!doctype html><select id="sample-select"><option>x</option></select>
+    <button id="btn-run" onclick="document.querySelector('#view-container').textContent = 'ran ' + window.code">run</button>
+    <button id="btn-human-forward" disabled></button><button id="btn-expr-forward" disabled></button><button id="btn-end" disabled></button>
+    <div id="view-tabs"><button data-view="state"></button></div><div id="view-container"></div><div id="step-counter"></div>
+    <script>window.code = 'default'; setTimeout(() => { window.code = 'sample'; document.querySelector('#sample-select').disabled = true; }, 600);</script>`;
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(html); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { record } = await captureScenes(browser, `http://127.0.0.1:${server.address().port}/?code=/samples/x.json`);
+  assert.equal(record['start|state'], 'ran sample');
+});
+
+// ── 場面の撮影（Cpp-HAR-014） ──
+
+test('場面の撮影は、誤った使い方（--help・ないサンプル・ないタブ）では何も書かずに止まる', () => {
+  for (const a of [['--help'], ['nosuch_sample'], ['01_fibonacci', '--tab', 'variables']]) {
+    const r = spawnSync('node', [join(ROOT, 'scripts/shot.mjs'), ...a], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(r.status, 2, `${a.join(' ')}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(spawnSync('git', ['status', '--porcelain', '--', 'shot.png'], { cwd: ROOT, encoding: 'utf8' }).stdout, '');
+});
+
+// ── わざと壊す確認の作業ツリー（Cpp-HAR-012） ──
+
+test('作業ツリーに重ねるファイル：ステージした移動・削除・追加、未ステージの変更、未追跡のファイルをすべて拾う', async (t) => {
+  const { overlayFiles } = await import('../scripts/lib/worktree-overlay.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'javav-overlay-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q');
+  mkdirSync(join(dir, 'a'));
+  for (const f of ['a/moved.java', 'a/deleted.java', 'a/edited.java', 'a/same.java']) writeFileSync(join(dir, f), f);
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  mkdirSync(join(dir, 'b'));
+  git('mv', 'a/moved.java', 'b/moved.java');          // ステージした移動（ls-files -mo では新しい場所が出ない）
+  git('rm', '-q', 'a/deleted.java');                  // ステージした削除
+  writeFileSync(join(dir, 'a/edited.java'), 'x');     // 未ステージの変更
+  writeFileSync(join(dir, 'b/added.java'), 'y');
+  git('add', 'b/added.java');                         // ステージした追加
+  writeFileSync(join(dir, 'b/new.java'), 'z');        // 未追跡
+  assert.deepEqual(overlayFiles(dir), {
+    copy: ['a/edited.java', 'b/added.java', 'b/moved.java', 'b/new.java'],
+    remove: ['a/deleted.java', 'a/moved.java'],
+  });
+});

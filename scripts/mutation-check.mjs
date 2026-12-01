@@ -137,6 +137,11 @@ const MUTATIONS = [
   { name: '文書：引継ぎに古い「0.」の節を残す（Cpp-HAR-021）', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
 ];
 
+// 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。Cpp-HAR-031 を写す。HAR-012）
+export { MUTATIONS };
+if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) main();
+
+function main() {
 const only = process.argv.slice(2);
 const hashAtStart = hashOf('mutation');   // 確かめるソース（途中で変わったら印を書かない。Cpp-HAR-004）
 const targets = MUTATIONS.filter(m => !only.length || only.some(o => m.name.includes(o)));
@@ -189,3 +194,4 @@ if (!missed && !only.length) {
   }
 }
 process.exit(missed ? 1 : 0);
+}

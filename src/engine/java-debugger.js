@@ -8,7 +8,8 @@
 import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpreter/core';
 import { parse } from './parse.js';
 import { check } from './check.js';
-import { evaluate, createRecorder, createRuntime, buildClasses } from './interpreter.js';
+import { evaluate, createRecorder, createRuntime, buildClasses, MAX_CALL_DEPTH } from './interpreter.js';
+import { drive } from './trampoline.js';
 import { JavaError, JavaCompileError } from './values.js';
 import { toJavaException, throwableString } from './objects.js';
 import { resetRandom } from './builtins.js';
@@ -41,7 +42,9 @@ const EXCEPTION_HINTS = {
   NumberFormatException: '数として読めない文字列を数に変換しようとしました',
   NegativeArraySizeException: '配列の長さに負の数を指定しました',
   ClassCastException: 'その型には変換（キャスト）できません',
-  StackOverflowError: 'メソッドの呼び出しが深くなりすぎました（再帰が止まっていない可能性があります）',
+  // 本物の Java はもっと深くまで動くので、止まらない再帰と決めつけない（台帳 XR-018。CppVisualizer の ADR-004 追記と同じ考え）
+  StackOverflowError: `メソッドの呼び出しが深くなりすぎました（このツールで扱える深さは ${MAX_CALL_DEPTH.toLocaleString()} 段までです）。`
+    + '再帰が止まっていない可能性があります。止まる再帰なら、本物の Java ではもっと深くまで動きます',
   InputMismatchException: '入力欄の値を、読もうとした型（int など）として読めませんでした',
   NoSuchElementException: '入力欄に、読む値（行）がもうありません',
 };
@@ -68,7 +71,7 @@ export function runJava(source, { maxSteps = 100_000, stdin = '' } = {}) {
   const recorder = createRecorder(maxSteps);
   const rt = createRuntime(recorder, classes, { stdin });
   try {
-    evaluate(ast, rt.global, rt, 0, 0);
+    drive(evaluate(ast, rt.global, rt, 0, 0));   // 評価器はジェネレーター（駆動役で回す。ADR-013）
   } catch (e) {
     let err = e;
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {

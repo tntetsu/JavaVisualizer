@@ -128,3 +128,8 @@ test('型の名前（System・Math・クラス名）と System.out は記録し�
   // Math.PI（値）は記録される
   assert.ok(names.some(([t, s]) => t === 'MemberExpression' && s === '3:20-26'));
 });
+
+test('最大ステップ数の超過は、try の中でも catch で捕まえない（Java の例外ではない。ADR-013）', () => {
+  const src = wrap('        try {\n            while (true) { }\n        } catch (Throwable e) {\n            System.out.println("caught");\n        }');
+  assert.throws(() => new JavaDebugger(src, { maxSteps: 200 }), (e) => /最大ステップ数 200/.test(e.message));
+});

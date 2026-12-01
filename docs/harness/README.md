@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-030 -->
+<!-- 反映済み: Cpp-HAR-031 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -62,6 +62,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [009](HAR-009-shared-repo-add-all.md) | 共有の agentic-coding-notes で、別のリポジトリのセッションが `git add -A` をして、ほかのセッションの未コミットの変更まで自分のコミットに入れた（台帳 XR-013。Cpp-HAR-029 を写す） | `command-guard.py` が、このリポジトリの外での `git add -A`・`git commit -a` を止める | 済み |
 | [010](HAR-010-ci-runs-on-docs.md) | 文書だけの push でも CI が全部走り、公開の手動の実行の最中の push が、公開を取り消しうる（Cpp-HAR-028 を写す。利用者の依頼） | `deploy.yml` の `paths-ignore` と `concurrency` の `group`、CLAUDE.md の進め方 | 済み |
 | [011](HAR-011-sibling-tests-skipped-in-mutation.md) | わざと壊す確認の一時的な作業ツリーから兄弟が見えず、台帳・CppVisualizer を使う文書のテストが飛ばされていた（台帳 XR-014。Cpp-HAR-030 を写す） | `tests/docs.test.js` が兄弟を git の本体の作業ツリーの隣で探す。わざと壊す確認に 2 通り | 済み |
+| [012](HAR-012-stale-mutation-targets.md) | わざと壊す確認の壊す場所が古くなったのが、全体を流すまで分からない（Cpp-HAR-031 を写す） | `mutation-check.mjs` が表を export し、`tests/harness.test.js` が壊す場所の有無を調べる | 済み |
 
 ## エージェントが使う道具
 

@@ -8,6 +8,10 @@
  * プログラムの実行：Program を記録し、その中で最初のクラスの static フィールドを初期化してから main を呼ぶ。
  * main はフレームとして積む（コールスタックに main が出る）。ほかのクラスの static フィールドは、
  * そのクラスを初めて使うとき（new・static メソッド・static フィールド）に初期化する（Java と同じ）。
+ *
+ * 評価の関数（evaluate・callMethod など）はジェネレーター関数で、子の評価を `yield` で駆動役（trampoline.js）に渡す。
+ * Java の再帰が深くなっても JS のスタックは深くならない（ADR-013、台帳 XR-018）。組み込みのメソッドから利用者のコードを
+ * 呼び戻す所（toString・equals・ラムダ式など）は、駆動役を入れ子に回す（drive）。
  */
 import {
   Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal,
@@ -33,8 +37,11 @@ import { nativeLambda, createFunctionBuiltins, functionalDefault } from './lambd
 import {
   isStream, isOptional, isCollector, streamOf, callStreamMethod, callOptionalMethod, createStreamBuiltins, arraysStream, optionalString,
 } from './streams.js';
+import { drive } from './trampoline.js';
 
-const MAX_CALL_DEPTH = 3000;
+// 呼び出しの深さの上限（main を含むフレームの数）。記録の時間が深さの 2 乗で増えるので、時間で決めた（sum(1000) が 6 秒ほど。ADR-013）。
+// 本物の Java はもっと深くまで動くので、超えたときの説明は「このツールの上限」と書く（java-debugger.js）
+export const MAX_CALL_DEPTH = 1200;
 
 /** スナップショット用のクローン（配列の要素の型の印を保つ） */
 export const cloneValue = createCloner(javaCloneHook);
@@ -63,14 +70,14 @@ const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal ||
  * switch（文・式）を実行する。当てはまった case から（-> の形はその case だけ）文を実行し、
  * break・yield・return などのシグナルを返す（なければ undefined）
  */
-function runSwitch(node, env, rt, d, callDepth) {
+function* runSwitch(node, env, rt, d, callDepth) {
   const ev = (n, e = env) => evaluate(n, e, rt, d, callDepth);
-  const v = ev(node.discriminant);
+  const v = yield ev(node.discriminant);
   if (v === null) throw npeAt(node.discriminant.loc, 'Cannot invoke "String.hashCode()"', node.discriminant, env, rt);
   // case の値は定数なので、記録せずに評価する。enum の case は定数の名前（case RED:）で比べる
   const same = (t) => {
     if (isEnumConstant(v)) return t.type === 'Identifier' && t.name === v.__enum.name;
-    const c = _eval(t, env, rt, d, callDepth);
+    const c = drive(_eval(t, env, rt, d, callDepth));   // case の値は定数（入れ子の駆動役で十分）
     return isString(v) ? isString(c) && c.s === v.s : num(c) === num(v);
   };
   let idx = node.cases.findIndex(c => c.tests.some(same));
@@ -83,7 +90,7 @@ function runSwitch(node, env, rt, d, callDepth) {
   const last = node.arrow ? idx + 1 : node.cases.length;
   for (let i = idx; i < last; i++) {
     for (const st of node.cases[i].consequent) {
-      const r = ev(st, senv);
+      const r = yield ev(st, senv);
       if (isSignal(r)) return r;
     }
   }
@@ -313,10 +320,10 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
         const fn = f.__fn;
         if (!fn.callNode) fn.callNode = { type: 'LambdaCall', loc: fn.node.loc, end: fn.node.end, range: fn.node.range };
         return rt.recorder.record(fn.callNode, site.env, site.depth, site.callDepth,
-          () => callFunctional(f, args, rt, site.depth + 1, site.callDepth, fn.node.loc, name));
+          () => drive(callFunctional(f, args, rt, site.depth + 1, site.callDepth, fn.node.loc, name)));
       }
       const { depth, callDepth, loc } = site ?? currentDepths(rt);
-      return callFunctional(f, args, rt, depth, callDepth, loc ?? site?.loc, name);
+      return drive(callFunctional(f, args, rt, depth, callDepth, loc ?? site?.loc, name));
     },
   };
   for (const [k, v] of createCollectionBuiltins()) rt.builtins.set(k, v);
@@ -350,7 +357,7 @@ export function stringOf(v, rt) {
       const m = findMethods(o.cls, 'toString').find(x => x.paramTypes.length === 0 && !x.static);
       if (m) {
         const { depth, callDepth, loc } = currentDepths(rt);
-        const r = callMethod(m, o, [], rt, depth, callDepth, loc);
+        const r = drive(callMethod(m, o, [], rt, depth, callDepth, loc));
         return r === null ? 'null' : r.s;
       }
       if (isThrowable(o)) return throwableString(o);
@@ -376,7 +383,7 @@ export function javaEquals(a, b, rt) {
     const m = findMethods(a.cls, 'equals').find(x => !x.static && x.paramTypes.length === 1 && x.paramTypes[0] === 'Object');
     if (m) {
       const { depth, callDepth, loc } = currentDepths(rt);
-      return callMethod(m, a, [b], rt, depth, callDepth, loc) === true;
+      return drive(callMethod(m, a, [b], rt, depth, callDepth, loc)) === true;
     }
     return a === b;
   }
@@ -389,7 +396,7 @@ export function javaCompareTo(a, b, rt) {
   const m = findMethods(a.cls, 'compareTo').find(x => !x.static && x.paramTypes.length === 1 && x.body);
   if (m) {
     const { depth, callDepth, loc } = currentDepths(rt);
-    return callMethod(m, a, [b], rt, depth, callDepth, loc);
+    return drive(callMethod(m, a, [b], rt, depth, callDepth, loc));
   }
   if (isEnumConstant(a) && isEnumConstant(b)) return a.__enum.ordinal - b.__enum.ordinal;
   throw new JavaError('ClassCastException', `class ${a.cls.name} cannot be cast to class java.lang.Comparable`);
@@ -416,7 +423,7 @@ export function javaHashCode(v, rt) {
     const m = findMethods(v.cls, 'hashCode').find(x => !x.static && x.paramTypes.length === 0);
     if (m) {
       const { depth, callDepth, loc } = currentDepths(rt);
-      return callMethod(m, v, [], rt, depth, callDepth, loc);
+      return drive(callMethod(m, v, [], rt, depth, callDepth, loc));
     }
   }
   return identityHash(v, rt);
@@ -489,7 +496,7 @@ function lookupName(name, env, rt, loc) {
 /**
  * 代入の対象。{ get, set, type } を返す。添字・オブジェクトの式は、ここで評価する（右辺より先。Java の評価の順序）
  */
-function lvalue(node, env, rt, d, callDepth) {
+function* lvalue(node, env, rt, d, callDepth) {
   const ev = (n) => evaluate(n, env, rt, d, callDepth);
   if (node.type === 'Identifier') {
     const name = node.name;
@@ -514,8 +521,8 @@ function lvalue(node, env, rt, d, callDepth) {
     throw compileError(`「${name}」という変数は宣言されていません`, node.loc, 'cannot find symbol');
   }
   if (node.type === 'MemberExpression' && node.computed) {
-    const arr = ev(node.object);
-    const idx = coerce(ev(node.property), 'int');
+    const arr = yield ev(node.object);
+    const idx = coerce(yield ev(node.property), 'int');
     const check = (store) => {
       if (arr === null) throw npeAt(node.loc, `Cannot ${store ? 'store to' : 'load from'} ${arrayKind(node.objType)}`, node.object, env, rt);
       if (idx < 0 || idx >= arr.length) throw new JavaError('ArrayIndexOutOfBoundsException', `Index ${idx} out of bounds for length ${arr.length}`, node.loc);
@@ -527,10 +534,10 @@ function lvalue(node, env, rt, d, callDepth) {
     if (node.object.type === 'Super' || node.object.type === 'ThisExpression') {
       const ctx = ctxOf(env);
       if (!ctx.thisObj) throw compileError('static メソッドの中では this は使えません', node.loc, 'non-static variable this cannot be referenced from a static context');
-      if (node.object.type === 'ThisExpression') ev(node.object);
+      if (node.object.type === 'ThisExpression') yield ev(node.object);
       return fieldLvalue(ctx.thisObj, name, node.loc);
     }
-    const obj = ev(node.object);
+    const obj = yield ev(node.object);
     if (isClass(obj)) {
       const sf = findStaticField(obj, name);
       if (!sf) throw compileError(`クラス ${obj.name} に static フィールド ${name} はありません`, node.loc, 'cannot find symbol');
@@ -585,33 +592,33 @@ export function ensureInit(cls, rt) {
       const obj = makeObject(cls);
       Object.defineProperty(obj, '__enum', { value: { name: c.name, ordinal: c.ordinal }, enumerable: false });
       for (const fi of instanceFields(cls)) obj.fields[fi.name] = defaultValue(fi.type);
-      const args = c.arguments.map(a => evaluate(a, env, rt, depth + 1, callDepth));
-      construct(cls, obj, args, rt, depth + 1, callDepth, c.loc);
+      const args = c.arguments.map(a => drive(evaluate(a, env, rt, depth + 1, callDepth)));
+      drive(construct(cls, obj, args, rt, depth + 1, callDepth, c.loc));
       cls.constants.push(obj);
       rt.global.bindings.set(staticKey(cls, f.name), obj);
       return obj;
     });
   }
-  runFieldInits(cls, true, null, env, rt, depth, callDepth);
+  // static の初期化はクラスごとに 1 回だけなので、入れ子の駆動役で回す（名前の参照など、同期の所から呼ばれる）
+  drive(runFieldInits(cls, true, null, env, rt, depth, callDepth));
 }
 
 /** フィールドの初期化子を、FieldDeclaration ごとに記録して実行する（static か、インスタンスか） */
-function runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
+function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
   const nodes = [...new Set(cls.fields.filter(f => f.static === isStatic && f.init).map(f => f.node))];
   for (const node of nodes) {
-    rt.recorder.record(node, env, depth, callDepth, () => {
-      for (const f of cls.fields.filter(x => x.node === node && x.init)) {
-        const v = assignConvert(evalInit(f.init, env, rt, depth + 1, callDepth), f.type);
-        if (isStatic) rt.global.bindings.set(staticKey(cls, f.name), v);
-        else obj.fields[f.name] = v;
-      }
-      return undefined;
-    });
+    const tok = rt.recorder.enter(node, env, depth, callDepth);
+    for (const f of cls.fields.filter(x => x.node === node && x.init)) {
+      const v = assignConvert(yield evalInit(f.init, env, rt, depth + 1, callDepth), f.type);
+      if (isStatic) rt.global.bindings.set(staticKey(cls, f.name), v);
+      else obj.fields[f.name] = v;
+    }
+    rt.recorder.exit(tok, undefined);
   }
 }
 
 /** new クラス名(引数) */
-function instantiate(cls, args, rt, depth, callDepth, loc, signature) {
+function* instantiate(cls, args, rt, depth, callDepth, loc, signature) {
   if (cls.builtin) {
     if (isSubclassOf(cls, ObjectClass) && cls !== ObjectClass) return makeThrowable(cls, isString(args[0]) ? args[0].s : null);
     return makeObject(cls);
@@ -619,25 +626,25 @@ function instantiate(cls, args, rt, depth, callDepth, loc, signature) {
   ensureInit(cls, rt);
   const obj = makeObject(cls);
   for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
-  construct(cls, obj, args, rt, depth, callDepth, loc, signature);
+  yield construct(cls, obj, args, rt, depth, callDepth, loc, signature);
   return obj;
 }
 
 /** コンストラクタを実行する（なければ既定のコンストラクタ：上のクラスの引数なしのコンストラクタとフィールドの初期化） */
-function construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
+function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
   if (cls.builtin) {
     if (cls !== ObjectClass && isString(args[0])) obj.fields.message = args[0];
     return;
   }
   if (cls.ctors.length === 0) {
     if (args.length) throw compileError(`クラス ${cls.name} のコンストラクタは引数を受け取りません`, loc, `constructor ${cls.name} in class ${cls.name} cannot be applied to given types;`);
-    construct(cls.superClass, obj, [], rt, depth, callDepth, loc);
+    yield construct(cls.superClass, obj, [], rt, depth, callDepth, loc);
     const env = new JScope(rt.global, 'block', { cls, thisObj: obj, method: null });
-    runFieldInits(cls, false, obj, env, rt, depth, callDepth);
+    yield runFieldInits(cls, false, obj, env, rt, depth, callDepth);
     return;
   }
   const c = chooseMethod(cls.ctors, args, loc, cls.name, signature);
-  callMethod(c, obj, args, rt, depth, callDepth, loc);
+  yield callMethod(c, obj, args, rt, depth, callDepth, loc);
 }
 
 // ── メソッドの呼び出し ────────────────────────────────────────────────────────
@@ -740,7 +747,7 @@ function makeLambda(node, env, rt) {
  * メソッド参照の値を作る。Integer::sum・Main::isEven（static）、String::length（1 つ目の引数のメソッド）、
  * System.out::println・obj::m（作ったときの値のメソッド）、Point::new（コンストラクタ）
  */
-function makeMethodRef(node, env, rt, d, callDepth) {
+function* makeMethodRef(node, env, rt, d, callDepth) {
   const o = node.object;
   // ArrayList::new・HashMap::new・StringBuilder::new（組み込みのクラスのコンストラクタ）
   const lib = o.type === 'Identifier' && node.name === 'new' && !localScope(o.name, env) && !rt.classes.has(o.name) ? o.name : null;
@@ -753,30 +760,32 @@ function makeMethodRef(node, env, rt, d, callDepth) {
     return f;
   }
   const typeName = o.type === 'Identifier' && isTypeName(o, env, rt);
-  const target = typeName ? lookupName(o.name, env, rt, o.loc) : evaluate(o, env, rt, d + 1, callDepth);
+  const target = typeName ? lookupName(o.name, env, rt, o.loc) : yield evaluate(o, env, rt, d + 1, callDepth);
   if (!typeName && target === null) throw npe(node.loc);
   const site = { loc: node.loc, end: node.end, callee: { loc: node.loc, object: null }, arguments: [] };
   const name = node.name;
   let arity;
-  let call;
+  let call;   // 呼ぶ（ジェネレーターを返す）
   if (typeName && name === 'new') {
-    call = (args, depth, cd, loc) => instantiate(target, args, rt, depth, cd, loc);
+    call = function* (args, depth, cd, loc) { return yield instantiate(target, args, rt, depth, cd, loc); };
   } else if (typeName && isClass(target)) {
     const statics = findMethods(target, name).filter(m => m.static);
     arity = statics[0]?.paramTypes.length ?? ((findMethods(target, name)[0]?.paramTypes.length ?? 0) + 1);
-    call = (args, depth, cd, loc) => {
+    call = function* (args, depth, cd, loc) {
       const st = statics.filter(m => m.paramTypes.length === args.length);
-      if (st.length) { ensureInit(target, rt); return callMethod(chooseMethod(st, args, loc, name), null, args, rt, depth, cd, loc); }
-      return invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd);
+      if (st.length) { ensureInit(target, rt); return yield callMethod(chooseMethod(st, args, loc, name), null, args, rt, depth, cd, loc); }
+      return yield invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd);
     };
   } else if (typeName && isBuiltin(target)) {
     // Integer::sum・Math::max・String::valueOf は static、String::length・String::compareTo は 1 つ目の引数のメソッド
     const isStatic = typeof target.members[name] === 'function';
     arity = isStatic ? undefined : name === 'compareTo' || name === 'equals' || name === 'compareToIgnoreCase' ? 2 : 1;
-    call = (args, depth, cd, loc) => (isStatic ? invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd)
-      : invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd));
+    call = function* (args, depth, cd, loc) {
+      return yield (isStatic ? invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd)
+        : invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd));
+    };
   } else {
-    call = (args, depth, cd, loc) => invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd);
+    call = function* (args, depth, cd, loc) { return yield invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd); };
   }
   const f = { __type__: 'JLambda', name: node.text };
   Object.defineProperty(f, '__fn', { value: { ref: call, arity, node }, enumerable: false });
@@ -787,23 +796,23 @@ function makeMethodRef(node, env, rt, d, callDepth) {
  * ラムダ式・メソッド参照・関数型インターフェースを実装した自作のオブジェクトを呼ぶ。
  * name は抽象メソッドの名前（自作のオブジェクトのとき、どのメソッドを呼ぶか）
  */
-function callFunctional(f, args, rt, depth, callDepth, loc, name) {
+function* callFunctional(f, args, rt, depth, callDepth, loc, name) {
   if (f === null || f === undefined) throw npe(loc);
   if (isJObject(f)) {
     const cands = findMethods(f.cls, name).filter(m => !m.static && m.body && m.paramTypes.length === args.length);
     if (!cands.length) throw compileError(`クラス ${f.cls.name} にメソッド ${name} はありません`, loc, 'cannot find symbol');
-    return callMethod(dispatch(f, chooseMethod(cands, args, loc, name)), f, args, rt, depth, callDepth, loc);
+    return yield callMethod(dispatch(f, chooseMethod(cands, args, loc, name)), f, args, rt, depth, callDepth, loc);
   }
   const fn = f.__fn;
   if (fn.native) {
     try { return fn.native(args, rt.bctx); } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = loc; throw e; }
   }
-  if (fn.ref) return fn.ref(args, depth, callDepth, loc);
-  return callLambda(fn, args, rt, depth, callDepth, loc);
+  if (fn.ref) return yield fn.ref(args, depth, callDepth, loc);
+  return yield callLambda(fn, args, rt, depth, callDepth, loc);
 }
 
 /** ラムダ式の本体を、新しいフレーム（名前は lambda）で実行する。とらえた変数は、フレームのローカル変数になる */
-function callLambda(fn, args, rt, depth, callDepth, loc) {
+function* callLambda(fn, args, rt, depth, callDepth, loc) {
   if (callDepth + 1 > MAX_CALL_DEPTH) throw new JavaError('StackOverflowError', null, loc);
   const { node, captured } = fn;
   const frame = { name: 'lambda', loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
@@ -823,7 +832,7 @@ function callLambda(fn, args, rt, depth, callDepth, loc) {
     if (node.expression && !node.bodyNode) {
       Object.defineProperty(node, 'bodyNode', { value: { type: 'LambdaBody', body: node.body, loc: node.body.loc, end: node.body.end, range: node.body.range }, enumerable: false });
     }
-    const r = evaluate(node.expression ? node.bodyNode : node.body, fenv, rt, depth, callDepth + 1);
+    const r = yield evaluate(node.expression ? node.bodyNode : node.body, fenv, rt, depth, callDepth + 1);
     v = node.expression ? r : r instanceof ReturnSignal ? r.value : undefined;
   } finally {
     rt.recorder.popFrame();
@@ -834,7 +843,7 @@ function callLambda(fn, args, rt, depth, callDepth, loc) {
 }
 
 /** ユーザーのメソッド・コンストラクタを呼ぶ */
-export function callMethod(m, target, args, rt, depth, callDepth, loc) {
+export function* callMethod(m, target, args, rt, depth, callDepth, loc) {
   if (callDepth + 1 > MAX_CALL_DEPTH) throw new JavaError('StackOverflowError', null, loc);
   // フレームに「変数名 → 宣言の型」の表（varTypes）を持たせる。画面がコールスタック・メモリのビューで
   // int x のように型を表示する（言語プロファイルの varType。ADR-002 追記）。表は宣言のたびに足していく
@@ -856,11 +865,11 @@ export function callMethod(m, target, args, rt, depth, callDepth, loc) {
       const explicit = first?.type === 'ExpressionStatement' && first.expression.constructorCall;
       if (!explicit) {
         // 暗黙の super()：上のクラスのコンストラクタ、続いてこのクラスのフィールドの初期化子
-        construct(m.cls.superClass, target, [], rt, depth, callDepth + 1, loc);
-        runFieldInits(m.cls, false, target, fenv, rt, depth, callDepth + 1);
+        yield construct(m.cls.superClass, target, [], rt, depth, callDepth + 1, loc);
+        yield runFieldInits(m.cls, false, target, fenv, rt, depth, callDepth + 1);
       }
     }
-    result = evaluate(m.body, fenv, rt, depth, callDepth + 1);
+    result = yield evaluate(m.body, fenv, rt, depth, callDepth + 1);
   } finally {
     recorder.popFrame();
   }
@@ -1036,8 +1045,8 @@ function isConstantExpression(n) {
 // ── 初期化子・配列 ────────────────────────────────────────────────────────────
 
 /** 変数の初期化子を評価する（配列の初期化子 { … } の要素の型は、パーサーが宣言の型から決めてある） */
-function evalInit(init, env, rt, d, callDepth) {
-  return evaluate(init, env, rt, d, callDepth);
+function* evalInit(init, env, rt, d, callDepth) {
+  return yield evaluate(init, env, rt, d, callDepth);
 }
 
 function newArray(elemType, sizes, level) {
@@ -1071,12 +1080,15 @@ function trimFailedTry(trace, start) {
  * @param {JScope} env
  * @param {object} rt createRuntime() の戻り値
  */
-export function evaluate(node, env, rt, depth = 0, callDepth = 0) {
+export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   if (!node) return undefined;
   // 型の名前（System・Math・クラス名）と、そこから組み込みのオブジェクトを取り出すだけの参照（System.out）は、
   // Java では値を持つ式ではないので記録しない（式評価のビューで class System と置き換わらないように。ADR-003 追記）
-  if (isTypeReference(node, env, rt)) return _eval(node, env, rt, depth, callDepth);
-  const v = rt.recorder.record(node, env, depth, callDepth, () => _eval(node, env, rt, depth, callDepth));
+  if (isTypeReference(node, env, rt)) return yield* _eval(node, env, rt, depth, callDepth);
+  // 記録は enter と exit で _eval をはさむ（例外で終わったときは exit を記録しない。共通コアの record と同じ）
+  const tok = rt.recorder.enter(node, env, depth, callDepth);
+  const v = yield* _eval(node, env, rt, depth, callDepth);
+  rt.recorder.exit(tok, v);
   // 静的な検査が「ここで Integer などから取り出す」と印を付けた式が null なら、本物と同じく intValue() の呼び出しの
   // NullPointerException（int c = map.get(w); の形。ADR-009）
   if (v === null && node.unboxFrom) throw unboxNpe(node.unboxFrom, node, env, rt);
@@ -1108,9 +1120,15 @@ function isTypeReference(node, env, rt) {
   return false;
 }
 
-function _eval(node, env, rt, depth, callDepth) {
+function* _eval(node, env, rt, depth, callDepth) {
   const d = depth + 1;
+  // 子の評価（ジェネレーター）。`yield ev(子)` で駆動役に渡す
   const ev = (n, e = env) => evaluate(n, e, rt, d, callDepth);
+  const evAll = function* (nodes) {
+    const vs = [];
+    for (const n of nodes) vs.push(yield ev(n));
+    return vs;
+  };
 
   switch (node.type) {
     case 'Program': {
@@ -1121,7 +1139,7 @@ function _eval(node, env, rt, depth, callDepth) {
           node.body[0]?.loc ?? node.loc, `error: can't find main(String[]) method in class: ${mainCls?.name ?? ''}`);
       }
       ensureInit(mainCls, rt);
-      callMethod(main, null, [makeArray('String', [])], rt, d, callDepth, main.node.loc);
+      yield callMethod(main, null, [makeArray('String', [])], rt, d, callDepth, main.node.loc);
       return undefined;
     }
 
@@ -1129,13 +1147,13 @@ function _eval(node, env, rt, depth, callDepth) {
       // メソッドの本体のブロックは、引数と同じスコープ（Java では本体で引数と同じ名前を宣言できない）
       const benv = node.methodBody ? env : new JScope(env, 'block');
       for (const s of node.body) {
-        const r = ev(s, benv);
+        const r = yield ev(s, benv);
         if (isSignal(r)) return r;
       }
       return undefined;
     }
     case 'EmptyStatement': return undefined;
-    case 'ExpressionStatement': return ev(node.expression);
+    case 'ExpressionStatement': return yield ev(node.expression);
 
     case 'VariableDeclaration': {
       for (const decl of node.declarations) {
@@ -1145,7 +1163,7 @@ function _eval(node, env, rt, depth, callDepth) {
         }
         let t = decl.varType;
         if (decl.init) {
-          const v = evalInit(decl.init, env, rt, d, callDepth);
+          const v = yield evalInit(decl.init, env, rt, d, callDepth);
           if (t === 'var') t = typeName(v);
           declare(env, name, t, assignConvert(v, t));
         } else declare(env, name, t);
@@ -1154,12 +1172,12 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'IfStatement':
-      if (ev(node.test)) return ev(node.consequent);
-      return node.alternate ? ev(node.alternate) : undefined;
+      if (yield ev(node.test)) return yield ev(node.consequent);
+      return node.alternate ? yield ev(node.alternate) : undefined;
 
     case 'WhileStatement':
-      while (ev(node.test)) {
-        const r = ev(node.body);
+      while (yield ev(node.test)) {
+        const r = yield ev(node.body);
         if (r instanceof BreakSignal) break;
         if (r instanceof ContinueSignal) continue;
         if (isSignal(r)) return r;
@@ -1168,28 +1186,28 @@ function _eval(node, env, rt, depth, callDepth) {
 
     case 'DoWhileStatement':
       do {
-        const r = ev(node.body);
+        const r = yield ev(node.body);
         if (r instanceof BreakSignal) break;
         if (r instanceof ContinueSignal) continue;
         if (isSignal(r)) return r;
-      } while (ev(node.test));
+      } while (yield ev(node.test));
       return undefined;
 
     case 'ForStatement': {
       const fenv = new JScope(env, 'block');
-      if (node.init) ev(node.init, fenv);
+      if (node.init) yield ev(node.init, fenv);
       for (;;) {
-        if (node.test && !ev(node.test, fenv)) break;
-        const r = ev(node.body, fenv);
+        if (node.test && !(yield ev(node.test, fenv))) break;
+        const r = yield ev(node.body, fenv);
         if (r instanceof BreakSignal) break;
         if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
-        if (node.update) ev(node.update, fenv);
+        if (node.update) yield ev(node.update, fenv);
       }
       return undefined;
     }
 
     case 'ForOfStatement': {
-      const coll = ev(node.right);
+      const coll = yield ev(node.right);
       if (coll === null) throw npeAt(node.right.loc, 'Cannot read the array length', node.right, env, rt);
       if (!Array.isArray(coll)) throw compileError('拡張 for 文（for (型 変数 : …)）で繰り返せるのは配列とリストだけです', node.right.loc, 'for-each not applicable to expression type');
       // 各回のループ変数への代入を LoopBinding として記録する（「人」のステップが各回で止まる。ADR-003）
@@ -1212,7 +1230,7 @@ function _eval(node, env, rt, depth, callDepth) {
           declare(ienv, node.left.name, t, assignConvert(items[i], t));
           return ienv.bindings.get(node.left.name);
         });
-        const r = ev(node.body, ienv);
+        const r = yield ev(node.body, ienv);
         if (r instanceof BreakSignal) break;
         if (r instanceof ContinueSignal) continue;
         if (isSignal(r)) return r;
@@ -1221,23 +1239,23 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'SwitchStatement': {
-      const r = runSwitch(node, env, rt, d, callDepth);
+      const r = yield runSwitch(node, env, rt, d, callDepth);
       return r instanceof BreakSignal || r instanceof YieldSignal ? undefined : r;
     }
     case 'SwitchExpression': {
       // switch 式：当てはまった case の値（-> の右の式、または yield の値。ADR-008）
-      const r = runSwitch(node, env, rt, d, callDepth);
+      const r = yield runSwitch(node, env, rt, d, callDepth);
       if (r instanceof YieldSignal) return r.value;
       throw compileError('switch 式が値を出さずに終わりました（yield が必要です）', node.loc, 'switch expression completes without providing a value');
     }
-    case 'YieldStatement': return new YieldSignal(ev(node.argument));
+    case 'YieldStatement': return new YieldSignal(yield ev(node.argument));
 
     case 'BreakStatement': return new BreakSignal();
     case 'ContinueStatement': return new ContinueSignal();
-    case 'ReturnStatement': return new ReturnSignal(node.argument ? ev(node.argument) : undefined);
+    case 'ReturnStatement': return new ReturnSignal(node.argument ? yield ev(node.argument) : undefined);
 
     case 'ThrowStatement': {
-      const exc = ev(node.argument);
+      const exc = yield ev(node.argument);
       if (exc === null) throw npeAt(node.loc, 'Cannot throw exception', node.argument, env, rt);
       if (!isThrowable(exc)) throw compileError('throw できるのは例外のオブジェクトだけです', node.loc, 'incompatible types');
       throw new JThrow(exc, node.loc);
@@ -1251,10 +1269,11 @@ function _eval(node, env, rt, depth, callDepth) {
       let result;
       let pending = null;   // finally のあとで投げ直す例外
       try {
-        const r = ev(node.block);
+        const r = yield ev(node.block);
         if (isSignal(r)) result = r;
       } catch (err) {
-        // ホストの JS のスタックのあふれは、Java の StackOverflowError として捕まえられる（深さは本物より浅い。ADR-002）
+        // ホストの JS のスタックのあふれ（組み込みのメソッドから呼び戻した toString などの入れ子が深いとき）は、
+        // Java の StackOverflowError として捕まえられる（ADR-002・ADR-013）
         const exc = toJavaException(err)
           ?? (err instanceof RangeError && /call stack|too much recursion/i.test(err.message) ? makeThrowable(BUILTIN_CLASSES.get('StackOverflowError'), null) : null);
         if (!exc) throw err;   // コンパイルエラー・上限超過は catch で捕まえない
@@ -1274,7 +1293,7 @@ function _eval(node, env, rt, depth, callDepth) {
             return exc;
           });
           try {
-            const r = ev(h.body, cenv);
+            const r = yield ev(h.body, cenv);
             if (isSignal(r)) result = r;
           } catch (err2) {
             pending = err2;
@@ -1283,7 +1302,7 @@ function _eval(node, env, rt, depth, callDepth) {
         }
       }
       if (node.finalizer) {
-        const rf = ev(node.finalizer);
+        const rf = yield ev(node.finalizer);
         if (isSignal(rf)) return rf;   // finally の return・break は、例外や前の return より優先する
       }
       if (pending) throw pending;
@@ -1318,8 +1337,8 @@ function _eval(node, env, rt, depth, callDepth) {
     }
 
     case 'BinaryExpression': {
-      const a = ev(node.left);
-      const b = ev(node.right);
+      const a = yield ev(node.left);
+      const b = yield ev(node.right);
       // 両側がラッパー型の == は参照の比較。値の箱は持たないので、Integer.valueOf のキャッシュの規則で決める（ADR-007）
       if (node.boxedCompare) return boxedSame(a, b, node.boxedCompare) === (node.operator === '==');
       const r = binop(node.operator, a, b, node.loc, rt);
@@ -1327,46 +1346,46 @@ function _eval(node, env, rt, depth, callDepth) {
       return isString(r) && isConstantExpression(node) ? rt.intern(r.s) : r;
     }
     case 'LogicalExpression': {
-      const a = ev(node.left);
-      if (node.operator === '&&') return a ? ev(node.right) : false;
-      return a ? true : ev(node.right);
+      const a = yield ev(node.left);
+      if (node.operator === '&&') return a ? yield ev(node.right) : false;
+      return a ? true : yield ev(node.right);
     }
-    case 'UnaryExpression': return unop(node.operator, ev(node.argument), node.loc);
+    case 'UnaryExpression': return unop(node.operator, yield ev(node.argument), node.loc);
     case 'UpdateExpression': {
-      const lv = lvalue(node.argument, env, rt, d, callDepth);
+      const lv = yield lvalue(node.argument, env, rt, d, callDepth);
       const old = lv.get();
       const nv = assignConvert(binop(node.operator === '++' ? '+' : '-', old, 1, node.loc, rt), lv.type);
       lv.set(nv);
       return node.prefix ? nv : old;
     }
     case 'AssignmentExpression': {
-      const lv = lvalue(node.left, env, rt, d, callDepth);
+      const lv = yield lvalue(node.left, env, rt, d, callDepth);
       let v;
-      if (node.operator === '=') v = assignConvert(ev(node.right), lv.type);
+      if (node.operator === '=') v = assignConvert(yield ev(node.right), lv.type);
       else {
         const old = lv.get();
         // 複合代入は暗黙のキャストを含む（int x; x += 1.5 は x = (int)(x + 1.5)）
-        v = coerce(binop(node.operator.slice(0, -1), old, ev(node.right), node.loc, rt), lv.type);
+        v = coerce(binop(node.operator.slice(0, -1), old, yield ev(node.right), node.loc, rt), lv.type);
       }
       lv.set(v);
       return v;
     }
     case 'ConditionalExpression': {
-      const v = ev(node.test) ? ev(node.consequent) : ev(node.alternate);
+      const v = (yield ev(node.test)) ? yield ev(node.consequent) : yield ev(node.alternate);
       // 両側の型から決まる結果の型（静的な検査が付けた印）に変換する（true ? 1 : 2.0 は 1.0）
       return node.resultType ? coerce(v, node.resultType) : v;
     }
     case 'SequenceExpression': {
       let r;
-      for (const e of node.expressions) r = ev(e);
+      for (const e of node.expressions) r = yield ev(e);
       return r;
     }
 
     case 'MemberExpression': {
-      if (node.computed) return lvalue(node, env, rt, d, callDepth).get();
+      if (node.computed) return (yield lvalue(node, env, rt, d, callDepth)).get();
       const name = node.property.name;
-      if (node.object.type === 'Super') return lvalue(node, env, rt, d, callDepth).get();
-      const obj = ev(node.object);
+      if (node.object.type === 'Super') return (yield lvalue(node, env, rt, d, callDepth)).get();
+      const obj = yield ev(node.object);
       if (obj === null) {
         const action = name === 'length' && node.objType?.endsWith('[]') ? 'Cannot read the array length' : `Cannot read field "${name}"`;
         throw npeAt(node.loc, action, node.object, env, rt);
@@ -1384,16 +1403,16 @@ function _eval(node, env, rt, depth, callDepth) {
       throw compileError(`${typeName(obj)} にフィールド ${name} はありません`, node.loc, 'cannot find symbol');
     }
 
-    case 'CallExpression': return evalCall(node, env, rt, d, callDepth);
+    case 'CallExpression': return yield evalCall(node, env, rt, d, callDepth);
 
     case 'LambdaExpression': return makeLambda(node, env, rt);
-    case 'LambdaBody': return ev(node.body);
-    case 'MethodReference': return makeMethodRef(node, env, rt, d, callDepth);
+    case 'LambdaBody': return yield ev(node.body);
+    case 'MethodReference': return yield makeMethodRef(node, env, rt, d, callDepth);
 
     case 'NewExpression': {
       const name = node.callee.name;
       if ((name === 'ArrayList' || name === 'StringBuilder') && !rt.classes.has(name)) {
-        const args = node.arguments.map(a => ev(a));
+        const args = yield* evAll(node.arguments);
         if (name === 'StringBuilder') return makeStringBuilder(args, rt.bctx);
         // new ArrayList<>()・new ArrayList<>(容量)・new ArrayList<>(別のリスト)。要素の型は静的な検査が付けた印（ADR-007）
         if (args[0] === null) throw new JavaError('NullPointerException', null, node.loc);
@@ -1401,7 +1420,7 @@ function _eval(node, env, rt, depth, callDepth) {
       }
       // HashMap・TreeMap・LinkedHashMap・HashSet・TreeSet・LinkedHashSet。型引数は静的な検査が付けた印（ADR-009）
       if ((MAP_KINDS.has(name) || SET_KINDS.has(name)) && name !== 'Map' && name !== 'Set' && !rt.classes.has(name)) {
-        const args = node.arguments.map(a => ev(a));
+        const args = yield* evAll(node.arguments);
         const ta = node.typeArgs ?? [];
         try {
           if (MAP_KINDS.has(name)) return constructMap(name, args, { keyType: ta[0] ?? null, valType: ta[1] ?? null }, rt.bctx);
@@ -1413,31 +1432,31 @@ function _eval(node, env, rt, depth, callDepth) {
       }
       if (name === 'Scanner' && !rt.classes.has('Scanner')) {
         // new Scanner(System.in)：入力欄の内容を読む（ADR-005）
-        node.arguments.forEach(a => ev(a));
+        yield* evAll(node.arguments);
         return createScanner(rt.input);
       }
       if (name === 'String' && !rt.classes.has('String')) {
         // new String(…) は、中身が同じでも別のオブジェクト（== が false になる）
-        const args = node.arguments.map(a => ev(a));
+        const args = yield* evAll(node.arguments);
         if (args.length > 1) throw compileError('new String(…) の引数は 0 個か 1 個です', node.loc, 'no suitable constructor found for String');
         return makeString(args.length ? stringOf(args[0], rt) : '');
       }
       const cls = rt.classes.get(name) ?? BUILTIN_CLASSES.get(name);
       if (!cls) throw compileError(`クラス ${name} が見つかりません`, node.callee.loc, 'cannot find symbol');
-      const args = node.arguments.map(a => ev(a));
-      return instantiate(cls, args, rt, d, callDepth, node.loc, node.signature);
+      const args = yield* evAll(node.arguments);
+      return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature);
     }
 
     case 'NewArrayExpression': {
-      if (node.init) return ev(node.init);
-      const sizes = node.dims.map(x => coerce(ev(x), 'int'));
+      if (node.init) return yield ev(node.init);
+      const sizes = (yield* evAll(node.dims)).map(x => coerce(x, 'int'));
       return newArray(node.elemType, sizes, 0);
     }
     case 'ArrayExpression':
-      return makeArray(node.elemType, node.elements.map(e => assignConvert(ev(e), node.elemType)));
+      return makeArray(node.elemType, (yield* evAll(node.elements)).map(v => assignConvert(v, node.elemType)));
 
     case 'CastExpression': {
-      const v = ev(node.argument);
+      const v = yield ev(node.argument);
       const t = node.targetType;
       if (isPrimitiveType(t)) return coerce(v, t);
       if (v !== null && !instanceOf(v, t)) {
@@ -1446,7 +1465,7 @@ function _eval(node, env, rt, depth, callDepth) {
       return v;
     }
     case 'InstanceofExpression': {
-      const v = ev(node.expression);
+      const v = yield ev(node.expression);
       const ok = instanceOf(v, node.targetType);
       // o instanceof String s：当てはまれば s に入れる（今のブロックの変数にする。ADR-008）
       if (ok && node.binding) declare(env, node.binding.name, node.targetType, v);
@@ -1457,20 +1476,23 @@ function _eval(node, env, rt, depth, callDepth) {
 }
 
 /** メソッドの呼び出し式 */
-function evalCall(node, env, rt, d, callDepth) {
-  const ev = (n) => evaluate(n, env, rt, d, callDepth);
-  const evArgs = () => node.arguments.map(a => ev(a));
+function* evalCall(node, env, rt, d, callDepth) {
+  const evArgs = function* () {
+    const vs = [];
+    for (const a of node.arguments) vs.push(yield evaluate(a, env, rt, d, callDepth));
+    return vs;
+  };
   const callee = node.callee;
   const ctx = ctxOf(env);
 
   // super(…)・this(…)（コンストラクタの最初の文）
   if (node.constructorCall) {
-    const args = evArgs();
+    const args = yield* evArgs();
     if (callee.type === 'Super') {
-      construct(ctx.cls.superClass, ctx.thisObj, args, rt, d, callDepth, node.loc);
-      runFieldInits(ctx.cls, false, ctx.thisObj, env, rt, d, callDepth);
+      yield construct(ctx.cls.superClass, ctx.thisObj, args, rt, d, callDepth, node.loc);
+      yield runFieldInits(ctx.cls, false, ctx.thisObj, env, rt, d, callDepth);
     } else {
-      callMethod(chooseMethod(ctx.cls.ctors, args, node.loc, ctx.cls.name), ctx.thisObj, args, rt, d, callDepth, node.loc);
+      yield callMethod(chooseMethod(ctx.cls.ctors, args, node.loc, ctx.cls.name), ctx.thisObj, args, rt, d, callDepth, node.loc);
     }
     return undefined;
   }
@@ -1485,13 +1507,13 @@ function evalCall(node, env, rt, d, callDepth) {
     const cands = ctx.cls ? findMethods(ctx.cls, callee.name) : [];
     if (!cands.length) throw compileError(`メソッド ${callee.name} が見つかりません`, callee.loc, 'cannot find symbol');
     recordCallee(() => methodValue(rt, cands));
-    const args = evArgs();
+    const args = yield* evArgs();
     let m = chooseMethod(cands, args, node.loc, callee.name, node.signature);
     if (!m.static) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中から、インスタンスのメソッド ${m.name} は呼べません`, node.loc, `non-static method ${m.name}(${m.paramTypes.join(',')}) cannot be referenced from a static context`);
       m = dispatch(ctx.thisObj, m);
     }
-    return callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc);
+    return yield callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc);
   }
 
   const name = callee.property.name;
@@ -1500,36 +1522,35 @@ function evalCall(node, env, rt, d, callDepth) {
     const sup = ctx.cls.superClass;
     const cands = sup.builtin ? [] : findMethods(sup, name);
     recordCallee(() => (cands.length ? methodValue(rt, cands) : nativeValue(rt, name)));
-    const args = evArgs();
+    const args = yield* evArgs();
     if (sup.builtin) return objectMethod(ctx.thisObj, name, args, rt, node.loc);
-    return callMethod(chooseMethod(cands, args, node.loc, name, node.signature), ctx.thisObj, args, rt, d, callDepth, node.loc);
+    return yield callMethod(chooseMethod(cands, args, node.loc, name, node.signature), ctx.thisObj, args, rt, d, callDepth, node.loc);
   }
 
-  let obj;
-  recordCallee(() => {
-    obj = evaluate(callee.object, env, rt, d + 1, callDepth);
-    return calleeValue(obj, name, rt);
-  });
-  const args = evArgs();
-  return invokeOn(obj, name, args, node, env, rt, d, callDepth);
+  // 受け手の式（obj）は、呼び出し先のイベントの中で評価する
+  const tok = rt.recorder.enter(callee, env, d, callDepth);
+  const obj = yield evaluate(callee.object, env, rt, d + 1, callDepth);
+  rt.recorder.exit(tok, calleeValue(obj, name, rt));
+  const args = yield* evArgs();
+  return yield invokeOn(obj, name, args, node, env, rt, d, callDepth);
 }
 
 /**
  * obj.name(args) を、受け手の値の種類ごとに呼ぶ（evalCall と、メソッド参照 System.out::println などから。ADR-010）。
  * node は呼び出しの式（メソッド参照からは、位置と callee だけを持つノード）
  */
-function invokeOn(obj, name, args, node, env, rt, d, callDepth) {
+function* invokeOn(obj, name, args, node, env, rt, d, callDepth) {
   // 組み込みのメソッドがラムダ式を呼ぶときの、呼んだ所（ctx.call が使う。入れ子の呼び出しのために戻す）
   const saved = rt.callSite;
   rt.callSite = { env, depth: d + 1, callDepth, loc: node.loc };
   try {
-    return invokeOnInner(obj, name, args, node, env, rt, d, callDepth);
+    return yield invokeOnInner(obj, name, args, node, env, rt, d, callDepth);
   } finally {
     rt.callSite = saved;
   }
 }
 
-function invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
+function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   const callee = node.callee;
   if (isBuiltin(obj)) {
     const f = obj.members[name];
@@ -1554,7 +1575,7 @@ function invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       }
     }
     const m = chooseMethod(findMethods(obj, name).filter(x => x.static), args, node.loc, name, node.signature);
-    return callMethod(m, null, args, rt, d, callDepth, node.loc);
+    return yield callMethod(m, null, args, rt, d, callDepth, node.loc);
   }
   if (obj === null) {
     const sig = methodDescriptor(node);
@@ -1579,7 +1600,7 @@ function invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   }
   if (isJObject(obj)) {
     const cands = findMethods(obj.cls, name).filter(x => !x.static && x.body);
-    if (cands.length) return callMethod(dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature)), obj, args, rt, d, callDepth, node.loc);
+    if (cands.length) return yield callMethod(dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature)), obj, args, rt, d, callDepth, node.loc);
     // enum の定数のメソッド（ADR-008）
     if (isEnumConstant(obj)) {
       switch (name) {
@@ -1599,7 +1620,7 @@ function invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       const r = functionalDefault(obj, name, args, rt.bctx);
       if (r !== undefined) return r;
     } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = node.loc; throw e; }
-    return callFunctional(obj, args, rt, d, callDepth, node.loc, name);
+    return yield callFunctional(obj, args, rt, d, callDepth, node.loc, name);
   }
   if (isArray(obj) && name === 'clone') return makeArray(obj.__jelem, obj);
   // リスト・StringBuilder・ラッパー型（Integer など）のメソッド（ADR-007）

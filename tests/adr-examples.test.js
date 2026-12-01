@@ -373,3 +373,15 @@ test('ADR-012 例：変わっていない long[] は「変わった」と強調�
   assert.equal(flagged, 4);       // 作ったとき・memo[1] = 1・memo[2]・memo[3]
   assert.ok(onlyI >= 2);          // i だけが変わるステップでは i だけが強調される
 });
+
+test('ADR-013 例：止まる再帰は sum(1000) まで動く。止まらない再帰は上限（1,200 段）で、本物はもっと深く動くと説明して止まる', () => {
+  const sum = (n) => main(`        System.out.println(sum(${n}));`).replace('public class Main {\n',
+    'public class Main {\n    static int sum(int n) {\n        if (n == 0) return 0;\n        return n + sum(n - 1);\n    }\n');
+  assert.deepEqual(output(sum(1000)), ['500500']);
+  const err = (() => { try { new JavaDebugger(main('        down(0);', '').replace('public class Main {\n',
+    'public class Main {\n    static void down(int k) {\n        down(k + 1);\n    }\n')); } catch (e) { return e; } return null; })();
+  assert.ok(err, '止まらない再帰はエラーになる');
+  assert.match(err.message, /このツールで扱える深さは 1,200 段までです/);
+  assert.match(err.message, /止まる再帰なら、本物の Java ではもっと深くまで動きます/);
+  assert.match(err.message, /java\.lang\.StackOverflowError/);
+});

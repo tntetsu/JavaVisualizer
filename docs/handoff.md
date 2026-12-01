@@ -12,10 +12,11 @@
 - わざと壊す確認（mutation）に 2 通り足して 42 通り。ゲート：`coverage:check`・わざと壊す確認（mutation）を通した。`test:dom` は対象のファイルを変えていないので流していない
 - JavaVisualizer は利用者の依頼でコミットし（`9d2553c`）、push した。台帳 XR-012 を `status: done` にして、agentic-coding-notes でコミットした（**push していない**。向こうのほかの作業中の変更はコミットに入れていない）
 - 公開（ワークフローの手動の実行）はしていない。2026-11-30 の公開（run 46414998967）のまま
+- push の CI は通った（run 46547812074。`2079c25` まで。`9d2553c` の run は次の push で取り消された）。注意に「setup-java v4 は古い」と出たので、利用者の依頼で `.github/workflows/deploy.yml` を `actions/setup-java@v5` に上げ、コミットして push した（v6 も出ている）
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb` で、push していないものを確かめる。push・公開は利用者に確認を取ってから。agentic-coding-notes の台帳のコミット（`6d3b658`）は、利用者の指示で push していない。push の CI の結果も確かめる
+1. `git status -sb` で、push していないものを確かめる。push・公開は利用者に確認を取ってから。agentic-coding-notes の台帳のコミット（`6d3b658`）は、利用者の指示で push していない。setup-java を v5 に上げた push の CI が通ったかを確かめる（`gh run list`）
 2. 台帳（セッションの始まりに `cross-repo-ledger.py` が見せる）：JavaVisualizer が直す先の「まだ」はない（XR-001・XR-009 は学期後）
 3. CppVisualizer に HAR が増えたら、読んで要るものを写し、[harness/README.md](harness/README.md) の印を上げる（`tests/docs.test.js` が知らせる）
 4. ADR を足したら、[sources-of-truth.md](sources-of-truth.md) の 2 節の写しを読み、印を上げる

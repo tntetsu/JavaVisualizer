@@ -48,7 +48,7 @@ jobs:
 
       # 本物の Java との比較テスト用（ローカルと同じ OpenJDK 21）
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'

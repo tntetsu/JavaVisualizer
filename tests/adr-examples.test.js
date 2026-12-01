@@ -342,3 +342,34 @@ test('ADR-006 追記：コード表示の色分けで、文字列の中の // �
   assert.match(highlight('double b = 1.5e3;'), /<tok-number>1\.5e3<\/tok-number>/);
   assert.match(highlight('@Override'), /<tok-keyword>@Override<\/tok-keyword>/);
 });
+
+test('ADR-012 例：変わっていない long[] は「変わった」と強調されない（変わったときだけ強調される）', async () => {
+  const { setLanguage } = await import('js-visualizer/src/lang/index.js');
+  const { DebuggerAdapter } = await import('js-visualizer/src/core/debugger-adapter.js');
+  const { createJavaProfile } = await import('../src/lang/java.js');
+  setLanguage(createJavaProfile({}));
+  const adapter = new DebuggerAdapter();
+  let state = null;
+  adapter.addEventListener('step', (e) => { state = e.detail; });
+  adapter.load(main([
+    '        long[] memo = new long[4];',
+    '        memo[1] = 1;',
+    '        for (int i = 2; i < 4; i++) {',
+    '            memo[i] = memo[i - 1] + memo[i - 2];',
+    '        }',
+  ].join('\n')));
+  const dbg = adapter.getDebugger();
+  const contents = () => JSON.stringify((dbg.getCurrentEvent().frameEnvs.at(-1)?.memo ?? []).map(String));
+  let prev = '[]', flagged = 0, onlyI = 0;
+  while (!dbg.humanStep().done) {
+    adapter.moveTo(dbg.cursor);
+    const now = contents();
+    // 画面が memo を「変わった」とするのは、memo の中身が前のステップと違うときだけ
+    assert.equal(state.changedVars.includes('memo'), now !== prev, `${dbg.getCurrentEvent().loc.line} 行目：${prev} → ${now}`);
+    if (state.changedVars.includes('memo')) flagged++;
+    if (state.changedVars.join() === 'i') onlyI++;
+    prev = now;
+  }
+  assert.equal(flagged, 4);       // 作ったとき・memo[1] = 1・memo[2]・memo[3]
+  assert.ok(onlyI >= 2);          // i だけが変わるステップでは i だけが強調される
+});

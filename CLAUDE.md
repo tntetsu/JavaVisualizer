@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-011 -->
+<!-- 反映済み: ADR-012 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -45,7 +45,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に Java のために足すものは、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。JS 版の画面が変わらないことを、PyVisualizer の `scripts/capture-js-dom.mjs`（変更前後のビルドの画面の HTML を比べる）で確かめる。Python 版が壊れないことも PyVisualizer のテストで確かめる
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.11.25.2`・`multilang-master-2026.11.25.2`（ADR-017 を含む）、JSVisualizer の `multilang-2026.11.30.2`（Java のための言語プロファイルの項目と、CppVisualizer の C のメモリの見せ方を含む。2026-11-30 に上げ、Java の表示が変わらないことを `node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で確かめた）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.12.01`・`multilang-master-2026.11.25.2`（共通コアは変わっていない変数の写しを前のイベントと共有する ADR-018 を含む。台帳 XR-016。master は ADR-017 を含む）、JSVisualizer の `multilang-2026.11.30.2`（Java のための言語プロファイルの項目と、CppVisualizer の C のメモリの見せ方を含む。2026-11-30 に上げ、Java の表示が変わらないことを `node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で確かめた。共通コアの違いは `node scripts/capture-dom.mjs --base-core <古いタグ>` で比べる）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（PyVisualizer の `package.json` と同じ）
 
 ### 確認を取ること

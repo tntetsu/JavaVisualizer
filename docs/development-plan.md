@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-011 -->
+<!-- 反映済み: ADR-012 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -84,6 +84,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 - 済み：ラムダ式・メソッド参照・関数型インターフェース（`forEach`・`sort`・`merge`・`Comparator` など。[ADR-010](adr/ADR-010-lambdas.md)）、サンプル `32_lambdas`
 - 済み：ストリーム（遅延評価を本物と同じ順序で）・`Optional`・`Collectors`（[ADR-011](adr/ADR-011-streams.md)）、サンプル `33_streams`
 - 公開：2026-11-26 にワークフローを手動で実行して公開した
+
+**Phase 5 のあと（2026-12-01）**：共通コアのタグを `multilang-core-2026.12.01` に上げ、変わっていない変数の写しを前のイベントと共有する（再帰が深いときのメモリ。台帳 XR-016）。`long[]` や循環を含むオブジェクトが、変わっていないのに毎回「変わった」と強調されていたのが消える（[ADR-012](adr/ADR-012-shared-snapshots.md)）。公開は次の手動の実行から
 
 ## 5. MVP の対象範囲（Phase 2）
 

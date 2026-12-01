@@ -10,6 +10,9 @@
  *   node scripts/capture-dom.mjs --only 28_hash_map,32_lambdas   一部のサンプルだけ
  *   node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.26.2   比べる相手だけ、画面（../JSVisualizer-multilang）の
  *                                                       そのタグでビルドする（画面のタグを上げても Java の表示が変わらないことの確認）
+ *   node scripts/capture-dom.mjs --base-core multilang-core-2026.11.25.2   比べる相手だけ、共通コア（../JSInterpreter-core）の
+ *                                                       そのタグでビルドする（共通コアのタグを上げたときの Java の表示の違いの確認。台帳 XR-016）
+ *   node scripts/capture-dom.mjs --dump <dir>           違いのあったサンプルの前後の記録（場面ごとの HTML 全体）を <dir>/<id>.json に書く
  *   node scripts/capture-dom.mjs --perturb              今の側だけ文字の幅をわざと変える（正規化がレイアウトの違いを吸収できるかの確認用）
  *
  * 表示を意図して変えたときは、出てきた違いが意図どおりかを読んで確かめる（違いがあれば終了コード 1）。
@@ -22,7 +25,7 @@
  */
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from './build.mjs';
@@ -36,6 +39,8 @@ const BASE = arg('--base') ?? 'HEAD';
 const ONLY = arg('--only') ? new Set(arg('--only').split(',')) : null;
 const PERTURB = process.argv.includes('--perturb');
 const BASE_VISUALIZER = arg('--base-visualizer');
+const BASE_CORE = arg('--base-core');
+const DUMP = arg('--dump');
 
 export { normalize };
 
@@ -47,22 +52,36 @@ console.log(`比べる相手：${BASE}（${git('rev-parse', '--short', BASE)}）
 git('worktree', 'add', '--detach', baseDir, BASE);
 const cleanup = () => { try { git('worktree', 'remove', '--force', baseDir); } catch { rmSync(baseDir, { recursive: true, force: true }); } };
 process.on('exit', cleanup);
-if (!BASE_VISUALIZER) {
-  symlinkSync(join(ROOT, 'node_modules'), join(baseDir, 'node_modules'));
-} else {
-  // 画面の古いタグを、画面のリポジトリから読むだけで取り出す（git archive。画面のリポジトリには何も書かない）。
+// 兄弟のリポジトリの古いタグを、読むだけで取り出す（git archive。兄弟のリポジトリには何も書かない）
+const extract = (repo, tag, dir) => {
+  mkdirSync(dir);
+  execFileSync('sh', ['-c', 'git -C "$1" archive "$2" | tar -x -C "$3"', 'sh', repo, tag, dir]);
+};
+const replaced = {};   // node_modules の名前 → 比べる相手だけに使う古いタグの置き場
+if (BASE_VISUALIZER) {
   // 依存（node_modules）と、git に入っていない JS のエンジンの bundle は、今の画面のものを使う
   const jsv = join(ROOT, '../JSVisualizer-multilang');
   const oldJsv = join(baseDir, '.base-visualizer');
-  mkdirSync(oldJsv);
-  execFileSync('sh', ['-c', 'git -C "$1" archive "$2" | tar -x -C "$3"', 'sh', jsv, BASE_VISUALIZER, oldJsv]);
+  extract(jsv, BASE_VISUALIZER, oldJsv);
   symlinkSync(join(jsv, 'node_modules'), join(oldJsv, 'node_modules'));
   copyFileSync(join(jsv, 'web/interpreter.bundle.js'), join(oldJsv, 'web/interpreter.bundle.js'));
+  replaced['js-visualizer'] = oldJsv;
+  console.log(`比べる相手の画面：${BASE_VISUALIZER}`);
+}
+if (BASE_CORE) {
+  // Java のエンジンが読むのは共通コア（src/core）だけで、共通コアは依存を持たない
+  const oldCore = join(baseDir, '.base-core');
+  extract(join(ROOT, '../JSInterpreter-core'), BASE_CORE, oldCore);
+  replaced['js-interpreter'] = oldCore;
+  console.log(`比べる相手の共通コア：${BASE_CORE}`);
+}
+if (!Object.keys(replaced).length) {
+  symlinkSync(join(ROOT, 'node_modules'), join(baseDir, 'node_modules'));
+} else {
   mkdirSync(join(baseDir, 'node_modules'));
   for (const f of readdirSync(join(ROOT, 'node_modules'))) {
-    symlinkSync(f === 'js-visualizer' ? oldJsv : join(ROOT, 'node_modules', f), join(baseDir, 'node_modules', f));
+    symlinkSync(replaced[f] ?? join(ROOT, 'node_modules', f), join(baseDir, 'node_modules', f));
   }
-  console.log(`比べる相手の画面：${BASE_VISUALIZER}`);
 }
 execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
 const baseIds = JSON.parse(execFileSync('node', ['-e', 'import("./scripts/build.mjs").then(m => console.log(JSON.stringify(m.readSamples().samples.map(s => s.id))))'], { cwd: baseDir }).toString());
@@ -101,11 +120,12 @@ for (const id of ids) {
   total += Object.keys(b).length;
   const d = compare(id, a, b);
   if (d) changed++;
+  if (d && DUMP) { mkdirSync(DUMP, { recursive: true }); writeFileSync(join(DUMP, `${id}.json`), JSON.stringify({ before: a, after: b })); }
   console.log(`${d ? '✗' : '✓'} ${id}${d ? `：${d} 件が違う` : ''}${b.pageerrors ? `（ブラウザのエラー：${b.pageerrors.split('\n')[0]}）` : ''}`);
 }
 await browser.close();
 // 全サンプルを HEAD と比べたら、確かめたソースの印を書く（違いの数も残す。コミットの前に hook が照らし合わせる）
-if (!ONLY && !PERTURB && !BASE_VISUALIZER && BASE === 'HEAD') {
+if (!ONLY && !PERTURB && !BASE_VISUALIZER && !BASE_CORE && BASE === 'HEAD') {
   if (hashOf('test-dom') === hashAtStart) {
     writeStamp('test-dom', { changedSamples: changed, compared: ids.length - added, records: total }, hashAtStart);
     console.log('印を書いた（.harness/test-dom.json）');

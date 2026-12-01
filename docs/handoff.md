@@ -11,14 +11,14 @@
 - ゲート：`coverage:check`・わざと壊す確認（mutation、47 通り）を通した。`test:dom` は対象のファイルを変えていないので流していない
 - 利用者の依頼で push した：JavaVisualizer の `7642e9b`（XR-013）・`9917374`（HAR-010）。push の CI は通った（run 46573510802。deploy は手動の実行でないので飛ばした）。agentic-coding-notes も push した。こちらの台帳のコミット `021d64e` は、ほかのセッションが先に push していた。今回の push で出たのは、ほかのセッションのコミット 2 つ（`fda9056` GoVisualizer の地図、`8c041e5` XR-013 を済みに）。PyVisualizer の側も済み、**台帳 XR-013 は `done`**
 - 利用者の依頼で台帳 XR-014（Cpp-HAR-030）の JavaVisualizer の側を直した（HAR-011）：`tests/docs.test.js` が台帳と CppVisualizer を `git rev-parse --git-common-dir` の隣で探す（わざと壊す確認の一時的な作業ツリーから見えず、3 つのテストが飛ばされていた）。わざと壊す確認（mutation）に 2 通り。直す前は 2 通りとも見逃し、直した後は見つけた（47 通り）。印は `Cpp-HAR-030`。写したときは CppVisualizer の HAR-030 は作業中だったが、その後コミットされた（`854349e`）
-- 利用者の依頼で push した：JavaVisualizer の `82fbd36`（XR-014。CI は通った、run 46575021765）、agentic-coding-notes の `bc6a3af`（Py）・`5619281`（Java）・`4ca455d`（CppVisualizer のセッションのコミット。Cpp・Go の側を済みと書いたもの）。CppVisualizer も HAR-030 をコミットした（`854349e`）。**XR-014 は Cpp・Java・Py の 3 つとも済みと書かれたが、台帳の status は `open` のまま**（閉じるかは利用者に確かめる）
+- 利用者の依頼で push した：JavaVisualizer の `82fbd36`（XR-014。CI は通った、run 46575021765）、agentic-coding-notes の `bc6a3af`（Py）・`5619281`（Java）・`4ca455d`（CppVisualizer のセッションのコミット。Cpp・Go の側を済みと書いたもの）。CppVisualizer も HAR-030 をコミットした（`854349e`）。**台帳 XR-014 は `done`**（CppVisualizer のセッションが閉じて push した。`220d362`）
 - 公開（ワークフローの手動の実行）はしていない。2026-11-30 の公開（run 46414998967）のまま
 
 ### 次のセッションの最初にやること
 
 1. `git status -sb` で、push していないものを確かめる（この引継ぎの書き換えは、HAR-010 の進め方どおり、文書だけなのですぐには push しない）。push・公開は利用者に確認を取ってから
 2. 次に文書だけの push をしたとき、`gh run list` で CI が始まらないことを確かめ、[harness/HAR-010](harness/HAR-010-ci-runs-on-docs.md) の「まだ確かめていない」を直す
-3. 台帳 XR-014 は 3 つとも済み。利用者がよければ `status: done` にし、`node cross-repo/index.mjs` で一覧を作り直してコミットする。ほかの「まだ」は XR-001・XR-009（学期後）。この引継ぎの書き換えは文書だけなので、次の作業と一緒に push する
+3. 台帳：JavaVisualizer が直す先の「まだ」はない（XR-013・XR-014 は済み。XR-001・XR-009 は学期後）。引継ぎの書き換えのコミット（`7108b85` とその後）は文書だけなので、次の作業と一緒に push する
 4. CppVisualizer に HAR が増えたら、読んで要るものを写し、[harness/README.md](harness/README.md) の印を上げる。ADR を足したら [sources-of-truth.md](sources-of-truth.md) の 2 節の写しの印を上げる
 5. 前のセッションの状態は [handoff-history.md](handoff-history.md)
 

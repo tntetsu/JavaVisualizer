@@ -8,6 +8,7 @@
  * （取り込みで中身を空にする。Cpp-HAR-013）だけで、setTimeout で描くビューはない。
  */
 import { pageSnapshot } from './page-snapshot.mjs';
+import { waitForCode } from './page-ready.mjs';
 
 /** 表示が落ち着くまで待つ上限（ms）。超えたら、そのときの表示を取り込み、落ち着かなかったことを数える */
 export const SETTLE_MAX_MS = Number(process.env.SETTLE_MAX_MS ?? 3000);
@@ -65,7 +66,8 @@ export async function captureScenes(browser, url, { select = null, perturb = fal
   await page.goto(url, { waitUntil: 'networkidle' });
   // ?code= のサンプルは、画面が fetch で読み込み、読み終えるとサンプルの選択欄を無効にする。それより前に実行すると、
   // 既定のサンプルを実行してしまう（networkidle だけでは足りず、30 本のうち 3 本で起きた。JavaVisualizer の HAR-002）
-  if (new URL(url).searchParams.has('code')) await page.waitForFunction(() => document.querySelector('#sample-select')?.disabled === true);
+  // 読み込みに失敗したら、待ち続けずに画面の表示を添えて止める（scripts/lib/page-ready.mjs。Cpp-HAR-025）
+  await waitForCode(page, url);
   if (select) await page.selectOption('#sample-select', select);
   if (perturb) await page.addStyleTag({ content: '* { letter-spacing: 0.7px !important; }' });
   // クリックは DOM の click() で行う（ツールチップなどが重なっても止まらないように）

@@ -124,6 +124,6 @@ CI の `VISUALIZER_REF` を `multilang-2026.11.26.2` から最新（2026-11-30 �
 ### 6.4 残ったこと
 
 - agentic-coding-notes の 07 章：利用者の依頼で、2 節の表に書き添え、2.2 節を足した（向こうの `4562299`。数字はあとで HAR-007・40 通りに合わせた）
-- CppVisualizer の `scripts/lib/dom-capture.mjs` の読み込み待ち（HAR-002。向こうで直す。台帳 XR-011）
+- CppVisualizer の `scripts/lib/dom-capture.mjs` の読み込み待ち（HAR-002。向こうで直す。台帳 XR-011）→ 済み（向こうの Cpp-HAR-025。こちらは HAR-008 で、待ち続けない形を写し戻した）
 - CI：最初の push で失敗し（HAR-006）、直して通った（`12af2b5`）。公開（手動の実行）も済み
-- CppVisualizer に、引継ぎをセッションの始まりに表示する hook（HAR-007）を入れるか（向こうのセッションで決める）
+- CppVisualizer に、引継ぎをセッションの始まりに表示する hook（HAR-007）を入れるか（向こうのセッションで決める）→ 入った（Cpp-HAR-027）

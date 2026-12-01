@@ -105,7 +105,12 @@ const MUTATIONS = [
   { name: '道具：ポートがふさがっていても次のポートを試さない（Cpp-HAR-023）', file: 'scripts/lib/serve-free.mjs',
     from: "if (!/address already in use/.test(e.message) || i === tries - 1) throw e;", to: 'throw e;', test: 'tests/harness.test.js' },
   { name: 'test:dom：?code= のサンプルの読み込みを待たずに実行する（HAR-002）', file: 'scripts/lib/dom-capture.mjs',
-    from: "  if (new URL(url).searchParams.has('code')) await page.waitForFunction(", to: "  if (false) await page.waitForFunction(", test: 'tests/harness.test.js' },
+    from: '  await waitForCode(page, url);', to: '', test: 'tests/harness.test.js' },
+  // 運用中のリポジトリを守る hook の誤り（Cpp-HAR-026。台帳 XR-012）
+  { name: 'hook：heredoc の中身をコマンドと読む', file: '.claude/hooks/protect-production.py',
+    from: 'for seg in re.split(r"&&|\\|\\||;|\\||\\n", strip_heredocs(command)):', to: 'for seg in re.split(r"&&|\\|\\||;|\\||\\n", command):', test: 'tests/harness.test.js' },
+  { name: 'hook：兄弟のタグの一覧を止める', file: '.claude/hooks/protect-production.py',
+    from: 'if sub == "tag" and (not rest', to: 'if False and (not rest', test: 'tests/harness.test.js' },
 
   { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない（Cpp-HAR-022）', file: '.claude/hooks/commit-gate.py',
     from: 'if any(f.startswith(DOCS_PATHS) for f in files):', to: 'if False:', test: 'tests/harness.test.js' },

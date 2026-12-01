@@ -55,6 +55,13 @@ test('運用中のリポジトリを書き換えるコマンドは止める', ()
     "sed -i 's/a/b/' ../JSVisualizer/README.md",
     'cd ../JSVisualizer && npm install',
     'cat a | tee ../BhvVisualizer/x.txt',
+    // タグを作る・消すのは止める（一覧を見るのは通す。Cpp-HAR-026・台帳 XR-012）
+    'git -C ../JSInterpreter tag multilang-x',
+    'cd ../JSVisualizer && git tag -d v1',
+    'cd ../JSVisualizer && git tag -a v2 -m x',
+    // heredoc で書く先は止める（中身は調べない。Cpp-HAR-026）
+    "cat > ../JSVisualizer/x.txt <<'EOF'\nhello\nEOF",
+    "echo hi\ncd ../JSVisualizer && git commit -m x",   // 改行で区切った 2 つ目のコマンド
   ]) assert.equal(bash(h, c), 'deny', c);
   // その中で動いているシェルからの書き換え
   assert.equal(bash(h, 'git commit -am x', join(PROJECTS, 'JSVisualizer')), 'deny');
@@ -75,6 +82,13 @@ test('運用中のリポジトリを読むだけのコマンド・作業ブラ�
     'cd ../JSInterpreter-core && npm test',
     'echo ../JSVisualizer',
     'git commit -m "docs: ../JSVisualizer の main には触らない"',
+    // 兄弟のタグを調べる（Cpp-HAR-026・台帳 XR-012）
+    'git -C ../JSInterpreter tag -l "multilang-*"',
+    'cd ../JSVisualizer && git tag',
+    'cd ../JSVisualizer && git tag --list "v*" && git tag --contains HEAD',
+    // heredoc の中身（ファイルに書くデータ）はコマンドではない（Cpp-HAR-026）
+    "python3 - <<'EOF'\ns = \"cat a | tee ../BhvVisualizer/x.txt\"\nEOF",
+    "cat > /tmp/claude-1000/a.sh <<EOF\ncd ../JSVisualizer && git commit -m x\nEOF",
   ]) assert.equal(bash(h, c), null, c);
   // その中で動いているシェルから、外へ書く
   assert.equal(bash(h, 'git log > /tmp/claude-1000/log.txt', join(PROJECTS, 'JSVisualizer')), null);
@@ -376,23 +390,31 @@ test('esbuild.context を使うスクリプトは、どれも dispose で止め�
   for (const f of users.filter(x => x !== 'scripts/build.mjs')) assert.match(readFileSync(join(ROOT, f), 'utf8'), /\.dispose\(\)/, `${f} が配信のサーバーを止めていない`);
 });
 
-test('画面の取り込みは、?code= のサンプルを読み終えてから実行する（networkidle のあとに読み込みが終わる画面でも。HAR-002）', async (t) => {
+test('画面の取り込みは、?code= のサンプルを読み終えてから実行する（networkidle のあとに読み込みが終わる画面でも。HAR-002）。読めなければ止める（Cpp-HAR-025）', async (t) => {
   const { createServer } = await import('node:http');
   const { chromium } = await import('playwright');
   const { captureScenes } = await import('../scripts/lib/dom-capture.mjs');
+  const { waitForCode } = await import('../scripts/lib/page-ready.mjs');
   // 画面と同じ動き：読み込みが終わるまでは既定のコード。終わるとサンプルの選択欄を無効にする
-  const html = `<!doctype html><select id="sample-select"><option>x</option></select>
+  const page = (delay) => `<!doctype html><select id="sample-select"><option>x</option></select>
     <button id="btn-run" onclick="document.querySelector('#view-container').textContent = 'ran ' + window.code">run</button>
     <button id="btn-human-forward" disabled></button><button id="btn-expr-forward" disabled></button><button id="btn-end" disabled></button>
-    <div id="view-tabs"><button data-view="state"></button></div><div id="view-container"></div><div id="step-counter"></div>
-    <script>window.code = 'default'; setTimeout(() => { window.code = 'sample'; document.querySelector('#sample-select').disabled = true; }, 600);</script>`;
-  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(html); });
+    <div id="view-tabs"><button data-view="state"></button></div><div id="view-container"></div><div id="step-counter"></div><div id="error-msg">コードが見つかりません</div>
+    <script>window.code = 'default';${delay === null ? '' : ` setTimeout(() => { window.code = 'sample'; document.querySelector('#sample-select').disabled = true; }, ${delay});`}</script>`;
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(page(req.url.includes('never') ? null : 600)); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { record } = await captureScenes(browser, `http://127.0.0.1:${server.address().port}/?code=/samples/x.json`);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { record } = await captureScenes(browser, `${base}/?code=/samples/x.json`);
   assert.equal(record['start|state'], 'ran sample');
+  // 読み込みに失敗したら（選択欄が無効にならない）、待ち続けずに、画面の表示を添えて止める
+  const p = await browser.newPage();
+  await p.goto(`${base}/never?code=/samples/x.json`);
+  await assert.rejects(waitForCode(p, `${base}/never?code=/samples/x.json`, { timeout: 500 }), /サンプルを読み終えませんでした.*コードが見つかりません/);
+  // ?code= のない URL では待たない
+  await waitForCode(p, `${base}/never`, { timeout: 1 });
 });
 
 // ── 場面の撮影（Cpp-HAR-014） ──

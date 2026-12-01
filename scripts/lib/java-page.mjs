@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from '../build.mjs';
 import { serveFree } from './serve-free.mjs';
+import { waitForCode } from './page-ready.mjs';
 
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const WEB = join(ROOT, 'web');
@@ -41,7 +42,7 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
     if (lang) await page.addInitScript((l) => localStorage.setItem('jsv-lang', l), lang);
     await page.goto(`http://127.0.0.1:${srv.port}/?code=${json}`, { waitUntil: 'networkidle' });
     // ?code= のコードを読み終えるまで待つ（読み終えるとサンプルの選択欄が無効になる。HAR-002）
-    await page.waitForFunction(() => document.querySelector('#sample-select')?.disabled === true);
+    await waitForCode(page, `http://127.0.0.1:${srv.port}/?code=${json}`);
     if (stdin) await page.fill('#stdin-input', stdin);
     await page.click('#btn-run');
     await page.waitForTimeout(200);

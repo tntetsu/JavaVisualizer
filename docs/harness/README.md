@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-024 -->
+<!-- 反映済み: Cpp-HAR-027 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -11,7 +11,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 
 | ルール | 仕組み | 確かめているテスト |
 |---|---|---|
-| JSInterpreter・JSVisualizer・BhvVisualizer（運用中）の main を書き換えない | PreToolUse の hook [`.claude/hooks/protect-production.py`](../../.claude/hooks/protect-production.py)：そのファイルの Edit・Write と、書き換えるコマンドを止める（Cpp-HAR-007） | `tests/harness.test.js` |
+| JSInterpreter・JSVisualizer・BhvVisualizer（運用中）の main を書き換えない | PreToolUse の hook [`.claude/hooks/protect-production.py`](../../.claude/hooks/protect-production.py)：そのファイルの Edit・Write と、書き換えるコマンドを止める（Cpp-HAR-007）。タグの一覧と heredoc の中身は止めない（Cpp-HAR-026。HAR-008） | `tests/harness.test.js` |
 | push・タグの push・公開（ワークフローの手動の実行）につながる操作は、確認を取る | `.claude/settings.json` の `permissions.ask`（`git push`・`gh workflow run` など）と、hook [`.claude/hooks/command-guard.py`](../../.claude/hooks/command-guard.py)（`git -C x push` の形も拾う） | `tests/harness.test.js` |
 | `pkill -f`・`killall` を使わない（自分のシェルに当たる） | hook `command-guard.py` が止める（Cpp-HAR-005） | `tests/harness.test.js` |
 | リポジトリと一時ディレクトリの外を `rm -r` で消さない | hook `command-guard.py` が人に確かめる | `tests/harness.test.js` |
@@ -28,12 +28,12 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 文書（CLAUDE.md・`docs/`・README・`manual/`）を変えたら、コミットの前に文書のテストを通す | `commit-gate.py` が、その場で `tests/docs.test.js`・`tests/manual.test.js`（数秒）を流し、失敗したら止める（印は使わない。Cpp-HAR-022） | `tests/harness.test.js` |
 | 他のリポジトリに回した課題を、報告書に書くだけで終わらせない | 台帳 `../agentic-coding-notes/cross-repo/`（1 件 1 ファイル）。SessionStart の hook [`.claude/hooks/cross-repo-ledger.py`](../../.claude/hooks/cross-repo-ledger.py) が、関係する「まだ」の項目を見せる。報告書・ADR の「残ったこと」「影響」で他のリポジトリに触れる行は台帳の番号を書く（Cpp-HAR-016） | `tests/docs.test.js`・`tests/harness.test.js` |
 | 利用者が「次のセッションで続きができるようにして」と言わずにセッションを終えても、次のセッションで続きができる | Stop の hook [`.claude/hooks/handoff-gate.py`](../../.claude/hooks/handoff-gate.py)：応答を終える所で、引継ぎ（`docs/handoff.md`）が最後の変更より古ければ、終わらせずに引継ぎを書かせる（Cpp-HAR-020） | `tests/harness.test.js` |
-| 次のセッションが、頼まなくても引継ぎを読んで始める | SessionStart の hook [`.claude/hooks/handoff-show.py`](../../.claude/hooks/handoff-show.py)：セッションの始まりに引継ぎの「0. 最新」の節を表示する（HAR-007。CppVisualizer にはない） | `tests/harness.test.js` |
+| 次のセッションが、頼まなくても引継ぎを読んで始める | SessionStart の hook [`.claude/hooks/handoff-show.py`](../../.claude/hooks/handoff-show.py)：セッションの始まりに引継ぎの「0. 最新」の節を表示する（HAR-007。CppVisualizer にも写された。Cpp-HAR-027） | `tests/harness.test.js` |
 | 同じことを書いた文書のうち、どれが正かを決め、写しを古くしない。引継ぎ・CLAUDE.md を、毎回読むべき今のことだけに保つ | [`docs/sources-of-truth.md`](../sources-of-truth.md)。ADR の写し（README・マニュアル・開発計画書・CLAUDE.md）に「反映済みの印」を書き、最新の ADR と違えば失敗する。引継ぎは「0.」の節 1 つ・80 行まで、CLAUDE.md のステータスは 600 字まで（Cpp-HAR-021） | `tests/docs.test.js` |
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節・画像・使える範囲の表のコードがそろっている。サンプルの数が合っている | テスト（Cpp-HAR-019。写した時点で英語版の抜けを見つけた。HAR-003） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の Java と同じに動く | テスト（`java`・`javac`・JDI と比べる。本物の結果は `tests/.cache/` に残す。HAR-004） | `tests/oracle.test.js`・`tests/line-state.test.js` ほか |
 
-**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-11-30 時点で 40 通り。エンジンの過去の失敗 20・hook と道具 14・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
+**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-12-01 時点で 42 通り。エンジンの過去の失敗 20・hook と道具 16・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
 
 **まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」、JDK のクラスを足したら `TraceStates.java` と `state-changes.js` の書き方をそろえる（機械で確かめにくいもの）。
 
@@ -41,7 +41,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 
 | Cpp の HAR | 内容 | 写さない理由 |
 |---|---|---|
-| Cpp-HAR-024 | `test:dom` の比べる相手の記録を、リポジトリの外（`~/.cache/`）にキャッシュする | 2026-11-30 に読んだ時点で、向こうはまだコミット前の作業中。Java の `test:dom` は約 4 分（Cpp は約 8 分）で効き目が小さい。向こうでコミットされ、形が決まってから写すかを決める |
+| Cpp-HAR-024 | `test:dom` の比べる相手の記録を、リポジトリの外（`~/.cache/`）にキャッシュする | 2026-12-01 に、コミットされたもの（向こうの `ed5f466`）を読んだ。Java の `test:dom` は約 4 分（Cpp は約 8 分）で、キャッシュの効き目（Cpp で約半分）が小さい。待ち時間が気になったら写す |
 
 ## ハーネスの変更の記録（HAR）
 
@@ -56,6 +56,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [005](HAR-005-mutation-first-run.md) | わざと壊す確認を初めて流し、38 通りのうち 3 通りを見逃した（ADR の追記にテストがない 2 件・壊し方の誤り 1 件） | `tests/adr-examples.test.js` に 2 つのテスト、壊し方を直した | 済み |
 | [006](HAR-006-ci-missing-local-things.md) | 手元にだけあるもの（Chromium・`tests/.cache/`）に頼るテストが、CI で失敗した | CI に Chromium を入れる手順、`tests/docs.test.js` が git に入らないパスを数えない | 済み |
 | [007](HAR-007-handoff-show-at-start.md) | 引継ぎを書く側は hook が強制するが、読む側は CLAUDE.md の文章頼みだった（利用者の問い） | SessionStart の hook `handoff-show.py` | 済み |
+| [008](HAR-008-copy-cpp-har-025-027.md) | 守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（台帳 XR-012。Cpp-HAR-025〜027 を読んだ） | `protect-production.py` を CppVisualizer の直したものに、`scripts/lib/page-ready.mjs` を写した | 済み |
 
 ## エージェントが使う道具
 

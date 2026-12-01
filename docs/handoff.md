@@ -2,7 +2,7 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-01。台帳 XR-012 を直し、Cpp-HAR-025〜027 を読んで写した）
+## 0. 最新（2026-12-01。台帳 XR-012 を直し、Cpp-HAR-025〜027 を読んで写した。setup-java を v5 に）
 
 ### 今の状態
 
@@ -10,13 +10,13 @@
 - Cpp-HAR-025（読み込み待ち。元はこちらの HAR-002）：待ち続けずに 15 秒で止める `scripts/lib/page-ready.mjs` を写し、`dom-capture.mjs`・`java-page.mjs` で使う。Cpp-HAR-027 はこちらの HAR-007 の写しで、変えるものはない
 - Cpp-HAR-024（`test:dom` のキャッシュ）は、コミットされたものを読み、今は写さないことにした（Java の `test:dom` は約 4 分で効き目が小さい。[harness/README.md](harness/README.md) の「写していない」の表）。印は `Cpp-HAR-027`
 - わざと壊す確認（mutation）に 2 通り足して 42 通り。ゲート：`coverage:check`・わざと壊す確認（mutation）を通した。`test:dom` は対象のファイルを変えていないので流していない
-- JavaVisualizer は利用者の依頼でコミットし（`9d2553c`）、push した。台帳 XR-012 を `status: done` にして、agentic-coding-notes でコミットした（**push していない**。向こうのほかの作業中の変更はコミットに入れていない）
+- JavaVisualizer は利用者の依頼でコミットし（`9d2553c`）、push した。**push していないものはない**。台帳 XR-012 を `status: done` にして、agentic-coding-notes でコミットした（**push していない**。向こうのほかの作業中の変更はコミットに入れていない）
 - 公開（ワークフローの手動の実行）はしていない。2026-11-30 の公開（run 46414998967）のまま
-- push の CI は通った（run 46547812074。`2079c25` まで。`9d2553c` の run は次の push で取り消された）。注意に「setup-java v4 は古い」と出たので、利用者の依頼で `.github/workflows/deploy.yml` を `actions/setup-java@v5` に上げ、コミットして push した（v6 も出ている）
+- CI に「setup-java v4 は古い（Node.js 20）」の注意が出たので、利用者の依頼で `.github/workflows/deploy.yml` を `actions/setup-java@v5` に上げた（`821ee06`。v6 も出ている）。push の CI は通り（run 46548783227）、注意は消えた
 
 ### 次のセッションの最初にやること
 
-1. `git status -sb` で、push していないものを確かめる。push・公開は利用者に確認を取ってから。agentic-coding-notes の台帳のコミット（`6d3b658`）は、利用者の指示で push していない。setup-java を v5 に上げた push の CI が通ったかを確かめる（`gh run list`）
+1. `git status -sb` で、push していないものを確かめる。push・公開は利用者に確認を取ってから。agentic-coding-notes の台帳のコミット（`6d3b658`）は、利用者の指示で push していない（push するかは利用者に聞く）。この引継ぎを直した push の CI も `gh run list` で確かめる
 2. 台帳（セッションの始まりに `cross-repo-ledger.py` が見せる）：JavaVisualizer が直す先の「まだ」はない（XR-001・XR-009 は学期後）
 3. CppVisualizer に HAR が増えたら、読んで要るものを写し、[harness/README.md](harness/README.md) の印を上げる（`tests/docs.test.js` が知らせる）
 4. ADR を足したら、[sources-of-truth.md](sources-of-truth.md) の 2 節の写しを読み、印を上げる

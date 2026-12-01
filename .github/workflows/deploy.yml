@@ -6,6 +6,11 @@ name: Test, build, and deploy
 on:
   push:
     branches: [main]
+    # 文書だけの push では走らせない（Cpp-HAR-028 を写す。HAR-010）。変更がすべてこれに当たるときだけ飛ばす。
+    # 文書のテストは、コミットの前に hook（commit-gate.py）が手元で流す（Cpp-HAR-022）。マニュアル（manual/）は公開するものなので除かない
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   pull_request:
   workflow_dispatch:
 
@@ -21,8 +26,10 @@ permissions:
   pages: write
   id-token: write
 
+# 同じまとまりの新しい実行は、走っている実行を取り消す。push と手動の実行（公開）は別のまとまりにする
+# （CppVisualizer で、push のイベントが手動の実行より遅れて届き、push の実行が公開の実行を取り消した。Cpp-HAR-028 の追記。HAR-010）
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 # ビルドとデプロイを別のジョブにする（PyVisualizer と同じ。1 つのジョブだと成果物が見えずに失敗することがあった）

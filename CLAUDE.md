@@ -51,6 +51,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 ### 確認を取ること
 
 - push、GitHub のリポジトリの作成・公開設定の変更、タグの push、デプロイにつながる操作は、実行する前に確認を取る（**hook が強制する**：`.claude/settings.json` の `permissions.ask` と `.claude/hooks/command-guard.py`）
+- **CI を無駄に走らせない**（Cpp-HAR-028 を写す。HAR-010）：文書だけ（`docs/`・直下の `*.md`）の push では CI は走らない（`deploy.yml` の `paths-ignore`。文書のテストはコミットの前に hook が流す）。公開の結果を引継ぎ・報告書に書くだけのコミットは、すぐには push せず、次の作業のコミットと一緒に出す。公開の手動の実行の最中に push しない（push と手動の実行は別のまとまりにしたが、同じ種類の新しい実行は、走っている実行を取り消す）
 - 運用中の 3 つのリポジトリ（`../JSVisualizer`・`../JSInterpreter`・`../BhvVisualizer`）は書き換えない（**hook が強制する**：`.claude/hooks/protect-production.py`）
 - 計画・方針を変えたら [docs/development-plan.md](docs/development-plan.md) の表を更新する（経緯の正はそちら。このファイルのステータスは表を指すだけ）
 - **引継ぎは、頼まれなくても応答を終える前に今の状態にする**（利用者がいつセッションを終えても、次のセッションで続きができるように）。[docs/handoff.md](docs/handoff.md) の「0. 最新」に、済んだこと・コミットしていない変更・push や公開の有無・確認待ちのこと・次にやることを書く（**hook が強制する**：Stop の hook `.claude/hooks/handoff-gate.py`。セッションの始まりには、SessionStart の hook `.claude/hooks/handoff-show.py` が「0. 最新」を表示する。HAR-007）

@@ -114,6 +114,11 @@ const MUTATIONS = [
   // 共有のリポジトリでの git add -A（Cpp-HAR-029。台帳 XR-013。HAR-009）
   { name: 'hook：共有のリポジトリの git add -A を止めない（台帳 XR-013）', file: '.claude/hooks/command-guard.py',
     from: '    bulk = bulk_stage_in_other_repo(command, cwd)\n', to: '    bulk = []\n', test: 'tests/harness.test.js' },
+  // 文書だけの push では CI を走らせない・push が公開を取り消さない（Cpp-HAR-028。HAR-010）
+  { name: 'CI：マニュアルの push でも走らせない', file: '.github/workflows/deploy.yml',
+    from: "      - '*.md'\n", to: "      - '*.md'\n      - 'manual/**'\n", test: 'tests/harness.test.js' },
+  { name: 'CI：push の実行が公開の実行を取り消す', file: '.github/workflows/deploy.yml',
+    from: '-${{ github.ref }}-${{ github.event_name }}', to: '-${{ github.ref }}', test: 'tests/harness.test.js' },
 
   { name: 'hook：文書を変えたコミットの前に、文書のテストを流さない（Cpp-HAR-022）', file: '.claude/hooks/commit-gate.py',
     from: 'if any(f.startswith(DOCS_PATHS) for f in files):', to: 'if False:', test: 'tests/harness.test.js' },

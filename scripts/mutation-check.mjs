@@ -131,6 +131,9 @@ const MUTATIONS = [
   { name: '文書：台帳の番号のない、他のリポジトリに回した課題（Cpp-HAR-016）', file: 'docs/adr/ADR-098-probe.md', from: null,
     to: '# ADR-098\n\n## 影響\n\n- 画面の変更になるので、使ってみてから決める\n', test: 'tests/docs.test.js' },
   { name: '文書：ADR を足しても、写しの反映済みの印を上げない（Cpp-HAR-021）', file: 'docs/adr/ADR-097-probe.md', from: null, to: '# ADR-097\n', test: 'tests/docs.test.js' },
+  // わざと壊す確認の一時的な作業ツリーからも、台帳・CppVisualizer を見て調べる（Cpp-HAR-030。台帳 XR-014。HAR-011）
+  { name: '文書：台帳にない番号（XR-NNN）を引継ぎに書く（HAR-011）', file: 'docs/handoff.md', from: '\n### 今の状態\n', to: '\n### 今の状態\n\n- 台帳 XR-999 の probe\n', test: 'tests/docs.test.js' },
+  { name: '文書：CppVisualizer の HAR を読んだ印を古くする（HAR-011）', file: 'docs/harness/README.md', from: '<!-- 反映済み: Cpp-HAR-0', to: '<!-- 反映済み: Cpp-HAR-001 --><!-- 0', test: 'tests/docs.test.js' },
   { name: '文書：引継ぎに古い「0.」の節を残す（Cpp-HAR-021）', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
 ];
 

@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-029 -->
+<!-- 反映済み: Cpp-HAR-030 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -35,7 +35,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | マニュアルの画像・ページの中のリンクが切れていない。日本語版と英語版の節・画像・使える範囲の表のコードがそろっている。サンプルの数が合っている | テスト（Cpp-HAR-019。写した時点で英語版の抜けを見つけた。HAR-003） | [`tests/manual.test.js`](../../tests/manual.test.js) |
 | 本物の Java と同じに動く | テスト（`java`・`javac`・JDI と比べる。本物の結果は `tests/.cache/` に残す。HAR-004） | `tests/oracle.test.js`・`tests/line-state.test.js` ほか |
 
-**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-12-01 時点で 45 通り。エンジンの過去の失敗 20・hook と道具 19・文書 6。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
+**わざと壊す確認（mutation）について**：ミューテーションテスト（mutation testing）の考え方で、テストされる側のコードをわざと壊し、テストが失敗する（誤りを見つける）ことを確かめる。一般のミューテーションテストの道具（Stryker・PIT など）は、決まった規則でコード全体から壊し方を機械的に大量に作るが、このリポジトリのものは、過去の不具合・ADR の決定・写した hook と文書の約束から、見張り続けたい誤りを人が 1 つずつ選んで表（`scripts/mutation-check.mjs` の `MUTATIONS`）に書き、壊し方ごとに見つけるはずのテストを決めておき、1 つでも見逃したら失敗にする。網羅的なものではない（2026-12-01 時点で 47 通り。エンジンの過去の失敗 20・hook と道具 19・文書 8。[harness-plan.md](../harness-plan.md) 5 節）。文書では「わざと壊す確認（mutation）」のように両方を書く。
 
 **まだ文章だけのルール**：ドキュメントを日本語の平易な文で書く、ADR の例のテストは「直す前のコードで失敗することを確かめてから足す」、JDK のクラスを足したら `TraceStates.java` と `state-changes.js` の書き方をそろえる（機械で確かめにくいもの）。
 
@@ -61,6 +61,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [008](HAR-008-copy-cpp-har-025-027.md) | 守る hook が、兄弟のタグの一覧と heredoc の中身を書き換えと読んで止めた（台帳 XR-012。Cpp-HAR-025〜027 を読んだ） | `protect-production.py` を CppVisualizer の直したものに、`scripts/lib/page-ready.mjs` を写した | 済み |
 | [009](HAR-009-shared-repo-add-all.md) | 共有の agentic-coding-notes で、別のリポジトリのセッションが `git add -A` をして、ほかのセッションの未コミットの変更まで自分のコミットに入れた（台帳 XR-013。Cpp-HAR-029 を写す） | `command-guard.py` が、このリポジトリの外での `git add -A`・`git commit -a` を止める | 済み |
 | [010](HAR-010-ci-runs-on-docs.md) | 文書だけの push でも CI が全部走り、公開の手動の実行の最中の push が、公開を取り消しうる（Cpp-HAR-028 を写す。利用者の依頼） | `deploy.yml` の `paths-ignore` と `concurrency` の `group`、CLAUDE.md の進め方 | 済み |
+| [011](HAR-011-sibling-tests-skipped-in-mutation.md) | わざと壊す確認の一時的な作業ツリーから兄弟が見えず、台帳・CppVisualizer を使う文書のテストが飛ばされていた（台帳 XR-014。Cpp-HAR-030 を写す） | `tests/docs.test.js` が兄弟を git の本体の作業ツリーの隣で探す。わざと壊す確認に 2 通り | 済み |
 
 ## エージェントが使う道具
 

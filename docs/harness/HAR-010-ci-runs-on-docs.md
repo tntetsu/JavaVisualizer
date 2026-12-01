@@ -20,7 +20,7 @@ CppVisualizer で、1 回の作業で CI が 3 回ほど走っていた（変更
 
 - `tests/harness.test.js`（CppVisualizer の 2 つのテストを、Java のファイルの名前に直して写した）：除く条件が `docs/**`・`*.md` だけで、GitHub の照らし合わせ方で、文書だけの push は飛ばし、マニュアル・ソース・テスト・CI の設定・サンプル・`package.json` を含む push は飛ばさないこと。`group` に `github.event_name` があること
 - わざと壊す確認（mutation）に 2 通り：マニュアルの push でも走らせない、push の実行が公開の実行を取り消す（45 通りになった）
-- 次の文書だけの push で、CI の実行が始まらないこと（GitHub の Actions の一覧）。まだ確かめていない
+- 文書だけの push（2026-12-01、`7108b85`・`28a8b45`）で、CI の実行が始まらないことを確かめた（`gh run list` に出ない）。`deploy.yml` を変えた push（`9917374`）とテストを変えた push（`82fbd36`）では走り、通った
 
 ## 教訓
 

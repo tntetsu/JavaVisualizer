@@ -14,7 +14,7 @@
  * 呼び戻す所（toString・equals・ラムダ式など）は、駆動役を入れ子に回す（drive）。
  */
 import {
-  Recorder, Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal,
+  Scope, createCloner, ReturnSignal, BreakSignal, ContinueSignal,
 } from 'js-interpreter/core';
 import {
   JavaError, JavaCompileError, makeDouble, makeChar, makeString, makeArray, javaCloneHook,
@@ -38,6 +38,7 @@ import {
   isStream, isOptional, isCollector, streamOf, callStreamMethod, callOptionalMethod, createStreamBuiltins, arraysStream, optionalString,
 } from './streams.js';
 import { drive } from './trampoline.js';
+import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
 
 // 呼び出しの深さの上限（main を含むフレームの数）。記録の時間が深さの 2 乗で増えるので、時間で決めた（sum(1000) が 6 秒ほど。ADR-013）。
 // 本物の Java はもっと深くまで動くので、超えたときの説明は「このツールの上限」と書く（java-debugger.js）
@@ -46,14 +47,19 @@ export const MAX_CALL_DEPTH = 1200;
 /** スナップショット用のクローン（配列の要素の型の印を保つ） */
 export const cloneValue = createCloner(javaCloneHook);
 
-export function createRecorder(maxSteps = 0) {
-  return new Recorder(maxSteps, { clone: cloneValue });
+/**
+ * 記録。書き込みを数えて、書き込みのない外側のフレームは写さずに前のイベントの写しを使う（ADR-014、write-tracking.js）。
+ * trackWrites: false は、追跡しないときと同じトレースになることを比べるテストに使う
+ */
+export function createRecorder(maxSteps = 0, { trackWrites = true } = {}) {
+  return new TrackingRecorder(maxSteps, { clone: cloneValue, trackWrites });
 }
 
 /** Java のスコープ。types に宣言した変数の型、ctx（メソッドのスコープだけ）に実行中のクラスと this を持つ */
 export class JScope extends Scope {
   constructor(parent = null, kind = 'block', ctx = null) {
     super(parent, kind);
+    this.bindings = new TrackedMap(this);   // 書き込みを数える（write-tracking.js。ADR-014）
     this.types = new Map();
     this.ctx = ctx;
   }
@@ -315,6 +321,8 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
     call: (f, args, name) => {
       // 組み込みのメソッド（forEach・sort など）がラムダ式を呼ぶ：呼んだ所（rt.callSite）に「ラムダ式の呼び出し」の
       // イベント（LambdaCall）を記録し、その中で本体を実行する。「人」のステップが、各回で本体に入る・戻る所に止まる
+      // 組み込みのメソッド（replaceAll など）は、ラムダ式を呼ぶ合間にも中身を書き換えるので、呼ぶ前に知らせる（ADR-014）
+      noteHeapWrite();
       const site = rt.callSite;
       if (site && isLambda(f) && f.__fn.node) {
         const fn = f.__fn;
@@ -357,6 +365,7 @@ export function stringOf(v, rt) {
       const m = findMethods(o.cls, 'toString').find(x => x.paramTypes.length === 0 && !x.static);
       if (m) {
         const { depth, callDepth, loc } = currentDepths(rt);
+        noteHeapWrite();   // 組み込みのメソッドの途中からの呼び戻し（ADR-014。bctx.call と同じ）
         const r = drive(callMethod(m, o, [], rt, depth, callDepth, loc));
         return r === null ? 'null' : r.s;
       }
@@ -383,6 +392,7 @@ export function javaEquals(a, b, rt) {
     const m = findMethods(a.cls, 'equals').find(x => !x.static && x.paramTypes.length === 1 && x.paramTypes[0] === 'Object');
     if (m) {
       const { depth, callDepth, loc } = currentDepths(rt);
+      noteHeapWrite();
       return drive(callMethod(m, a, [b], rt, depth, callDepth, loc)) === true;
     }
     return a === b;
@@ -396,6 +406,7 @@ export function javaCompareTo(a, b, rt) {
   const m = findMethods(a.cls, 'compareTo').find(x => !x.static && x.paramTypes.length === 1 && x.body);
   if (m) {
     const { depth, callDepth, loc } = currentDepths(rt);
+    noteHeapWrite();
     return drive(callMethod(m, a, [b], rt, depth, callDepth, loc));
   }
   if (isEnumConstant(a) && isEnumConstant(b)) return a.__enum.ordinal - b.__enum.ordinal;
@@ -423,6 +434,7 @@ export function javaHashCode(v, rt) {
     const m = findMethods(v.cls, 'hashCode').find(x => !x.static && x.paramTypes.length === 0);
     if (m) {
       const { depth, callDepth, loc } = currentDepths(rt);
+      noteHeapWrite();
       return drive(callMethod(m, v, [], rt, depth, callDepth, loc));
     }
   }
@@ -527,7 +539,7 @@ function* lvalue(node, env, rt, d, callDepth) {
       if (arr === null) throw npeAt(node.loc, `Cannot ${store ? 'store to' : 'load from'} ${arrayKind(node.objType)}`, node.object, env, rt);
       if (idx < 0 || idx >= arr.length) throw new JavaError('ArrayIndexOutOfBoundsException', `Index ${idx} out of bounds for length ${arr.length}`, node.loc);
     };
-    return { type: arr?.__jelem, get: () => { check(false); return arr[idx]; }, set: (v) => { check(true); arr[idx] = v; } };
+    return { type: arr?.__jelem, get: () => { check(false); return arr[idx]; }, set: (v) => { check(true); noteHeapWrite(); arr[idx] = v; } };
   }
   if (node.type === 'MemberExpression') {
     const name = node.property.name;
@@ -561,7 +573,7 @@ function* lvalue(node, env, rt, d, callDepth) {
 function fieldLvalue(obj, name, loc) {
   const f = instanceFields(obj.cls).find(x => x.name === name);
   if (!f) throw compileError(`クラス ${obj.cls.name} にフィールド ${name} はありません`, loc, 'cannot find symbol');
-  return { type: f.type, get: () => obj.fields[name], set: (v) => { obj.fields[name] = v; } };
+  return { type: f.type, get: () => obj.fields[name], set: (v) => { noteHeapWrite(); obj.fields[name] = v; } };
 }
 
 function staticLvalue({ cls, field }, rt) {
@@ -611,7 +623,7 @@ function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
     for (const f of cls.fields.filter(x => x.node === node && x.init)) {
       const v = assignConvert(yield evalInit(f.init, env, rt, depth + 1, callDepth), f.type);
       if (isStatic) rt.global.bindings.set(staticKey(cls, f.name), v);
-      else obj.fields[f.name] = v;
+      else { noteHeapWrite(); obj.fields[f.name] = v; }
     }
     rt.recorder.exit(tok, undefined);
   }
@@ -1278,6 +1290,7 @@ function* _eval(node, env, rt, depth, callDepth) {
           ?? (err instanceof RangeError && /call stack|too much recursion/i.test(err.message) ? makeThrowable(BUILTIN_CLASSES.get('StackOverflowError'), null) : null);
         if (!exc) throw err;   // コンパイルエラー・上限超過は catch で捕まえない
         trimFailedTry(rec.trace, traceStart);
+        rec.invalidate();   // 「前のイベント」が変わったので、次は全部のフレームを写す（ADR-014）
         rec.curEnv = savedCurEnv;
         while (rec.callStack.length > savedStack) rec.popFrame();
         pending = err;
@@ -1543,9 +1556,14 @@ function* invokeOn(obj, name, args, node, env, rt, d, callDepth) {
   // 組み込みのメソッドがラムダ式を呼ぶときの、呼んだ所（ctx.call が使う。入れ子の呼び出しのために戻す）
   const saved = rt.callSite;
   rt.callSite = { env, depth: d + 1, callDepth, loc: node.loc };
+  // 組み込みのメソッドが中身を書き換えうるなら、書き込みとして知らせる（ADR-014。読むだけのメソッドは除く）。
+  // sort・removeIf などは、途中で呼ぶラムダ式（比べ方など）のイベントの後にも書き換えるので、終わった後にも知らせる
+  const writes = mayWrite(obj, name);
+  if (writes) noteHeapWrite();
   try {
     return yield invokeOnInner(obj, name, args, node, env, rt, d, callDepth);
   } finally {
+    if (writes) noteHeapWrite();
     rt.callSite = saved;
   }
 }
@@ -1642,6 +1660,27 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   if (r === VOID) return undefined;
   if (r !== undefined || (isList(obj) && /^(add|clear|sort)$/.test(name)) || (isStringBuilder(obj) && /^(setCharAt|setLength)$/.test(name))) return r;
   throw compileError(`${typeName(obj)} の値に ${name}(…) はありません`, callee.loc, 'cannot find symbol');
+}
+
+/** 中身を書き換えない組み込みのクラス（static のメソッドだけ。値を作って返す） */
+const PURE_CLASSES = new Set(['Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
+  'Stream', 'IntStream', 'Optional', 'Collectors']);
+/** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
+const READ_ONLY = new Set(['get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
+  'lastIndexOf', 'equals', 'hashCode', 'toString', 'length', 'charAt', 'stream', 'getKey', 'getValue', 'first', 'last',
+  'firstKey', 'lastKey', 'keySet', 'values', 'entrySet', 'subList', 'substring', 'compareTo']);
+
+/**
+ * 組み込みのメソッドの呼び出しが、見えている物の中身を書き換えうるか（ADR-014）。迷うものは「書き換えうる」にする
+ * （知らせ過ぎは遅くなるだけ、知らせ忘れは外側のフレームが古い値のまま表示される）。
+ * 利用者のメソッド・ラムダ式の本体の中の書き込みは、そこで知らせるので、ここでは数えない
+ */
+function mayWrite(obj, name) {
+  if (obj === null || typeof obj !== 'object') return false;   // 数・真偽値・char・null
+  if (isString(obj)) return false;
+  if (isBuiltin(obj)) return !PURE_CLASSES.has(obj.name);   // Arrays・Collections・System.out・Scanner など
+  if (isList(obj) || isMap(obj) || isSet(obj) || isEntry(obj) || isStringBuilder(obj)) return !READ_ONLY.has(name);
+  return false;   // 自作のクラス・ラムダ式（本体の中で知らせる）・ストリーム・Optional・配列の clone
 }
 
 /**

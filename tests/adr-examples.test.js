@@ -385,3 +385,18 @@ test('ADR-013 例：止まる再帰は sum(1000) まで動く。止まらない�
   assert.match(err.message, /止まる再帰なら、本物の Java ではもっと深くまで動きます/);
   assert.match(err.message, /java\.lang\.StackOverflowError/);
 });
+
+test('ADR-014 例：sum(1000) の記録で、外側のフレームを毎回は写さない（ステップ実行できるまでが速い。表示は変わらない）', async () => {
+  const { Scope } = await import('js-interpreter/core');
+  const src = main('        System.out.println(sum(1000));').replace('public class Main {\n',
+    'public class Main {\n    static int sum(int n) {\n        if (n == 0) return 0;\n        return n + sum(n - 1);\n    }\n');
+  const orig = Scope.prototype.snapshotFrom;
+  let calls = 0;
+  Scope.prototype.snapshotFrom = function (...a) { calls++; return orig.apply(this, a); };
+  try {
+    const dbg = new JavaDebugger(src);
+    assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), ['500500']);
+    // 前はイベントごとに全フレーム（イベント 2.6 万 × 平均 500 段 ≒ 1,300 万回）。今はイベントごとに一番内側の 1〜2 回
+    assert.ok(calls < dbg.trace.length * 3, `フレームを写した回数 ${calls}（イベント ${dbg.trace.length}）`);
+  } finally { Scope.prototype.snapshotFrom = orig; }
+});

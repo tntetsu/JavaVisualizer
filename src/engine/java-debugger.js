@@ -59,16 +59,17 @@ function uncaughtMessage(exc, loc, detail = null) {
 /**
  * Java のソースを実行してトレースを作る。
  * @param {string} source
- * @param {{ maxSteps?: number, stdin?: string }} [options] stdin：Scanner が読む入力欄の内容（ADR-005）
+ * @param {{ maxSteps?: number, stdin?: string, trackWrites?: boolean }} [options] stdin：Scanner が読む入力欄の内容（ADR-005）。
+ *   trackWrites：書き込みを数えて外側のフレームを写さずに済ませる（既定。false は比べるテストに使う。ADR-014）
  * @returns {{ ast, trace, consoleLogs }}
  * @throws {JavaSyntaxError|JavaCompileError|ExecutionError}
  */
-export function runJava(source, { maxSteps = 100_000, stdin = '' } = {}) {
+export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = true } = {}) {
   const ast = parse(source);
   const classes = buildClasses(ast);
   check(ast, classes);
   resetRandom();
-  const recorder = createRecorder(maxSteps);
+  const recorder = createRecorder(maxSteps, { trackWrites });   // trackWrites: false は比べるテスト用（ADR-014）
   const rt = createRuntime(recorder, classes, { stdin });
   try {
     drive(evaluate(ast, rt.global, rt, 0, 0));   // 評価器はジェネレーター（駆動役で回す。ADR-013）

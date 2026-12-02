@@ -138,6 +138,14 @@ const MUTATIONS = [
   { name: '文書：台帳にない番号（XR-NNN）を引継ぎに書く（HAR-011）', file: 'docs/handoff.md', from: '\n### 今の状態\n', to: '\n### 今の状態\n\n- 台帳 XR-999 の probe\n', test: 'tests/docs.test.js' },
   { name: '文書：CppVisualizer の HAR を読んだ印を古くする（HAR-011）', file: 'docs/harness/README.md', from: '<!-- 反映済み: Cpp-HAR-0', to: '<!-- 反映済み: Cpp-HAR-001 --><!-- 0', test: 'tests/docs.test.js' },
   { name: '文書：引継ぎに古い「0.」の節を残す（Cpp-HAR-021）', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
+  // 書き込みの追跡（ADR-014。write-tracking.js）：知らせ忘れると、外側のフレームが古い値のまま表示される
+  { name: '記録：配列の要素への代入を、書き込みとして知らせない', file: 'src/engine/interpreter.js',
+    from: 'set: (v) => { check(true); noteHeapWrite(); arr[idx] = v; }', to: 'set: (v) => { check(true); arr[idx] = v; }', test: 'tests/write-tracking.test.js' },
+  { name: '記録：フィールドへの代入を、書き込みとして知らせない', file: 'src/engine/interpreter.js',
+    from: 'set: (v) => { noteHeapWrite(); obj.fields[name] = v; }', to: 'set: (v) => { obj.fields[name] = v; }', test: 'tests/write-tracking.test.js' },
+  { name: '記録：組み込みのメソッドがラムダ式を呼ぶ合間の書き換え（replaceAll）を知らせない', file: 'src/engine/interpreter.js',
+    from: '      // 組み込みのメソッド（replaceAll など）は、ラムダ式を呼ぶ合間にも中身を書き換えるので、呼ぶ前に知らせる（ADR-014）\n      noteHeapWrite();\n', to: '', test: 'tests/write-tracking.test.js' },
+  // 「スコープの変数への書き込みを覚えない」は入れない：Java では外側のフレームのローカル変数を内側から書き換えられず、差が出ない（ADR-014）
 ];
 
 // 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。Cpp-HAR-031 を写す。HAR-012）

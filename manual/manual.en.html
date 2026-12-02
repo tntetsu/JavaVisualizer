@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-013 -->
+<!-- 反映済み: ADR-014 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -227,7 +227,7 @@
         <li>As in real Java, a stream processes each element through <code>filter</code> → <code>map</code> → <code>forEach</code> before moving to the next one (stepping stops at the lambdas in that order)</li>
         <li>The views show the contents of a <code>HashMap</code> as <code>"the": 2</code> (unlike <code>the=2</code> printed by <code>println</code>)</li>
       </ul>
-      <p>Method calls stop with a <code>StackOverflowError</code> when nested deeper than 1,200 levels, including <code>main</code> (real Java allows thousands or more). Deep recursion takes time to record: a recursion 1,000 levels deep, such as <code>sum(1000)</code>, can take about 10 seconds before stepping starts.</p>
+      <p>Method calls stop with a <code>StackOverflowError</code> when nested deeper than 1,200 levels, including <code>main</code> (real Java allows thousands or more).</p>
 
       <h3 id="input">Using Scanner</h3>
       <p>JavaVisualizer runs the whole program first and then lets you step through it, so you cannot type input while it is running. Write the values that <code>Scanner</code> reads in the <strong>“Input” box</strong> below the source before pressing “▶ Run”.</p>

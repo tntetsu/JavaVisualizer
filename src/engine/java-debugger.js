@@ -76,6 +76,11 @@ export function runJava(source, { maxSteps = 100_000, stdin = '' } = {}) {
     let err = e;
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       err = new JavaError('StackOverflowError', null, recorder.trace[recorder.trace.length - 1]?.loc);
+      // JS のスタックがあふれるのは、組み込みのメソッドから呼び戻す所（入れ子の駆動役）が深く入れ子になったときだけ
+      // （ADR-013 の決定の 3）。上限の 1,200 段より浅い所で止まるので、説明を分ける
+      err.hint = '組み込みのメソッド（文字列の連結・println・sort など）の中から呼んだ toString・equals・compareTo・ラムダ式などの'
+        + '入れ子が、このツールで扱える深さを超えました（ほかの呼び出しより浅い所で止まります）。'
+        + '再帰が止まっていない可能性があります。止まる再帰なら、本物の Java ではもっと深くまで動きます';
     }
     // コンパイルエラー（実行してから見つかったもの）は、ソースの誤りとして扱う
     if (err instanceof JavaCompileError) throw err;

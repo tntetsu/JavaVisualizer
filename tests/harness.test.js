@@ -146,6 +146,23 @@ test('共有のリポジトリで、ファイルを名指ししない git add・
   ]) assert.equal(bash(h, c), null, c);
 });
 
+test('共有のリポジトリの push は、ほかのコマンドとつなげない。push だけなら、出ていくコミットを見せて確かめる（Cpp-HAR-032・HAR-013）', () => {
+  const h = 'command-guard.py';
+  for (const c of [
+    // CppVisualizer で 2026-12-02 に実行したもの：出ていくコミットを見る前に push まで進み、ほかのセッションのコミットを push した
+    'cd ../agentic-coding-notes && git status -sb | head -1 && git log --oneline -4 && git push 2>&1 | tail -1',
+    // JavaVisualizer で同じ日に実行したもの（出ていったのは自分のコミットだけだったが、同じ形）
+    'cd /home/tanaka/projects/agentic-coding-notes && git fetch -q && git log --oneline origin/main..HEAD; git pull -q --rebase && git push origin main 2>&1 | tail -1',
+    'git -C ../agentic-coding-notes commit -m x && git -C ../agentic-coding-notes push',
+    'git -C ../JSVisualizer-multilang push origin multilang-x && echo done',
+  ]) assert.equal(bash(h, c), 'deny', c);
+  for (const c of ['git -C ../agentic-coding-notes push', 'cd ../agentic-coding-notes && git push']) {
+    assert.equal(bash(h, c), 'ask', c);
+  }
+  // このリポジトリの push は、これまでどおり確かめるだけ（つないでもよい）
+  assert.equal(bash(h, 'git push 2>&1 | tail -1'), 'ask');
+});
+
 test('リポジトリと一時ディレクトリの外の rm -r は、利用者に確かめる', () => {
   const h = 'command-guard.py';
   assert.equal(bash(h, 'rm -rf ~/projects/CppVisualizer/web'), 'ask');

@@ -3,7 +3,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TraceBuilder } from 'js-visualizer/src/core/trace-builder.js';
 import { JavaDebugger } from '../src/engine/java-debugger.js';
@@ -132,4 +134,20 @@ test('型の名前（System・Math・クラス名）と System.out は記録し�
 test('最大ステップ数の超過は、try の中でも catch で捕まえない（Java の例外ではない。ADR-013）', () => {
   const src = wrap('        try {\n            while (true) { }\n        } catch (Throwable e) {\n            System.out.println("caught");\n        }');
   assert.throws(() => new JavaDebugger(src, { maxSteps: 200 }), (e) => /最大ステップ数 200/.test(e.message));
+});
+
+test('組み込みのメソッドから呼び戻す入れ子で JS のスタックがあふれたら、上限の段数でなく、その入れ子の説明をする（ADR-013 の決定の 3）', () => {
+  // JS のスタックを小さくした Node で、文字列の連結から呼ぶ toString の入れ子を 120 段にする（ふつうの大きさでは 600 段ほど）
+  const dir = mkdtempSync(join(tmpdir(), 'javav-nested-'));
+  const file = join(dir, 'Main.java');
+  writeFileSync(file, 'public class Main {\n    static class R {\n        int n;\n        R(int n) { this.n = n; }\n'
+    + '        public String toString() { return n == 0 ? "" : "" + new R(n - 1); }\n    }\n'
+    + '    public static void main(String[] args) {\n        System.out.println(("" + new R(120)).length());\n    }\n}\n');
+  try {
+    const r = spawnSync(process.execPath, ['--stack-size=100', join(ROOT, 'scripts/run.mjs'), file], { encoding: 'utf8' });
+    const out = r.stdout + r.stderr;
+    assert.match(out, /toString・equals・compareTo・ラムダ式などの入れ子が、このツールで扱える深さを超えました/);
+    assert.doesNotMatch(out, /1,200 段までです/);
+    assert.match(out, /java\.lang\.StackOverflowError/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

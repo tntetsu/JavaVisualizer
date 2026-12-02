@@ -14,12 +14,15 @@
   - テスト：ADR-013 の例（直す前で失敗を確かめた）、`tests/trampoline.test.js`（駆動役と `yield` の付け忘れ。CppVisualizer の写し。わざと 3 か所消して見つけた）、最大ステップ数の超過を catch しない。マニュアルの日英の「およそ 200 段」を直した。写しの印を ADR-013 に
   - ゲート：`npm test` 524 件、coverage:check、test:dom（30 本・2,130 件の表示がすべて書き換えの前と同じ）、わざと壊す確認（mutation、47 通り）を通した
 - CppVisualizer に増えた Cpp-HAR-031（わざと壊す確認の壊す場所が古くなる）を写した（[harness/HAR-012](harness/HAR-012-stale-mutation-targets.md)）：`mutation-check.mjs` が表を export、`tests/harness.test.js` が壊す場所の有無を調べる。印を `Cpp-HAR-031` に
-- 上のすべてをコミットした（このコミット）。**push・公開はしていない**（利用者の確認待ち）
+- 上のすべてをコミットし（`aedbebc`）、利用者の依頼で push した。push の CI は通った（run 46773074754）。利用者の依頼で公開した（手動の実行、run 46774001758。build・deploy とも成功。公開版の bundle に新しい評価器と説明の文があることを確かめた）
 
 ### 次にやること
 
-1. 利用者の確認を取って push。CI が通ったら、台帳 XR-018 に Java の側が済みと書く（Go・C/C++・Python は済み。Java で全部そろう）
-2. 公開は利用者の確認を取ってから
+1. 台帳 XR-018 は `done`（agentic-coding-notes の `8c017a4`。利用者の依頼で push した）。JavaVisualizer に関係する「まだ」は XR-001・XR-009（学期後）と XR-019（記録の時間。直す先は共通コア）
+2. 引継ぎのコミットの前に、CppVisualizer に増えた Cpp-HAR-032（共有のリポジトリで出ていくコミットを確かめずに push）を文書のテストが知らせたので写した（[harness/HAR-013](harness/HAR-013-shared-repo-push.md)。`command-guard.py`・テスト・わざと壊す確認 48 通り・CLAUDE.md の 1 文）。このセッションでも agentic-coding-notes を同じ形で push していた（出たのは自分のコミットだけ）。
+   - そのとき coverage:check が、JS のスタックがあふれたときの行（`java-debugger.js`）を「通っていない」と出した。確かめると、組み込みのメソッドから呼び戻す `toString` の入れ子が 600 段ほどで JS のスタックを使い切り、説明が「1,200 段まで」と食い違っていた。説明を分け、テスト（JS のスタックを小さくした Node）と ADR-013 の追記を足した
+   - ゲート：`npm test` 526 件、coverage:check、test:dom（30 本・2,130 件が同じ）、わざと壊す確認（mutation、48 通り）を通した。これらと引継ぎを一緒にコミットして push した（利用者の依頼「引継ぎをコミットして push」。CI が走る）。この変更は公開していない（説明の文が変わるだけ。次の公開で出る）
+3. 公開版で、止まらない再帰はエラーまで数秒かかる（ブラウザで約 6.6 秒）。授業で気になる声が出たら、上限を下げるか XR-019 を進める
 
 ### 利用者とのやり取りで決まっていること
 

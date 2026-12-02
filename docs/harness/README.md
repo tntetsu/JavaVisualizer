@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-032 -->
+<!-- 反映済み: Cpp-HAR-033 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -64,6 +64,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [011](HAR-011-sibling-tests-skipped-in-mutation.md) | わざと壊す確認の一時的な作業ツリーから兄弟が見えず、台帳・CppVisualizer を使う文書のテストが飛ばされていた（台帳 XR-014。Cpp-HAR-030 を写す） | `tests/docs.test.js` が兄弟を git の本体の作業ツリーの隣で探す。わざと壊す確認に 2 通り | 済み |
 | [012](HAR-012-stale-mutation-targets.md) | わざと壊す確認の壊す場所が古くなったのが、全体を流すまで分からない（Cpp-HAR-031 を写す） | `mutation-check.mjs` が表を export し、`tests/harness.test.js` が壊す場所の有無を調べる | 済み |
 | [013](HAR-013-shared-repo-push.md) | 共有のリポジトリで、出ていくコミットを確かめずに push する（Cpp-HAR-032 を写す） | hook `command-guard.py` が、外のリポジトリの push をほかのコマンドとつなぐと止め、push だけなら出ていくコミットを見せて確かめる。わざと壊す確認に 1 通り | 済み |
+| [014](HAR-014-ui-deep-recursion.md) | 上限の深さで画面を動かすテストがなかった（Cpp-HAR-033 を写す。台帳 XR-021） | `tests/ui-deep-recursion.test.js` が上限の深さの止まらない再帰をブラウザで最後まで進め、全タブを開く。わざと壊す確認に 1 通り | 済み |
 
 ## エージェントが使う道具
 

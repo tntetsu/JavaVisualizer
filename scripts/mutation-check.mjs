@@ -138,6 +138,9 @@ const MUTATIONS = [
   { name: '文書：台帳にない番号（XR-NNN）を引継ぎに書く（HAR-011）', file: 'docs/handoff.md', from: '\n### 今の状態\n', to: '\n### 今の状態\n\n- 台帳 XR-999 の probe\n', test: 'tests/docs.test.js' },
   { name: '文書：CppVisualizer の HAR を読んだ印を古くする（HAR-011）', file: 'docs/harness/README.md', from: '<!-- 反映済み: Cpp-HAR-0', to: '<!-- 反映済み: Cpp-HAR-001 --><!-- 0', test: 'tests/docs.test.js' },
   { name: '文書：引継ぎに古い「0.」の節を残す（Cpp-HAR-021）', file: 'docs/handoff.md', from: '\n## 0. 最新', to: "\n## 0'. 前のセッション\n\n## 0. 最新", test: 'tests/docs.test.js' },
+  // 上限の深さで画面を動かす（Cpp-HAR-033 を写す。HAR-014、台帳 XR-021）
+  { name: '評価器：呼び出しの深さの上限を 3000 段にする（画面の呼び出しツリーが JS のスタックを使い切る）', file: 'src/engine/interpreter.js',
+    from: 'export const MAX_CALL_DEPTH = 1200;', to: 'export const MAX_CALL_DEPTH = 3000;', test: 'tests/ui-deep-recursion.test.js' },
   // 書き込みの追跡（ADR-014。write-tracking.js）：知らせ忘れると、外側のフレームが古い値のまま表示される
   { name: '記録：配列の要素への代入を、書き込みとして知らせない', file: 'src/engine/interpreter.js',
     from: 'set: (v) => { check(true); noteHeapWrite(); arr[idx] = v; }', to: 'set: (v) => { check(true); arr[idx] = v; }', test: 'tests/write-tracking.test.js' },

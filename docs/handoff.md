@@ -7,7 +7,7 @@
 ### 今の状態
 
 - 利用者の指示「XR030 を進めてください」。前の作業（XR-024 総称・XR-022/023 ハーネス。`e20187d`・`64f2b4e` を push 済み、CI 成功、**公開はまだ**）
-- **XR-030（Java の分は済み、2026-12-05 に push）**：[ADR-016](adr/ADR-016-common-core-depth.md)
+- **XR-030（Java の分は済み、`102fde9` を 2026-12-05 に push。CI（新しいタグ、run 47487590107）成功）**：[ADR-016](adr/ADR-016-common-core-depth.md)
   - このリポジトリの `trampoline.js`・`write-tracking.js` を消し（`git rm` 済み）、`drive`・`TrackingRecorder`・`TrackedMap`・`noteHeapWrite` を `js-interpreter/core` から取る。テストの import も直した
   - 移す前と後の 74 本のトレースが同一性の形まで同じ（新しい `scripts/compare-traces.mjs`。控えは scratchpad の traces-before.json）
   - 深さの上限 `MAX_CALL_DEPTH` 1,200 → **2,000 段**（田中さんが選んだ。3,000 段だと止まらない再帰 7 形のうち 4 つが最大ステップ数 50,000 に先に当たる）。ADR-016 例 1・2 を足し、1,200 段で失敗を確かめた
@@ -20,9 +20,8 @@
 
 ### 次にやること
 
-1. push の CI の結果を見る
-2. 公開（ワークフローの手動の実行）をするかを利用者に確かめる
-3. JavaVisualizer で進められる台帳の項目は今はない（XR-001・XR-009 は学期後、XR-022・023・030 の残りは PyVisualizer のセッション）
+1. 公開（ワークフローの手動の実行）をするかを利用者に確かめる
+2. JavaVisualizer で進められる台帳の項目は今はない（XR-001・XR-009 は学期後、XR-022・023・030 の残りは PyVisualizer のセッション）
 
 ### 利用者とのやり取りで決まっていること
 

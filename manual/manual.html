@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-015 -->
+<!-- 反映済み: ADR-016 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
@@ -228,7 +228,7 @@
         <li>ストリームは、本物の Java と同じく、要素ごとに <code>filter</code> → <code>map</code> → <code>forEach</code> と進みます（ステップ実行で、その順にラムダ式に止まります）</li>
         <li>画面のビューでは、<code>HashMap</code> の中身を <code>"the": 2</code> の形で表示します（<code>println</code> の <code>the=2</code> とは書き方が違います）</li>
       </ul>
-      <p>メソッドの呼び出しは、深さが 1,200 段（<code>main</code> を含む）を超えると <code>StackOverflowError</code> になります（本物の Java では数千段以上）。</p>
+      <p>メソッドの呼び出しは、深さが 2,000 段（<code>main</code> を含む）を超えると <code>StackOverflowError</code> になります（本物の Java では数千段以上）。</p>
 
       <h3 id="input">Scanner を使うとき</h3>
       <p>JavaVisualizer は、プログラムを最後まで一気に実行してから、ステップ実行で様子を見せます。そのため、実行の途中でキーボードから入力することはできません。<code>Scanner</code> で読む値は、ソースの下の<strong>「入力」の欄</strong>に書いておいてから「▶ 実行」を押します。</p>

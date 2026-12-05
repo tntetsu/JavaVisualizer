@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-015 -->
+<!-- 反映済み: ADR-016 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -92,6 +92,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-02（台帳 XR-019）**：記録が書き込みを数え、書き込みのない外側のフレームは写さない（GoVisualizer の写し）。ブラウザで `sum(1000)` 10 秒 → 0.3 秒、止まらない再帰 6.6 秒 → 0.25 秒（[ADR-014](adr/ADR-014-write-tracking.md)）
 
 **2026-12-05（台帳 XR-024）**：自作の総称クラス・総称メソッドを動かした。GoVisualizer の ADR-007 の案 A と同じ見せ方で、コールスタックに決まった型引数つきの名前（`<Integer>max`）、変数は実際の型（`Integer a`）、値は `Box<String>{…}`。実行の意味は本物と同じく型消去。サンプル `34_generics`（[ADR-015](adr/ADR-015-generics.md)）
+
+**同じ日（台帳 XR-030）**：駆動役と書き込みの追跡を、このリポジトリの写しから共通コアのもの（JSInterpreter の ADR-019）に置き換えた（全 74 本のトレースが前と同じ）。呼び出しの深さの上限を 1,200 段から 2,000 段にした（田中さんの判断。3,000 段だと止まらない再帰の約半分が先に画面の最大ステップ数に当たる）。CI の参照を共通コア `multilang-core-2026.12.04`・画面 `multilang-2026.12.05` に上げた（[ADR-016](adr/ADR-016-common-core-depth.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

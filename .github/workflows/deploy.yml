@@ -17,9 +17,9 @@ on:
 # 共通の土台（兄弟リポジトリ）は、ブランチの最新ではなくタグで固定して参照する（PyVisualizer の docs/multilang-plan.md 3.1 節）。
 # 土台を変えたら、兄弟リポジトリに新しいタグを付けて、ここを書き換える。
 env:
-  INTERP_CORE_REF: multilang-core-2026.12.01       # JSInterpreter の feature/interp-core（共通コア。変わっていない写しの共有 ADR-018、台帳 XR-016）
+  INTERP_CORE_REF: multilang-core-2026.12.04       # JSInterpreter の feature/interp-core（共通コア。駆動役・書き込みの追跡 ADR-019、台帳 XR-030）
   INTERP_MASTER_REF: multilang-master-2026.11.25.2 # JSInterpreter の master（JSVisualizer のテストが import する JS のエンジン）
-  VISUALIZER_REF: multilang-2026.11.30.2           # JSVisualizer の feature/multilang（言語プロファイルの画面。CppVisualizer の C のメモリの見せ方を含む）
+  VISUALIZER_REF: multilang-2026.12.05             # JSVisualizer の feature/multilang（言語プロファイルの画面。深い呼び出しツリーは台帳 XR-021）
 
 permissions:
   contents: read

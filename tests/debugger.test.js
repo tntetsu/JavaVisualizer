@@ -147,7 +147,7 @@ test('組み込みのメソッドから呼び戻す入れ子で JS のスタッ�
     const r = spawnSync(process.execPath, ['--stack-size=100', join(ROOT, 'scripts/run.mjs'), file], { encoding: 'utf8' });
     const out = r.stdout + r.stderr;
     assert.match(out, /toString・equals・compareTo・ラムダ式などの入れ子が、このツールで扱える深さを超えました/);
-    assert.doesNotMatch(out, /1,200 段までです/);
+    assert.doesNotMatch(out, /段までです/);
     assert.match(out, /java\.lang\.StackOverflowError/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -73,7 +73,7 @@ test('ADR-014：深い再帰でも、外側のフレームを毎回は写さな�
 
 test('ADR-014：トレースの末尾を切り詰めたら（try の中の例外）、次のイベントでは全部のフレームを写す', async () => {
   const { Scope } = await import('js-interpreter/core');
-  const { TrackingRecorder, TrackedMap } = await import('../src/engine/write-tracking.js');
+  const { TrackingRecorder, TrackedMap } = await import('js-interpreter/core');
   const scope = (parent) => { const s = new Scope(parent, 'function'); s.bindings = new TrackedMap(s); return s; };
   const rec = new TrackingRecorder(0);
   const g = scope(null);
@@ -101,7 +101,7 @@ test('ADR-014：トレースの末尾を切り詰めたら（try の中の例外
 
 test('ADR-014：1 つのイベントの間に書き込んだスコープが多すぎたら、全部のフレームを写し直す（GoVisualizer と同じ）', async () => {
   const { Scope } = await import('js-interpreter/core');
-  const { TrackingRecorder, TrackedMap } = await import('../src/engine/write-tracking.js');
+  const { TrackingRecorder, TrackedMap } = await import('js-interpreter/core');
   const scope = (parent) => { const s = new Scope(parent, 'function'); s.bindings = new TrackedMap(s); return s; };
   const rec = new TrackingRecorder(0);
   const g = scope(null);

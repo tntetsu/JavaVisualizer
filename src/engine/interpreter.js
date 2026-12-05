@@ -9,7 +9,7 @@
  * main はフレームとして積む（コールスタックに main が出る）。ほかのクラスの static フィールドは、
  * そのクラスを初めて使うとき（new・static メソッド・static フィールド）に初期化する（Java と同じ）。
  *
- * 評価の関数（evaluate・callMethod など）はジェネレーター関数で、子の評価を `yield` で駆動役（trampoline.js）に渡す。
+ * 評価の関数（evaluate・callMethod など）はジェネレーター関数で、子の評価を `yield` で駆動役（共通コアの drive。js-interpreter/core の trampoline.js）に渡す。
  * Java の再帰が深くなっても JS のスタックは深くならない（ADR-013、台帳 XR-018）。組み込みのメソッドから利用者のコードを
  * 呼び戻す所（toString・equals・ラムダ式など）は、駆動役を入れ子に回す（drive）。
  */
@@ -38,18 +38,18 @@ import { nativeLambda, createFunctionBuiltins, functionalDefault } from './lambd
 import {
   isStream, isOptional, isCollector, streamOf, callStreamMethod, callOptionalMethod, createStreamBuiltins, arraysStream, optionalString,
 } from './streams.js';
-import { drive } from './trampoline.js';
-import { TrackingRecorder, TrackedMap, noteHeapWrite } from './write-tracking.js';
+// 駆動役と書き込みの追跡は共通コアのもの（JSInterpreter の ADR-019。台帳 XR-030。前はこのリポジトリに写しを持っていた）
+import { drive, TrackingRecorder, TrackedMap, noteHeapWrite } from 'js-interpreter/core';
 
 // 呼び出しの深さの上限（main を含むフレームの数）。記録の時間が深さの 2 乗で増えるので、時間で決めた（sum(1000) が 6 秒ほど。ADR-013）。
 // 本物の Java はもっと深くまで動くので、超えたときの説明は「このツールの上限」と書く（java-debugger.js）
-export const MAX_CALL_DEPTH = 1200;
+export const MAX_CALL_DEPTH = 2000;
 
 /** スナップショット用のクローン（配列の要素の型の印を保つ） */
 export const cloneValue = createCloner(javaCloneHook);
 
 /**
- * 記録。書き込みを数えて、書き込みのない外側のフレームは写さずに前のイベントの写しを使う（ADR-014、write-tracking.js）。
+ * 記録。書き込みを数えて、書き込みのない外側のフレームは写さずに前のイベントの写しを使う（ADR-014、共通コアの TrackingRecorder）。
  * trackWrites: false は、追跡しないときと同じトレースになることを比べるテストに使う
  */
 export function createRecorder(maxSteps = 0, { trackWrites = true } = {}) {
@@ -60,7 +60,7 @@ export function createRecorder(maxSteps = 0, { trackWrites = true } = {}) {
 export class JScope extends Scope {
   constructor(parent = null, kind = 'block', ctx = null) {
     super(parent, kind);
-    this.bindings = new TrackedMap(this);   // 書き込みを数える（write-tracking.js。ADR-014）
+    this.bindings = new TrackedMap(this);   // 書き込みを数える（共通コアの TrackedMap。ADR-014）
     this.types = new Map();
     this.ctx = ctx;
   }

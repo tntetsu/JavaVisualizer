@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { drive } from '../src/engine/trampoline.js';
+import { drive } from 'js-interpreter/core';   // 駆動役は共通コアのもの（台帳 XR-030）
 import { MAX_CALL_DEPTH } from '../src/engine/interpreter.js';
 
 test('ADR-013：駆動役は、深い入れ子（10 万段）でも JS のスタックを使い切らない', () => {
@@ -68,6 +68,6 @@ test('ADR-013：評価器の function* の関数を呼ぶ所には、どこも y
   assert.deepEqual(bad, []);
 });
 
-test('ADR-013：呼び出しの深さの上限は 1,200 段（記録の時間で決めた。sum(1000) が動く）', () => {
-  assert.equal(MAX_CALL_DEPTH, 1200);
+test('ADR-016：呼び出しの深さの上限は 2,000 段（画面の最大ステップ数 50,000 の中で、止まらない再帰が StackOverflowError で止まる深さ）', () => {
+  assert.equal(MAX_CALL_DEPTH, 2000);
 });

@@ -14,10 +14,10 @@ GoVisualizer が、評価器をジェネレーターと駆動役（トランポ�
 
 ## 決定
 
-1. **評価の関数をジェネレーター関数にする**（`evaluate`・`_eval`・`callMethod`・`callLambda`・`callFunctional`・`construct`・`instantiate`・`runFieldInits`・`lvalue`・`runSwitch`・`evalCall`・`invokeOn`・`makeMethodRef`）。子の評価は `yield 子のジェネレーター` で駆動役（`src/engine/trampoline.js`。GoVisualizer の写し）に渡す。駆動役はジェネレーターのスタックを JS の配列で持つので、Java の再帰が深くなっても JS のスタックは深くならない
+1. **評価の関数をジェネレーター関数にする**（`evaluate`・`_eval`・`callMethod`・`callLambda`・`callFunctional`・`construct`・`instantiate`・`runFieldInits`・`lvalue`・`runSwitch`・`evalCall`・`invokeOn`・`makeMethodRef`）。子の評価は `yield 子のジェネレーター` で駆動役（`trampoline.js`。GoVisualizer の写し。ADR-016 で共通コアのものに置き換えた）に渡す。駆動役はジェネレーターのスタックを JS の配列で持つので、Java の再帰が深くなっても JS のスタックは深くならない
 2. **記録は共通コアの `Recorder` の `enter()`・`exit()` で子の評価をはさむ**（例外で終わったときは `exit()` を呼ばない。前の `record()` と同じ）
 3. **組み込みのメソッドから利用者のコードを呼び戻す所は、駆動役を入れ子に回す**（`drive(…)`）：`toString`・`equals`・`hashCode`・`compareTo`（`println`・`HashMap`・`Collections.sort` などから）、`forEach`・`sort`・ストリームがラムダ式を呼ぶ所、`static` の初期化（クラスごとに 1 回）、`case` の定数。深くなるのは、その呼び戻しが入れ子になった数だけ
-4. **呼び出しの深さの上限を 3,000 段から 1,200 段にする**（`main` を含むフレームの数。`MAX_CALL_DEPTH`）。JS のスタックの代わりに、共通コアの記録の時間が壁になる（下の「確かめたこと」）。`sum(1000)` が動き、止まらない再帰でエラーが出るまでの時間が長くなりすぎない所で決めた
+4. **呼び出しの深さの上限を 3,000 段から 1,200 段にする**（ADR-016 で 2,000 段に上げた）（`main` を含むフレームの数。`MAX_CALL_DEPTH`）。JS のスタックの代わりに、共通コアの記録の時間が壁になる（下の「確かめたこと」）。`sum(1000)` が動き、止まらない再帰でエラーが出るまでの時間が長くなりすぎない所で決めた
 5. **上限を超えたときの説明（当座の直し）**：「このツールで扱える深さは 1,200 段までです。再帰が止まっていない可能性があります。止まる再帰なら、本物の Java ではもっと深くまで動きます」。止まらない再帰と決めつけない（CppVisualizer の ADR-004 の追記と同じ考え）。英語表示は今までどおり本物の JVM と同じ `Exception in thread "main" java.lang.StackOverflowError`
 
 ## 利用者に見える例

@@ -33,7 +33,7 @@
 #### 今の状態
 
 - 前の作業（台帳 XR-016。共通コアの参照を `multilang-core-2026.12.01` に上げ、公開した）は済み。記録は [handoff-history.md](handoff-history.md) の先頭
-- 台帳 XR-018（正しい再帰が `sum(200)` で止まる）：利用者の判断「当座の直し＋書き換え」「上限 1,200 段」で、評価器をジェネレーター＋駆動役（`src/engine/trampoline.js`。GoVisualizer・CppVisualizer の写し）にした。記録は [ADR-013](adr/ADR-013-evaluator-trampoline.md)
+- 台帳 XR-018（正しい再帰が `sum(200)` で止まる）：利用者の判断「当座の直し＋書き換え」「上限 1,200 段」で、評価器をジェネレーター＋駆動役（`trampoline.js`。GoVisualizer・CppVisualizer の写し。のちに ADR-016 で共通コアへ）にした。記録は [ADR-013](adr/ADR-013-evaluator-trampoline.md)
   - 書き換えの前と後で 162 本のトレースを同一性の形まで比べ、161 本が同じ。違う 1 本は `tests/cases/stack_overflow_caught.java`（出力は本物と同じ）
   - `MAX_CALL_DEPTH` 3,000 → 1,200（`main` を含む）。超えたときの説明は「このツールで扱える深さは 1,200 段まで。止まる再帰なら本物はもっと深く動く」
   - 時間：深い再帰のないプログラムは 3.0 → 3.5 秒。`sum(1000)` は Node 6〜7 秒・ブラウザ 10 秒、止まらない再帰はブラウザで 6.6 秒で止まる（前は 0.3 秒）。残りの壁は共通コアの記録の時間（台帳 XR-019）

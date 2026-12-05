@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-015 -->
+<!-- 反映済み: ADR-016 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -45,7 +45,7 @@ JSVisualizer と BhvVisualizer は「ソフトウェア基礎論」（2026-09-30
 - JSInterpreter・JSVisualizer・BhvVisualizer の **main には触らない**。マージは学期後（2027 年 2 月以降）で、その前に必ず確認を取る
 - 画面（JSVisualizer）・共通コア（JSInterpreter）に Java のために足すものは、**作業ブランチ**（worktree の `../JSVisualizer-multilang`・`../JSInterpreter-core`）に足す。JS 版の画面が変わらないことを、PyVisualizer の `scripts/capture-js-dom.mjs`（変更前後のビルドの画面の HTML を比べる）で確かめる。Python 版が壊れないことも PyVisualizer のテストで確かめる
 - 作業ブランチに push しても、JSVisualizer のデプロイは動かない（デプロイは main への push だけ）
-- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.12.01`・`multilang-master-2026.11.25.2`（共通コアは変わっていない変数の写しを前のイベントと共有する ADR-018 を含む。台帳 XR-016。master は ADR-017 を含む）、JSVisualizer の `multilang-2026.11.30.2`（Java のための言語プロファイルの項目と、CppVisualizer の C のメモリの見せ方を含む。2026-11-30 に上げ、Java の表示が変わらないことを `node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.26.2` で確かめた。共通コアの違いは `node scripts/capture-dom.mjs --base-core <古いタグ>` で比べる）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
+- **土台の参照はタグで固定する**（[multilang-plan.md](../PyVisualizer/docs/multilang-plan.md) 3.1 節）。CI は兄弟リポジトリをタグ（いまの最新は JSInterpreter の `multilang-core-2026.12.04`・`multilang-master-2026.11.25.2`（共通コアは駆動役・書き込みの追跡の ADR-019 を含む。台帳 XR-030。master は ADR-017 を含む）、JSVisualizer の `multilang-2026.12.05`（深い呼び出しツリーを再帰せずにたどる。台帳 XR-021。2026-12-05 に上げ、Java の表示が変わらないことを `node scripts/capture-dom.mjs --base-visualizer multilang-2026.11.30.2 --base-core multilang-core-2026.12.01` で確かめた。共通コアの違いは `node scripts/capture-dom.mjs --base-core <古いタグ>` で比べる）。同じ日に 2 つ目を付けるときは `.2` を付ける）で取得する。作業ブランチに Java のための変更を足したら、新しいタグを付けて参照を上げる（PyVisualizer の参照は、PyVisualizer の都合で上げる）
 - 手元の開発は、兄弟ディレクトリの worktree を `file:` で参照する（PyVisualizer の `package.json` と同じ）
 
 ### 確認を取ること
@@ -153,8 +153,8 @@ Java で分かったこと（Phase 5 で足したもの）：
 
 Java で分かったこと：
 
-- 評価器の関数はジェネレーター関数で、子の評価は `yield` で駆動役（`src/engine/trampoline.js`）に渡す（Java の再帰が深くても JS のスタックは深くならない。ADR-013）。評価器に関数を足すときは、子を評価するならジェネレーター関数にして `yield` で呼ぶ。同期の関数（組み込みのメソッドの道具 `rt.bctx` など）から評価器を呼ぶときは `drive(…)` で包む。深さの上限は 1,200 段（画面の最大ステップ数 50,000 との兼ね合い）
-- 記録は書き込みを数え、書き込みのない外側のフレームは写さない（`src/engine/write-tracking.js`。GoVisualizer の写し。ADR-014）。評価器に、物の中身を書き換える所を足したら `noteHeapWrite()` を呼ぶ。組み込みのメソッドを足したら、読むだけかを考えて `READ_ONLY`・`PURE_CLASSES`（`interpreter.js`）を直す。知らせ忘れは `tests/write-tracking.test.js`（追跡あり・なしのトレースを全プログラムで比べる）が見つける。書き換える形は `tests/cases/write_tracking_outer.java` に足す
+- 評価器の関数はジェネレーター関数で、子の評価は `yield` で駆動役（共通コアの `drive`。ADR-013・ADR-016）に渡す（Java の再帰が深くても JS のスタックは深くならない）。評価器に関数を足すときは、子を評価するならジェネレーター関数にして `yield` で呼ぶ。同期の関数（組み込みのメソッドの道具 `rt.bctx` など）から評価器を呼ぶときは `drive(…)` で包む。深さの上限は 2,000 段（画面の最大ステップ数 50,000 の中で、止まらない再帰が `StackOverflowError` で止まる深さ。ほかの言語の 3,000 段とはそろえない。ADR-016）
+- 記録は書き込みを数え、書き込みのない外側のフレームは写さない（共通コアの `TrackingRecorder`・`TrackedMap`・`noteHeapWrite`。ADR-014・ADR-016）。評価器に、物の中身を書き換える所を足したら `noteHeapWrite()` を呼ぶ。組み込みのメソッドを足したら、読むだけかを考えて `READ_ONLY`・`PURE_CLASSES`（`interpreter.js`）を直す。知らせ忘れは `tests/write-tracking.test.js`（追跡あり・なしのトレースを全プログラムで比べる）が見つける。書き換える形は `tests/cases/write_tracking_outer.java` に足す
 - 自作の総称クラス・総称メソッド（ADR-015）：実行は本物と同じく型消去で、型引数は見せ方にだけ使う。静的な検査が型パラメータの表（`check.js` の `tvars`）で `T` を型として扱い、呼び出しごとに型引数を決めて印（`typeArgMap`・`new` の `objType`）を付け、評価器がフレームの名前（`<Integer>max`・`Box<String>`）と変数の型（`Integer a`）に使う。型の置き換えは `src/engine/generics.js`。JDI のフレームの名前はメソッドの名前だけなので、`tests/tools/state-changes.js` は名前から型引数を外して比べる
 - エラーを作る場所で、日本語の説明と `javac` の英語の文面を対にする（`compileError(日本語, loc, javac)`）。対になっていることは `tests/messages-en.test.js` が調べる
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

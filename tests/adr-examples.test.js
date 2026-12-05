@@ -374,14 +374,14 @@ test('ADR-012 例：変わっていない long[] は「変わった」と強調�
   assert.ok(onlyI >= 2);          // i だけが変わるステップでは i だけが強調される
 });
 
-test('ADR-013 例：止まる再帰は sum(1000) まで動く。止まらない再帰は上限（1,200 段）で、本物はもっと深く動くと説明して止まる', () => {
+test('ADR-013 例：止まる再帰は sum(1000) まで動く。止まらない再帰は上限（ADR-016 で 1,200 段 → 2,000 段）で、本物はもっと深く動くと説明して止まる', () => {
   const sum = (n) => main(`        System.out.println(sum(${n}));`).replace('public class Main {\n',
     'public class Main {\n    static int sum(int n) {\n        if (n == 0) return 0;\n        return n + sum(n - 1);\n    }\n');
   assert.deepEqual(output(sum(1000)), ['500500']);
   const err = (() => { try { new JavaDebugger(main('        down(0);', '').replace('public class Main {\n',
     'public class Main {\n    static void down(int k) {\n        down(k + 1);\n    }\n')); } catch (e) { return e; } return null; })();
   assert.ok(err, '止まらない再帰はエラーになる');
-  assert.match(err.message, /このツールで扱える深さは 1,200 段までです/);
+  assert.match(err.message, /このツールで扱える深さは 2,000 段までです/);
   assert.match(err.message, /止まる再帰なら、本物の Java ではもっと深くまで動きます/);
   assert.match(err.message, /java\.lang\.StackOverflowError/);
 });
@@ -481,4 +481,30 @@ test('ADR-015 例 5：max(3, "a") は T が 1 つに決まらないのでコン�
   const e = compileError(GENERICS('        System.out.println(max(3, "a"));'));
   assert.match(e.message, /メソッド max の型パラメータ T が 1 つに決まりません（Integer と String。T は Comparable<T> の条件を満たす 1 つの型です）/);
   assert.match(localizeJavaError(e.message, 'en'), /method max in class Main cannot be applied to given types;$/);
+});
+
+// ADR-016：呼び出しの深さの上限を 2,000 段にする（画面の最大ステップ数 50,000 の中で、止まる再帰をできるだけ深く動かし、
+// 止まらない再帰はどの形でも StackOverflowError で止める）
+const SCREEN_STEPS = 50_000;   // 画面（JSVisualizer の debugger-adapter.js）の最大ステップ数
+const withMethod = (method, call) => main(`        ${call}`).replace('public class Main {\n', `public class Main {\n${method}\n`);
+
+test('ADR-016 例 1：止まる再帰は、画面の最大ステップ数の中で sum(1900) まで動く', () => {
+  const src = withMethod('    static int sum(int n) {\n        if (n == 0) return 0;\n        return n + sum(n - 1);\n    }', 'System.out.println(sum(1900));');
+  const dbg = new JavaDebugger(src, { maxSteps: SCREEN_STEPS });
+  assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), ['1805950']);
+});
+
+test('ADR-016 例 2：止まらない再帰は、1 段の処理が多い形でも、最大ステップ数より先に StackOverflowError（2,000 段）で止まる', () => {
+  const forms = {
+    'println してから再帰': ['    static void count(int n) {\n        System.out.println(n);\n        count(n - 1);\n    }', 'count(3);'],
+    'fib の基底の誤り': ['    static int fib(int n) {\n        if (n == 1) return 1;\n        return fib(n - 1) + fib(n - 2);\n    }', 'System.out.println(fib(5));'],
+    '奇数で基底を飛び越す': ['    static int f(int n) {\n        if (n == 0) return 0;\n        return n + f(n - 2);\n    }', 'System.out.println(f(5));'],
+    'ローカル変数が 2 つ': ['    static int f(int n) {\n        int a = n * 2;\n        int b = a + 1;\n        return f(b);\n    }', 'System.out.println(f(1));'],
+  };
+  for (const [name, [method, call]] of Object.entries(forms)) {
+    const err = (() => { try { new JavaDebugger(withMethod(method, call), { maxSteps: SCREEN_STEPS }); } catch (e) { return e; } return null; })();
+    assert.ok(err, `${name}：エラーにならない`);
+    assert.match(err.message, /このツールで扱える深さは 2,000 段までです/, `${name}：${err.message.slice(0, 60)}`);
+    assert.match(err.message, /java\.lang\.StackOverflowError/);
+  }
 });

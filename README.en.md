@@ -1,6 +1,6 @@
 # JavaVisualizer
 
-<!-- 反映済み: ADR-014 -->
+<!-- 反映済み: ADR-015 -->
 
 > 🚀 **[Live Demo](https://tntetsu.github.io/JavaVisualizer/)** — hosted on GitHub Pages
 
@@ -44,9 +44,9 @@ Stepping (four granularities — Expr, Human, Stmt, Func — forward and backwar
 
 ## Supported Java
 
-`int`, `long`, `double`, `char`, `boolean`, `String`, arrays (one- and two-dimensional); `if`, `while`, `do`/`while`, `for`, enhanced `for`, `switch` (including `switch` expressions); methods (`static`, instance, recursion, overloading); classes (fields, constructors, inheritance, `super`, abstract classes, interfaces, `enum`); exceptions (`try`/`catch`/`finally`, `throw`, your own exceptions); `System.out.println`, `printf`, the main `String` methods, `Math`, `Integer.parseInt`, `Arrays`, `Scanner`; `ArrayList`, `HashMap`, `HashSet` (and `TreeMap`, `LinkedHashMap`, etc., with the same `HashMap` iteration order as real Java), `StringBuilder`, wrapper types and generic types; lambda expressions and method references (`forEach`, `sort`, `merge`, `Comparator`, `java.util.function`); streams (`filter`, `map`, `collect`, `Collectors`, `IntStream`; elements flow one at a time as in real Java) and `Optional`.
+`int`, `long`, `double`, `char`, `boolean`, `String`, arrays (one- and two-dimensional); `if`, `while`, `do`/`while`, `for`, enhanced `for`, `switch` (including `switch` expressions); methods (`static`, instance, recursion, overloading); classes (fields, constructors, inheritance, `super`, abstract classes, interfaces, `enum`); exceptions (`try`/`catch`/`finally`, `throw`, your own exceptions); `System.out.println`, `printf`, the main `String` methods, `Math`, `Integer.parseInt`, `Arrays`, `Scanner`; `ArrayList`, `HashMap`, `HashSet` (and `TreeMap`, `LinkedHashMap`, etc., with the same `HashMap` iteration order as real Java), `StringBuilder`, wrapper types and generic types; your own generic classes and methods (`class Box<T>`, `static <T extends Comparable<T>> T max(T a, T b)`; the call stack shows the type arguments chosen for each call, such as `<Integer>max`); lambda expressions and method references (`forEach`, `sort`, `merge`, `Comparator`, `java.util.function`); streams (`filter`, `map`, `collect`, `Collectors`, `IntStream`; elements flow one at a time as in real Java) and `Optional`.
 
-Not yet supported: `float`, `record`, some stream operations (`flatMap`, `parallelStream`), writing your own generic classes, non-`static` inner classes, file I/O.
+Not yet supported: `float`, `record`, some stream operations (`flatMap`, `parallelStream`), generic interfaces, wildcards (`?`) and extending a generic class, non-`static` inner classes, file I/O.
 
 ## Running locally
 

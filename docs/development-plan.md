@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-014 -->
+<!-- 反映済み: ADR-015 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -90,6 +90,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **同じ日（台帳 XR-018）**：評価器をジェネレーターと駆動役（トランポリン）で動かし、正しい再帰が `sum(200)` で止まっていたのを `sum(1000)` まで動くようにした。呼び出しの深さの上限は 1,200 段（共通コアの記録の時間で決めた）。超えたときは「このツールの上限。本物の Java はもっと深く動く」と説明する（[ADR-013](adr/ADR-013-evaluator-trampoline.md)）
 
 **2026-12-02（台帳 XR-019）**：記録が書き込みを数え、書き込みのない外側のフレームは写さない（GoVisualizer の写し）。ブラウザで `sum(1000)` 10 秒 → 0.3 秒、止まらない再帰 6.6 秒 → 0.25 秒（[ADR-014](adr/ADR-014-write-tracking.md)）
+
+**2026-12-05（台帳 XR-024）**：自作の総称クラス・総称メソッドを動かした。GoVisualizer の ADR-007 の案 A と同じ見せ方で、コールスタックに決まった型引数つきの名前（`<Integer>max`）、変数は実際の型（`Integer a`）、値は `Box<String>{…}`。実行の意味は本物と同じく型消去。サンプル `34_generics`（[ADR-015](adr/ADR-015-generics.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

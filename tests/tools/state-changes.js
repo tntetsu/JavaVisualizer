@@ -76,7 +76,9 @@ export function stateChanges(trace) {
     const cur = {};
     for (const [k, v] of Object.entries(vars)) if (k !== 'this') cur[k] = srepr(v);
     const old = prev.get(key) ?? {};
-    for (const k of Object.keys(cur).sort()) if (old[k] !== cur[k]) changes.push(`${ev.callStack[ev.callStack.length - 1].name}:${k}=${cur[k]}`);
+    // 総称メソッド・総称クラスのフレームの名前（<Integer>max・Box<String>）は、JDI と同じくメソッドの名前だけ（ADR-015）
+    const fname = ev.callStack[ev.callStack.length - 1].name.replace(/^<.*?>(?=\w)/, '').replace(/<.*>$/, '');
+    for (const k of Object.keys(cur).sort()) if (old[k] !== cur[k]) changes.push(`${fname}:${k}=${cur[k]}`);
     prev.set(key, cur);
   }
   return changes;

@@ -28,6 +28,8 @@ const listName = (v) => `${v.__jlist}${v.__jlistElem ? `<${v.__jlistElem}>` : ''
 const setName = (v) => `${v.__jset}${v.__jsetElem ? `<${v.__jsetElem.replace(/,/g, ', ')}>` : ''}`;
 /** マップの型の名前（HashMap<String, Integer>） */
 const mapName = (v) => `${v.kind}${v.keyType ? `<${v.keyType}, ${v.valType}>` : ''}`;
+/** 自作のクラスのインスタンスの型の名前（総称クラスは作ったときの型引数つき：Box<String>・Pair<String, Integer>。ADR-015） */
+const objName = (v) => (v.jtype ? v.jtype.replace(/,(?! )/g, ', ') : v.cls.name);
 /** 集合・リストなどの配列（ビューでは配列と同じく添字と要素で見せる） */
 const isSeq = (v) => isArray(v) || isList(v) || isSet(v);
 
@@ -101,7 +103,7 @@ export const javaValueModel = {
     if (isEntry(v)) return 'Map.Entry';
     if (v.__type__ === 'JOptional') return v.kind;
     if (isArray(v)) return `${v.__jelem ?? '?'}[${v.length}]`;
-    if (isObject(v)) return v.cls.name;
+    if (isObject(v)) return objName(v);
     return 'Object';
   },
   shortLabel(v) {
@@ -111,7 +113,7 @@ export const javaValueModel = {
     if (isEntry(v)) return 'Map.Entry';
     if (v.__type__ === 'JOptional') return v.kind;
     if (isArray(v)) return `${v.__jelem ?? '?'}[]`;
-    if (isObject(v)) return v.cls.name;
+    if (isObject(v)) return objName(v);
     return 'Object';
   },
   brackets(v) {
@@ -120,7 +122,7 @@ export const javaValueModel = {
     if (isEntry(v)) return ['Entry{', '}'];
     if (v.__type__ === 'JOptional') return [`${v.kind}[`, ']'];
     if (isArray(v)) return ['{', '}'];   // Java の配列の初期化子の書き方
-    if (isObject(v)) return [`${v.cls.name}{`, '}'];
+    if (isObject(v)) return [`${objName(v)}{`, '}'];
     return ['{', '}'];
   },
   padMapping: false,

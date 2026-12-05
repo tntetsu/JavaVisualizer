@@ -26,6 +26,7 @@ import {
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
 } from './objects.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner } from './builtins.js';
+import { substType, erasureMap, classTypeMap, showArgs, showType } from './generics.js';
 import {
   callListMethod, listString, createCollectionBuiltins, makeStringBuilder, isStringBuilder, callStringBuilderMethod, callWrapperMethod,
 } from './collections.js';
@@ -227,6 +228,7 @@ export function buildClasses(ast) {
     if (classes.has(name)) throw compileError(`クラス ${name} が 2 回宣言されています`, decl.loc, `duplicate class: ${name}`);
     const cls = new JClass(name, null, { node: decl });
     cls.kind = decl.kind ?? 'class';
+    cls.typeParams = decl.typeParams ?? [];   // 総称クラスの型パラメータ（ADR-015）
     cls.abstract = !!decl.abstract;
     cls.outer = decl.outer ?? null;
     classes.set(name, cls);
@@ -263,7 +265,11 @@ export function buildClasses(ast) {
           throws: m.throws ?? [],
           abstract: !!m.abstract,
           body: m.value.body, node: m,
+          typeParams: m.typeParams ?? [],   // 総称メソッドの型パラメータ（ADR-015）
         };
+        // 実行時にメソッドを選ぶときの引数の型は、型パラメータを消去した型（T → Object、T extends Comparable<T> → Comparable）
+        const tps = [...(m.static ? [] : cls.typeParams), ...method.typeParams];
+        if (tps.length) method.erasedParamTypes = method.paramTypes.map(t => substType(t, erasureMap(tps)));
         if (m.value.body) Object.defineProperty(m.value.body, 'methodBody', { value: true, enumerable: false });
         if (m.kind === 'constructor') cls.ctors.push(method);
         else {
@@ -478,8 +484,9 @@ const staticKey = (cls, name) => `${cls.name}.${name}`;
  */
 function declare(env, name, type, ...value) {
   env.types.set(name, type);
-  const frame = ctxOf(env).frame;
-  if (frame) frame.varTypes[name] = type;
+  const ctx = ctxOf(env);
+  // 総称メソッド・総称クラスの中では、型パラメータを実際の型で見せる（T a → Integer a。ADR-015）
+  if (ctx.frame) ctx.frame.varTypes[name] = ctx.tmap ? substType(type, ctx.tmap) : type;
   if (value.length) env.bindings.set(name, value[0]);
 }
 
@@ -630,13 +637,15 @@ function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
 }
 
 /** new クラス名(引数) */
-function* instantiate(cls, args, rt, depth, callDepth, loc, signature) {
+function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
   if (cls.builtin) {
     if (isSubclassOf(cls, ObjectClass) && cls !== ObjectClass) return makeThrowable(cls, isString(args[0]) ? args[0].s : null);
     return makeObject(cls);
   }
   ensureInit(cls, rt);
   const obj = makeObject(cls);
+  // 総称クラスのインスタンスは、作ったときの型（Box<String>）を見出しのために持つ（実行の意味には使わない。ADR-015）
+  if (jtype) obj.jtype = jtype;
   for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
   yield construct(cls, obj, args, rt, depth, callDepth, loc, signature);
   return obj;
@@ -672,6 +681,8 @@ function argDistance(v, t) {
     case 'boolean': return isBool(v) ? 0 : -1;
     case 'String': return v === null || isString(v) ? 0 : -1;
     case 'Object': return v === null ? 1 : isJObject(v) || Array.isArray(v) || isString(v) ? 1 : 5;   // プリミティブは包んで渡す
+    // T extends Comparable<T> を消去した型（ADR-015）：文字列・数・文字・真偽値の箱と、Comparable を実装したクラス
+    case 'Comparable': return v === null || isString(v) || isNumeric(v) || isBool(v) || (isJObject(v) && isSubtypeName(v.cls, 'Comparable')) ? 1 : -1;
   }
   if (v === null) return isPrimitiveType(t) ? -1 : 0;
   if (isArrayType(t)) return isArray(v) ? 0 : -1;
@@ -701,8 +712,9 @@ function chooseMethod(cands, args, loc, name, signature) {
   for (const m of cands) {
     if (m.paramTypes.length !== args.length) continue;
     let score = 0;
+    const pts = m.erasedParamTypes ?? m.paramTypes;
     for (let i = 0; i < args.length && score >= 0; i++) {
-      const dd = argDistance(args[i], m.paramTypes[i]);
+      const dd = argDistance(args[i], pts[i]);
       score = dd < 0 ? -1 : score + dd;
     }
     if (score >= 0 && score < bestScore) { best = m; bestScore = score; }
@@ -854,15 +866,42 @@ function* callLambda(fn, args, rt, depth, callDepth, loc) {
   return ret ? assignConvert(v, ret) : v;
 }
 
+/**
+ * 総称メソッド・総称クラスのメソッドのフレームの名前と、型パラメータ → 実際の型の表（ADR-015）。
+ * 総称メソッドは、静的な検査が呼び出しの式に付けた型引数（推論したものも含む）で、名前を <Integer>max にする。
+ * 総称クラスのメソッドは、受け手のオブジェクトを作ったときの型（Box<String>）から表を作り、コンストラクタの名前を Box<String> にする。
+ * 総称でなければ null
+ */
+function genericFrame(m, target, call) {
+  const cmap = !m.static && m.cls.typeParams?.length ? classTypeMap(m.cls.typeParams, target?.jtype ?? m.cls.name) : null;
+  const mmap = m.typeParams?.length ? call?.typeArgMap ?? null : null;
+  if (!cmap && !mmap) return null;
+  let name = m.name;
+  if (m.kind === 'constructor') name = showType(target?.jtype ?? m.name);
+  else if (mmap) name = `${showArgs(m.typeParams.map(tp => mmap[tp.name]))}${m.name}`;
+  return { name, map: { ...cmap, ...mmap } };
+}
+
+/**
+ * 呼び出しの式に静的な検査が付けた型引数（{ T: 'Integer' }）を、呼んだ側のフレームの表で置き換える
+ * （総称メソッドの中から max(best, x) と呼ぶと、印は { T: 'T' }。呼んだ側の T が Integer なら Integer。ADR-015）
+ */
+function callInfo(node, env) {
+  if (!node.typeArgMap) return null;
+  const outer = ctxOf(env).tmap;
+  return { typeArgMap: outer ? Object.fromEntries(Object.entries(node.typeArgMap).map(([k, v]) => [k, substType(v, outer)])) : node.typeArgMap };
+}
+
 /** ユーザーのメソッド・コンストラクタを呼ぶ */
-export function* callMethod(m, target, args, rt, depth, callDepth, loc) {
+export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = null) {
   if (callDepth + 1 > MAX_CALL_DEPTH) throw new JavaError('StackOverflowError', null, loc);
   // フレームに「変数名 → 宣言の型」の表（varTypes）を持たせる。画面がコールスタック・メモリのビューで
   // int x のように型を表示する（言語プロファイルの varType。ADR-002 追記）。表は宣言のたびに足していく
-  const frame = { name: m.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
-  const ctx = { cls: m.cls, thisObj: target, method: m, frame };
+  const g = genericFrame(m, target, call);
+  const frame = { name: g?.name ?? m.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
+  const ctx = { cls: m.cls, thisObj: target, method: m, frame, tmap: g?.map ?? null };
   const fenv = new JScope(rt.global, 'function', ctx);
-  if (target) declare(fenv, 'this', m.cls.name, target);
+  if (target) declare(fenv, 'this', target.jtype ?? m.cls.name, target);
   const vals = args.map((a, i) => assignConvert(a, m.paramTypes[i]));
   m.params.forEach((p, i) => declare(fenv, p, m.paramTypes[i], vals[i]));
   const recorder = rt.recorder;
@@ -1176,7 +1215,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         let t = decl.varType;
         if (decl.init) {
           const v = yield evalInit(decl.init, env, rt, d, callDepth);
-          if (t === 'var') t = typeName(v);
+          if (t === 'var') t = isJObject(v) && v.jtype ? v.jtype : typeName(v);   // 総称クラスは Box<Integer>（ADR-015）
           declare(env, name, t, assignConvert(v, t));
         } else declare(env, name, t);
       }
@@ -1457,7 +1496,9 @@ function* _eval(node, env, rt, depth, callDepth) {
       const cls = rt.classes.get(name) ?? BUILTIN_CLASSES.get(name);
       if (!cls) throw compileError(`クラス ${name} が見つかりません`, node.callee.loc, 'cannot find symbol');
       const args = yield* evAll(node.arguments);
-      return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature);
+      // 総称クラスの型（Box<R>）は、今のフレームの型パラメータで置き換える（ADR-015）
+      const tmap = node.objType ? ctxOf(env).tmap : null;
+      return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature, tmap ? substType(node.objType, tmap) : node.objType);
     }
 
     case 'NewArrayExpression': {
@@ -1470,7 +1511,8 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'CastExpression': {
       const v = yield ev(node.argument);
-      const t = node.targetType;
+      // 型パラメータへのキャスト（(T) x・(T[]) new Object[n]）は、消去した型で確かめる（本物と同じ。ADR-015）
+      const t = node.erasedType ?? node.targetType;
       if (isPrimitiveType(t)) return coerce(v, t);
       if (v !== null && !instanceOf(v, t)) {
         throw new JavaError('ClassCastException', `class ${typeName(v)} cannot be cast to class ${t}`, node.loc);
@@ -1526,7 +1568,7 @@ function* evalCall(node, env, rt, d, callDepth) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中から、インスタンスのメソッド ${m.name} は呼べません`, node.loc, `non-static method ${m.name}(${m.paramTypes.join(',')}) cannot be referenced from a static context`);
       m = dispatch(ctx.thisObj, m);
     }
-    return yield callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc);
+    return yield callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
 
   const name = callee.property.name;
@@ -1537,7 +1579,7 @@ function* evalCall(node, env, rt, d, callDepth) {
     recordCallee(() => (cands.length ? methodValue(rt, cands) : nativeValue(rt, name)));
     const args = yield* evArgs();
     if (sup.builtin) return objectMethod(ctx.thisObj, name, args, rt, node.loc);
-    return yield callMethod(chooseMethod(cands, args, node.loc, name, node.signature), ctx.thisObj, args, rt, d, callDepth, node.loc);
+    return yield callMethod(chooseMethod(cands, args, node.loc, name, node.signature), ctx.thisObj, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
 
   // 受け手の式（obj）は、呼び出し先のイベントの中で評価する
@@ -1593,7 +1635,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       }
     }
     const m = chooseMethod(findMethods(obj, name).filter(x => x.static), args, node.loc, name, node.signature);
-    return yield callMethod(m, null, args, rt, d, callDepth, node.loc);
+    return yield callMethod(m, null, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
   if (obj === null) {
     const sig = methodDescriptor(node);
@@ -1618,7 +1660,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   }
   if (isJObject(obj)) {
     const cands = findMethods(obj.cls, name).filter(x => !x.static && x.body);
-    if (cands.length) return yield callMethod(dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature)), obj, args, rt, d, callDepth, node.loc);
+    if (cands.length) return yield callMethod(dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature)), obj, args, rt, d, callDepth, node.loc, callInfo(node, env));
     // enum の定数のメソッド（ADR-008）
     if (isEnumConstant(obj)) {
       switch (name) {

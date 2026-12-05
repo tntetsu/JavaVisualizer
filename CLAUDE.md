@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-014 -->
+<!-- 反映済み: ADR-015 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -147,6 +147,7 @@ Java で分かったこと（Phase 5 で足したもの）：
   2. 届かない行（静的な検査が先に止める守りの行など）なら、`tests/coverage-allowlist.json` に理由（why）を書いて登録する。登録は行の中身で照らし合わせ（行番号は使わない）、通るようになった登録は「古い登録」と出るので外す。古い登録は失敗にはしない（Node のカバレッジは、テストのファイルごとの結果を合わせるとき、実際には通っていない守りの行を「通った」と数えることがある。2026-11-26 に、テストのファイルを足しただけで起きた）
   - テストを足すと、本物との食い違いが見つかることが多い（2026-11-26 には `StringBuilder.delete` のメッセージ、`printf` の途中までの出力、`Math.round(int)` の型など 9 件）。その場合は直して、報告する
   - 2026-11-26 時点：行 99.0%・分岐 89.8%、通っていない 57 行はすべて理由つきで登録済み
+  - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）は、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 377 秒 → 同時に 247 秒。HAR-015、台帳 XR-022）。終わりを `while pgrep -f …` で待たない（hook が止める）。落ちたら、落ちたものだけを流し直す
   - CI（push のたびのテスト）も `npm run coverage:check` で流すので、理由のない行が残っていると push の時点で失敗する
 - テスト：`npm test` は初回が約 2 分、2 回目からは十数秒（510 件ほど。本物の Java の結果は `tests/.cache/` に、プログラム・入力・道具・JDK の版のハッシュで残す。`tests/tools/real-cache.js`。HAR-004）。`tests/cases/*.java`（同じ名前の `.stdin` は入力）・`tests/compile-errors/*.java` に足すと、本物の Java との比較に自動で入る
 
@@ -154,5 +155,6 @@ Java で分かったこと：
 
 - 評価器の関数はジェネレーター関数で、子の評価は `yield` で駆動役（`src/engine/trampoline.js`）に渡す（Java の再帰が深くても JS のスタックは深くならない。ADR-013）。評価器に関数を足すときは、子を評価するならジェネレーター関数にして `yield` で呼ぶ。同期の関数（組み込みのメソッドの道具 `rt.bctx` など）から評価器を呼ぶときは `drive(…)` で包む。深さの上限は 1,200 段（画面の最大ステップ数 50,000 との兼ね合い）
 - 記録は書き込みを数え、書き込みのない外側のフレームは写さない（`src/engine/write-tracking.js`。GoVisualizer の写し。ADR-014）。評価器に、物の中身を書き換える所を足したら `noteHeapWrite()` を呼ぶ。組み込みのメソッドを足したら、読むだけかを考えて `READ_ONLY`・`PURE_CLASSES`（`interpreter.js`）を直す。知らせ忘れは `tests/write-tracking.test.js`（追跡あり・なしのトレースを全プログラムで比べる）が見つける。書き換える形は `tests/cases/write_tracking_outer.java` に足す
+- 自作の総称クラス・総称メソッド（ADR-015）：実行は本物と同じく型消去で、型引数は見せ方にだけ使う。静的な検査が型パラメータの表（`check.js` の `tvars`）で `T` を型として扱い、呼び出しごとに型引数を決めて印（`typeArgMap`・`new` の `objType`）を付け、評価器がフレームの名前（`<Integer>max`・`Box<String>`）と変数の型（`Integer a`）に使う。型の置き換えは `src/engine/generics.js`。JDI のフレームの名前はメソッドの名前だけなので、`tests/tools/state-changes.js` は名前から型引数を外して比べる
 - エラーを作る場所で、日本語の説明と `javac` の英語の文面を対にする（`compileError(日本語, loc, javac)`）。対になっていることは `tests/messages-en.test.js` が調べる
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

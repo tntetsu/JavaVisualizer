@@ -400,3 +400,85 @@ test('ADR-014 例：sum(1000) の記録で、外側のフレームを毎回は�
     assert.ok(calls < dbg.trace.length * 3, `フレームを写した回数 ${calls}（イベント ${dbg.trace.length}）`);
   } finally { Scope.prototype.snapshotFrom = orig; }
 });
+
+// ── ADR-015：自作の総称クラス・総称メソッド ──
+const GENERICS = (body) => `import java.util.function.Function;
+public class Main {
+    static class Box<T> {
+        private T value;
+        Box(T value) { this.value = value; }
+        T get() { return value; }
+        void set(T v) { value = v; }
+        <R> Box<R> map(Function<T, R> f) { return new Box<>(f.apply(value)); }
+    }
+    static <T extends Comparable<T>> T max(T a, T b) {
+        if (a.compareTo(b) >= 0) return a;
+        return b;
+    }
+    static <T extends Comparable<T>> T max3(T a, T b, T c) {
+        return max(max(a, b), c);
+    }
+    public static void main(String[] args) {
+${body}
+    }
+}
+`;
+/** 名前が name のフレームに入った最初のイベントの、フレームの名前・変数の型（言語プロファイルの varType）・値の見出し */
+async function frameView(src, name) {
+  const { createJavaProfile } = await import('../src/lang/java.js');
+  const profile = createJavaProfile({});
+  const dbg = new JavaDebugger(src);
+  const evs = dbg.trace.filter(e => e.callStack.at(-1)?.name === name);
+  assert.ok(evs.length, `フレーム ${name} がない（${[...new Set(dbg.trace.map(e => e.callStack.at(-1)?.name))].join(', ')}）`);
+  const ev = evs.at(-1);
+  const frame = ev.callStack.at(-1);
+  const vars = ev.frameEnvs.at(-1);
+  return Object.fromEntries(Object.keys(vars).map(k => [k, `${profile.varType(k, frame, ev.callStack)} ${k}`]));
+}
+
+test('ADR-015 例 1：総称メソッドの呼び出しは、決まった型引数つきの名前（<Integer>max）で、変数は実際の型（Integer a）', async () => {
+  const src = GENERICS('        int x = max(3, 5);\n        String s = max("cat", "dog");');
+  assert.deepEqual(await frameView(src, '<Integer>max'), { a: 'Integer a', b: 'Integer b' });
+  assert.deepEqual(await frameView(src, '<String>max'), { a: 'String a', b: 'String b' });
+});
+
+test('ADR-015 例 2：総称クラスの値は Box<String>{…}、コンストラクタのフレームは Box<String>、メソッドの T は String', async () => {
+  const src = GENERICS('        Box<String> box = new Box<>("Java");\n        box.set("Go");\n        System.out.println(box.get());');
+  assert.deepEqual(output(src), ['Go']);
+  assert.deepEqual(await frameView(src, 'Box<String>'), { this: 'Box<String> this', value: 'String value' });
+  assert.deepEqual(await frameView(src, 'set'), { this: 'Box<String> this', v: 'String v' });
+  const box = new JavaDebugger(src).trace.filter(e => e.callStack.at(-1)?.name === 'main').at(-1).frameEnvs.at(-1).box;
+  assert.equal(javaValueModel.label(box), 'Box<String>');
+  assert.deepEqual(javaValueModel.brackets(box), ['Box<String>{', '}']);
+});
+
+test('ADR-015 例 3：型引数を書いた呼び出し・総称メソッドの中からの呼び出し・ラムダ式から決まる型引数も、実際の型で見せる', async () => {
+  const src = GENERICS('        Integer y = Main.<Integer>max(7, 2);\n        double d = max3(1.5, 4.0, 2.5);\n        Box<Integer> n = new Box<>("abc").map(s -> s.length());\n        System.out.println(y + " " + d + " " + n.get());');
+  assert.deepEqual(output(src), ['7 4.0 3']);
+  const names = new Set(new JavaDebugger(src).trace.map(e => e.callStack.at(-1)?.name));
+  for (const n of ['<Integer>max', '<Double>max3', '<Double>max', '<Integer>map', 'Box<Integer>']) assert.ok(names.has(n), `${n} がない（${[...names].join(', ')}）`);
+  assert.ok(![...names].some(n => /<[A-Z]>|<R>/.test(n ?? '')), '型パラメータの名前のままのフレームがある');
+});
+
+test('ADR-015 例 4：T の値どうしを > で比べるのはコンパイルエラー（compareTo を使う）', async () => {
+  const { localizeJavaError } = await import('../src/lang/java.js');
+  const e = compileError(`public class Main {
+    static <T> T bigger(T a, T b) {
+        if (a > b) return a;
+        return b;
+    }
+    public static void main(String[] args) {
+        System.out.println(bigger(3, 5));
+    }
+}
+`);
+  assert.equal(e.message, 'コンパイルエラー（3行目）: 「>」で比べられるのは数どうしだけです（T と T）');
+  assert.equal(localizeJavaError(e.message, 'en'), "Compile error (line 3): bad operand types for binary operator '>'");
+});
+
+test('ADR-015 例 5：max(3, "a") は T が 1 つに決まらないのでコンパイルエラー', async () => {
+  const { localizeJavaError } = await import('../src/lang/java.js');
+  const e = compileError(GENERICS('        System.out.println(max(3, "a"));'));
+  assert.match(e.message, /メソッド max の型パラメータ T が 1 つに決まりません（Integer と String。T は Comparable<T> の条件を満たす 1 つの型です）/);
+  assert.match(localizeJavaError(e.message, 'en'), /method max in class Main cannot be applied to given types;$/);
+});

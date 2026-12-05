@@ -8,8 +8,8 @@
  * end = {line, column（0 始まりの終端の直後 = 1 始まりの最後の文字）}。
  * end は式にだけ付け、文には付けない（PyVisualizer の ADR-008：文に付けると、文全体がオレンジになる）。
  *
- * 型は文字列で表す（'int'・'double'・'String'・'int[]'・'Point'）。ジェネリクスの型引数は読み飛ばす
- * （ArrayList<Integer> → 'ArrayList'。開発計画書 5 節）。var は 'var'。
+ * 型は文字列で表す（'int'・'double'・'String'・'int[]'・'Point'）。ジェネリクスの型引数は型の文字列に残す
+ * （ArrayList<Integer> → 'ArrayList<Integer>'。ADR-007）。自作の総称クラス・メソッドの型パラメータは typeParams（ADR-015）。var は 'var'。
  */
 import { parser } from '@lezer/java';
 import { registerEnglish, whatToEnglish } from './messages-en.js';
@@ -149,9 +149,10 @@ export function splitGenericClosers(src) {
     // 同じ行の、この位置より前で閉じていない「型名<」の数（2 つ以上なら入れ子の型引数の閉じかっこ）
     const line = src.slice(src.lastIndexOf('\n', off - 1) + 1, off);
     let depth = 0;
-    for (const t of line.matchAll(/[A-Z]\w*\s*<|[<>]/g)) {
+    // 型名の直後の < と、総称メソッドの型パラメータの < （<T extends Comparable<T>> T max の先頭。ADR-015）を数える
+    for (const t of line.matchAll(/[A-Z]\w*\s*<|(<)(?=\s*[A-Z]\w*\s*(?:extends\b|,|>))|[<>]/g)) {
       if (t[0] === '>') depth = Math.max(0, depth - 1);
-      else if (t[0] !== '<') depth++;
+      else if (t[0] !== '<' || t[1]) depth++;
     }
     return depth >= 2 ? '> >' : m;
   });
@@ -215,6 +216,26 @@ export function parse(src) {
     return m ? kids(m).map(text) : [];
   };
 
+  /**
+   * 型パラメータの並び（<T>・<K, V>・<T extends Comparable<T>>）→ [{ name, bound }]（境界がなければ bound は null。ADR-015）。
+   * 境界を & で 2 つ以上書く形は、まだ対応しない
+   */
+  function typeParams(n) {
+    const tp = child(n, 'TypeParameters');
+    if (!tp) return [];
+    return children(tp, 'TypeParameter').map(p => {
+      const b = child(p, 'TypeBound');
+      const bounds = b ? kids(b).filter(c => c.name !== 'extends' && c.name !== 'BitOp' && c.name !== '&') : [];
+      if (bounds.length > 1) unsupported('型パラメータの複数の境界（&）', b);
+      return { name: text(child(p, 'Definition')), bound: bounds.length ? typeOf(bounds[0]) : null };
+    });
+  }
+  /** 型引数の並び（Main.<Integer>max(…) の <Integer>）→ 型の文字列の配列 */
+  const typeArgList = (ta) => kids(ta).filter(c => c.name !== '<' && c.name !== '>' && c.name !== ',').map(c => {
+    if (c.name === 'Wildcard') unsupported('ワイルドカード（?）の型引数', c);
+    return typeOf(c);
+  });
+
   // ── 宣言 ──
   function declarator(d, baseType) {
     const def = child(d, 'Definition');
@@ -260,7 +281,9 @@ export function parse(src) {
     const id = child(n, 'Definition');
     const name = text(id);
     const sup = child(n, 'Superclass');
-    if (child(n, 'TypeParameters')) unsupported('ジェネリクスのクラス', n);
+    // 自作の総称クラス（class Box<T>）。総称のインターフェース・enum は、まだ対応しない（ADR-015）
+    const tparams = typeParams(n);
+    if (tparams.length && kind !== 'class') unsupported('ジェネリクスのインターフェース', n);
     // implements（クラス・enum）と、インターフェースの extends
     const ifaceList = child(n, 'SuperInterfaces', 'ExtendsInterfaces');
     const interfaces = ifaceList ? kids(child(ifaceList, 'InterfaceTypeList')).filter(c => c.name !== ',').map(typeOf) : [];
@@ -296,7 +319,9 @@ export function parse(src) {
         case 'MethodDeclaration': case 'ConstructorDeclaration': {
           const mods = modifiers(m);
           const ctor = m.name === 'ConstructorDeclaration';
-          if (child(m, 'TypeParameters')) unsupported('ジェネリクスのメソッド', m);
+          // 総称メソッド（static <T> T max(T a, T b)。ADR-015）。総称のコンストラクタは、まだ対応しない
+          const mtparams = typeParams(m);
+          if (ctor && mtparams.length) unsupported('ジェネリクスのコンストラクタ', m);
           const def = child(m, 'Definition');
           const bodyNode = child(m, 'Block', 'ConstructorBody');
           // 本体のないメソッドは抽象メソッド（インターフェースのメソッドは、default・static でなければ抽象）
@@ -304,7 +329,7 @@ export function parse(src) {
           if (isAbstract && !(mods.includes('abstract') || kind === 'interface')) unsupported('本体のないメソッド', m);
           members.push(mk('MethodDefinition', m, {
             kind: ctor ? 'constructor' : 'method',
-            static: mods.includes('static'), abstract: isAbstract, modifiers: mods,
+            static: mods.includes('static'), abstract: isAbstract, modifiers: mods, typeParams: mtparams,
             key: mk('Identifier', def, { name: text(def) }),
             returnType: ctor ? null : typeOf(typeChild(m)),
             throws: (() => { const t = child(m, 'Throws'); return t ? kids(t).filter(c => c.name !== 'throws' && c.name !== ',').map(typeOf) : []; })(),
@@ -328,7 +353,7 @@ export function parse(src) {
     const mods = modifiers(n);
     return mk('ClassDeclaration', n, {
       id: mk('Identifier', id, { name }),
-      kind, outer,
+      kind, outer, typeParams: tparams,
       modifiers: mods,
       abstract: kind === 'interface' || mods.includes('abstract'),
       superClass: sup ? mk('Identifier', kids(sup)[1], { name: typeOf(kids(sup)[1]) }) : null,
@@ -580,8 +605,9 @@ export function parse(src) {
           const object = objN.name === 'super' ? mk('Super', objN, {}) : expr(objN);
           callee = mk('MemberExpression', { from: n.from, to: nameNode.to }, { object, property: id, computed: false });
         }
-        if (child(n, 'TypeArguments')) unsupported('型引数つきのメソッド呼び出し', n);
-        return mk('CallExpression', n, { callee, arguments: args(child(n, 'ArgumentList')) });
+        // Main.<Integer>max(3, 5) の <Integer>（明示の型引数。ADR-015）
+        const ta = child(n, 'TypeArguments');
+        return mk('CallExpression', n, { callee, arguments: args(child(n, 'ArgumentList')), ...(ta ? { typeArguments: typeArgList(ta) } : {}) });
       }
       case 'FieldAccess': {
         const objN = ks[0];
@@ -595,6 +621,7 @@ export function parse(src) {
       }
       case 'ObjectCreationExpression': {
         if (child(n, 'ClassBody')) unsupported('匿名クラス', n);
+        if (child(n, 'TypeArguments')) unsupported('型引数つきの new（new <T>…）', n);
         const t = typeChild(n);
         const full = typeOf(t);
         // callee はクラス名（型引数なし）。型引数つきの型は genericType に残す（new ArrayList<>() の <> は代入先から決まる）

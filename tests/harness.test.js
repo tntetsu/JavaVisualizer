@@ -62,7 +62,17 @@ test('運用中のリポジトリを書き換えるコマンドは止める', ()
     // heredoc で書く先は止める（中身は調べない。Cpp-HAR-026）
     "cat > ../JSVisualizer/x.txt <<'EOF'\nhello\nEOF",
     "echo hi\ncd ../JSVisualizer && git commit -m x",   // 改行で区切った 2 つ目のコマンド
+    'echo x > "../JSVisualizer/a b.txt"',   // 引用符で囲んだ書き込み先（Cpp-HAR-035・HAR-016）
+    "echo x > '../BhvVisualizer/c.txt'",
   ]) assert.equal(bash(h, c), 'deny', c);
+  // 引用符の中の > ・ ; ・ | は、リダイレクト・区切りではない（GoVisualizer の HAR-010、台帳 XR-023。Cpp-HAR-035・HAR-016）
+  for (const c of [
+    "grep -n 'a > ../JSVisualizer/x' notes.md",
+    'echo "x; cd ../JSVisualizer && git commit -m x; y"',
+    'node -e "f(x=>../JSVisualizer/a)"',
+    'node -e "c.filter(c=>/^(maybe|run|runN):/.test(c))"',   // GoVisualizer のループで止まったもの（/^(maybe への書き込みと読んだ）
+    "echo 'a | tee ../BhvVisualizer/x.txt'",
+  ]) assert.equal(bash(h, c), null, c);
   // その中で動いているシェルからの書き換え
   assert.equal(bash(h, 'git commit -am x', join(PROJECTS, 'JSVisualizer')), 'deny');
 });
@@ -106,6 +116,38 @@ test('pkill -f・killall は止める（自分のシェルにも当たる。Cpp-
   // コミットのメッセージ・heredoc の中の語は数えない
   assert.equal(bash(h, 'git commit -m "pkill -f は使わない（Cpp-HAR-005）"'), null);
   assert.equal(bash(h, "python3 - <<'EOF'\nx = 'pkill -f node'\nEOF"), null);
+  // pgrep -f の結果をそのまま kill に渡す形も、自分のシェルに当たる（GoVisualizer の HAR-003。Cpp-HAR-034・HAR-015）
+  assert.equal(bash(h, 'for p in $(pgrep -f "cmp-share.mjs.*rest.jsonl"); do kill $p; done'), 'deny');
+  assert.equal(bash(h, 'kill $(pgrep -f node)'), 'deny');
+  assert.equal(bash(h, 'kill -9 $(pgrep -af "x y")'), 'deny');
+  assert.equal(bash(h, 'pgrep -f capture | xargs kill'), 'deny');
+  assert.equal(bash(h, 'pgrep -fa capture | xargs -r kill -9'), 'deny');
+  assert.equal(bash(h, 'kill $(pgrep -x node)'), null);   // 名前だけで探す（文面で探さない）
+  assert.equal(bash(h, 'echo $(pgrep -f node)'), null);
+  assert.equal(bash(h, "cat > a.md <<'EOF'\nkill $(pgrep -f node)\nEOF"), null);
+});
+
+test('HAR-015：while・until の条件の pgrep -f は止める（待っているシェル自身に当たって抜けない。Cpp-HAR-034・台帳 XR-022）。Monitor にも効く', () => {
+  const h = 'command-guard.py';
+  // GoVisualizer のループの回（0005・0007）と人のセッションが実際に書いたもの
+  for (const c of [
+    'while pgrep -f mutation-check.mjs >/dev/null; do sleep 5; done; tail -8 /tmp/x.output',
+    'until [ -s /tmp/x.output ] && ! pgrep -f mutation-check >/dev/null; do sleep 5; done; tail -15 /tmp/x.output',
+    'cd /x && until ! pgrep -f "mutation-check.mjs|coverage-check.mjs" >/dev/null; do sleep 15; done; cat /tmp/o',
+    'while pgrep -af node\ndo sleep 1; done',
+  ]) {
+    assert.equal(bash(h, c), 'deny', c);
+    assert.equal(run(h, 'Monitor', { command: c }), 'deny', c);
+  }
+  for (const c of [
+    "while pgrep -f '[m]utation-check' >/dev/null; do sleep 5; done",   // [ ] で自分に当たらない
+    'while pgrep -x node >/dev/null; do sleep 5; done',                  // 名前だけで探す
+    'until grep -q "印を書いた" /tmp/x.output; do sleep 5; done',
+    'pgrep -fa mutation-check',                                          // 待ちでない
+    "cat > a.sh <<'EOF'\nwhile pgrep -f x; do sleep 1; done\nEOF",       // heredoc の中
+  ]) assert.equal(bash(h, c), null, c);
+  const m = settings().hooks.PreToolUse.find(e => e.hooks.some(x => x.command.includes('command-guard.py'))).matcher;
+  assert.ok(m.split('|').includes('Monitor'), m);
 });
 
 test('push・公開につながる gh の操作は、利用者に確かめる（-C の形も）', () => {

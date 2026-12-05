@@ -16,12 +16,12 @@
   - ゲート：`npm test` 全件、coverage:check（行 99.1%）、test:dom（31 本・2,201 件が同じ）、わざと壊す確認（mutation、56 通り）、`tests/ui-deep-recursion.test.js`（2,000 段）を通した。
     古い画面 `multilang-2026.11.30.2`・共通コア `multilang-core-2026.12.01` と比べても 31 本・2,201 件の表示が同じ
 - 台帳（agentic-coding-notes）：XR-030 に Java の進み具合を書き足して push（残りは PyVisualizer なので open のまま）。Java に関係する open の項目は、ほかに XR-001・XR-009（学期後）、XR-022・XR-023（Java の分は済み、残りは PyVisualizer）
-- **公開（手動の実行）はまだ**（総称 34_generics と深さ 2,000 段がサイトに出ていない）
+- **公開済み**（2026-12-05、利用者の指示。手動の実行 run 47488000204 成功。サイトの bundle に 34_generics と `MAX_CALL_DEPTH = 2e3` があることを確かめた）
+- 引継ぎの更新のコミット（`16d8e0c` とこの更新）は文書だけなので未 push。次の作業のコミットと一緒に出す
 
 ### 次にやること
 
-1. 公開（ワークフローの手動の実行）をするかを利用者に確かめる
-2. JavaVisualizer で進められる台帳の項目は今はない（XR-001・XR-009 は学期後、XR-022・023・030 の残りは PyVisualizer のセッション）
+1. JavaVisualizer で進められる台帳の項目は今はない（XR-001・XR-009 は学期後、XR-022・023・030 の残りは PyVisualizer のセッション）
 
 ### 利用者とのやり取りで決まっていること
 

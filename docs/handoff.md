@@ -6,9 +6,9 @@
 
 ### 今の状態
 
-- **XR-034 の写し（利用者の依頼、2026-12-07。正は Cpp-HAR-036・コミット 3b308c5。こちらは [HAR-017](harness/HAR-017-mutation-changed-only.md)）＝ 作った・まだコミットしていない**：
+- **XR-034 の写し（利用者の依頼、2026-12-07。正は Cpp-HAR-036・コミット 3b308c5。こちらは [HAR-017](harness/HAR-017-mutation-changed-only.md)）＝ 済み・コミット済み（`ed939b3`、利用者の確認を取った）・push 済み（利用者の指示。CI の run 47730228931 成功）**：
   `scripts/mutation-check.mjs`（通りごとの印・既定は変わった通りだけ・`--all`・`--status`）、`commit-gate.py`（`MUTATION_PATHS` をやめ `mutation_status`）、`harness-stamp.mjs`（`mutation` を外した）、`handoff-show.py`（全部を流してから 1 日で知らせる）、`tests/harness.test.js`（4 つ足し commit-gate のテストを直した。33 件通る）、わざと壊す確認に 6 通り（6 通りすべて検出、65 秒）。HAR-017・`docs/harness/README.md`（印 Cpp-HAR-036）・CLAUDE.md のルーチン。文書のテスト通る
-  - 重い確認（利用者の合図の後。GoVisualizer の重い処理の後）：`mutation:check -- --all` 62 通りすべて検出（4 つ並べて 388 秒。印に `fullAt`）、`coverage:check` 通過（122 秒。行 99.1%）。「壊す場所が見つからない」はなし。**まだ**：コミット（利用者の確認待ち）・push（そのたびに確認）
+  - 重い確認（利用者の合図の後。GoVisualizer の重い処理の後）：`mutation:check -- --all` 62 通りすべて検出（4 つ並べて 388 秒。印に `fullAt`）、`coverage:check` 通過（122 秒。行 99.1%）。「壊す場所が見つからない」はなし。CI（run 47730228931）は成功（build 成功、deploy は手動の実行だけなので飛ばした）。この行の更新は、まだコミットしていない（文書だけ）
   - 台帳 XR-034 には書かない（すべての写しの後に CppVisualizer のセッションでまとめる）。報告に「HAR の番号・コミット・--all の通りの数と時間」を書く
 - 利用者の指示「XR030 を進めてください」。前の作業（XR-024 総称・XR-022/023 ハーネス。`e20187d`・`64f2b4e` を push 済み、CI 成功、**公開はまだ**）
 - **XR-030（Java の分は済み、`102fde9` を 2026-12-05 に push。CI（新しいタグ、run 47487590107）成功）**：[ADR-016](adr/ADR-016-common-core-depth.md)
@@ -25,7 +25,7 @@
 
 ### 次にやること
 
-1. 利用者の確認を取ってコミットする（自分が変えたファイルを名指しして git add）。push はそのたびに確認を取る
+1. JavaVisualizer で進められる台帳の項目は、ほかにない（XR-001・XR-009 は学期後。XR-034 の台帳への記入は CppVisualizer のセッションでまとめる）
 
 ### 利用者とのやり取りで決まっていること
 

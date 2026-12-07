@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-036 -->
+<!-- 反映済み: Cpp-HAR-038 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -22,7 +22,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | 文書だけの push では CI を走らせない。push の CI が公開の手動の実行を取り消さない | [`deploy.yml`](../../.github/workflows/deploy.yml) の push の `paths-ignore`（`docs/**`・`*.md`）と、`concurrency` の `group` にイベントの種類（Cpp-HAR-028。HAR-010） | `tests/harness.test.js` |
 | `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる | `tests/harness.test.js` |
 | 画面に出るもの（エンジン・言語プロファイル・画面の入口・サンプル）を変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
-| テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表の壊し方のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook（`handoff-show.py`）が知らせる（Cpp-HAR-036。台帳 XR-034。HAR-017） | `tests/harness.test.js` |
+| テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表の壊し方のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook（`handoff-show.py`）が知らせる（Cpp-HAR-036。台帳 XR-034。HAR-017）。テストはプロセスグループごと止め、前の回が残した一時的な作業ツリーを起動のときに片付ける（Cpp-HAR-037。台帳 XR-035。HAR-019） | `tests/harness.test.js` |
 | 画面（JSVisualizer の作業ブランチ）にタグを付ける前に、JS・Python・Java・C の画面が変わらないことを確かめる | `commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に、CppVisualizer の印（`../CppVisualizer/.harness/siblings.json`。CppVisualizer の `node scripts/check-siblings.mjs --all` が書く）を照らし合わせる | `tests/harness.test.js` |
 | ほかのリポジトリのセッションと同時に道具を動かせる（ポートを決め打ちにしない） | 配信のサーバーは [`scripts/lib/serve-free.mjs`](../../scripts/lib/serve-free.mjs) で立て、ふさがっていたら次のポートを使う（Cpp-HAR-023。台帳 XR-010） | `tests/harness.test.js`（`scripts/` が esbuild の `serve` を直接呼ばないことも） |
 | 確認の途中でソースが変わったら、確かめたことにしない | `coverage:check`・`test:dom` は、始まりと終わりのハッシュが違えば印を書かない。`mutation:check` は、途中で鍵が変わった通りを印に書かない（Cpp-HAR-004） | — |
@@ -69,6 +69,8 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [015](HAR-015-pgrep-wait-and-parallel-mutation.md) | 確認の終わりを待つ見張り（`while pgrep -f …`）が自分に当たって抜けない。わざと壊す確認が順に流れて長い（Cpp-HAR-034 を写す。台帳 XR-022） | `command-guard.py` が待ちと kill に渡す形を Bash・Monitor で止める。`mutation-check.mjs` が作業ツリーを 4 つ作って並べ、止められたら片付ける。わざと壊す確認に 3 通り | 済み |
 | [016](HAR-016-quoted-redirect-misread.md) | 守る hook が、引用符の中の `>`・`;`・`|` をリダイレクト・区切りと読む（Cpp-HAR-035 を写す。台帳 XR-023） | `protect-production.py` の `mask_quotes`・`split_segments`。わざと壊す確認に 2 通り | 済み |
 | [017](HAR-017-mutation-changed-only.md) | わざと壊す確認（mutation）を、テスト・hook を変えるたびに全部の通り流していたが、テストの穴はほぼすべて壊し方を足したときに見つかっていた（Cpp-HAR-036 を写す。台帳 XR-034） | `mutation-check.mjs`（通りごとの印・変わった通りだけ・`--all`・`--status`）・`commit-gate.py`（関わる通りの印だけ）・`handoff-show.py`（全部を流してから 1 日たったら知らせる）・`tests/harness.test.js` に 4 つ・わざと壊す確認に 6 通り | 済み |
+| [018](HAR-018-sibling-change-breaks-base-build.md) | 画面の作業ブランチ（JSVisualizer の `a88ca48`）で JS の言語プロファイルがエンジンから読む名前が増え、手元のビルドと `test:dom` の比べる相手のビルドが落ちた（Cpp-HAR-038 とその追記。台帳 XR-036） | `scripts/build.mjs` の `engineStub` が、画面が JS のエンジンから読み込む名前を集めて出す。`capture-dom.mjs` は、比べる相手をその `build.mjs` でビルドできないときだけ今の `build.mjs` でビルドする | 済み |
+| [019](HAR-019-mutation-leftover-dirs.md) | わざと壊す確認を止めると `node --test` の親だけが止まり、子のテスト（と java・JDI）が動き続けて一時的な作業ツリーを作り直す。SIGKILL で止められると作業ツリーが残る（Cpp-HAR-037。台帳 XR-035） | `mutation-check.mjs` がテストをプロセスグループごと止め（`spawnGroup`・`killGroup`）、作業ツリーの名前に作ったプロセスの番号を入れて、起動のときに前の回の残りを片付ける（`staleMutationDirs`） | 済み |
 
 ## エージェントが使う道具
 

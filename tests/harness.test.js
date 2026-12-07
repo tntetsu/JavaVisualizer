@@ -613,7 +613,7 @@ test('Cpp-HAR-028 の追記：push の実行が、公開の手動の実行を取
 
 // ── わざと壊す確認の表（Cpp-HAR-031 を写す。HAR-012） ──
 
-import { MUTATIONS, mutationKey, readMutationStamp, selectStale, touches, writeMutationStamp } from '../scripts/mutation-check.mjs';
+import { MUTATIONS, killGroup, mutationKey, readMutationStamp, selectStale, spawnGroup, staleMutationDirs, touches, writeMutationStamp } from '../scripts/mutation-check.mjs';
 
 test('HAR-012：わざと壊す確認の、どの壊し方も、壊す場所がファイルにちょうど 1 か所ある（ソースを変えて古くなったら、全体を流す前にここで分かる）', () => {
   const stale = [];
@@ -702,4 +702,63 @@ test('HAR-017：全部の通りを流してから 1 日以上たっていたら�
   assert.match(show(), /2 日前/);
   stamp(new Date(Date.now() - 3600_000).toISOString());
   assert.equal(show(), '');                                                   // 1 日以内
+});
+
+// ── わざと壊す確認の一時的な作業ツリーを残さない（Cpp-HAR-037 を写す。HAR-019、台帳 XR-035） ──
+
+test('HAR-019：前の回が残した一時的な作業ツリー（作ったプロセスがもういない・番号のない古い名前）だけを片付ける', () => {
+  const alive = (pid) => pid === 111;
+  assert.deepEqual(staleMutationDirs([
+    '/tmp/javav-mutation-111-abc',     // 動いている回のもの：残す
+    '/tmp/javav-mutation-222-def',     // 作った回がもういない：片付ける
+    '/tmp/javav-mutation-PMP1xu',      // 番号のない古い名前：片付ける
+    '/home/x/JavaVisualizer',          // 本体の作業ツリー：触らない
+    '/tmp/cppv-mutation-333-x',        // ほかのリポジトリのもの：触らない
+    '/tmp/javav-ledger-444-x',         // このリポジトリのほかの一時的なディレクトリ：触らない
+    '/tmp/javav-mutation-222-def',     // 重なり
+  ], alive), ['/tmp/javav-mutation-222-def', '/tmp/javav-mutation-PMP1xu']);
+});
+
+test('HAR-019：テストを止めるときは、node --test の子のプロセスと、その先の java・JDI の対象の JVM まで止める（親だけ止めると、子が消した作業ツリーに書き込む）', async (t) => {
+  // node --test の親 → テストのプロセス（node）→ java tests/tools/TraceStates.java（JDI）→ 対象のプログラムの JVM、の形を作る
+  const dir = mkdtempSync(join(tmpdir(), 'javav-group-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'Main.java'), 'public class Main { public static void main(String[] a) throws Exception { Thread.sleep(60000); } }\n');
+  const script = `const { spawn } = require('node:child_process'); spawn('java', [${JSON.stringify(join(ROOT, 'tests/tools/TraceStates.java'))}, ${JSON.stringify(join(dir, 'Main.java'))}], { stdio: 'ignore' }); setInterval(() => {}, 1000);`;
+  const p = spawnGroup('node', ['-e', script], { stdio: 'ignore' });
+  const inGroup = () => spawnSync('ps', ['-eo', 'pid=,pgid=,comm='], { encoding: 'utf8' }).stdout.split('\n')
+    .map(l => l.trim().split(/\s+/)).filter(([, g]) => Number(g) === p.pid);
+  t.after(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* もう止まった */ } });
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  // JDI が対象の JVM を起動するまで待つ（java が 2 つ：JDI の道具と、対象のプログラム）
+  for (let i = 0; i < 300 && inGroup().filter(([, , c]) => c === 'java').length < 2; i++) await sleep(100);
+  assert.equal(inGroup().filter(([, , c]) => c === 'java').length, 2, 'JDI の対象の JVM が起動しなかった');
+  const closed = new Promise((res) => p.on('close', res));
+  killGroup(p);
+  await closed;
+  for (let i = 0; i < 100 && inGroup().length; i++) await sleep(50);
+  assert.deepEqual(inGroup(), [], '子・孫のプロセスが残った');
+});
+
+// ── 画面が JS のエンジンから読み込む名前を、ビルドの代わりのもの（stub）がすべて出す（Cpp-HAR-038 の追記を写す。HAR-018、台帳 XR-036） ──
+
+import { engineStub } from '../scripts/build.mjs';
+
+test('HAR-018：JS のエンジンの代わり（stub）は、画面が読み込む名前を集めて出す（入れ子のディレクトリ・as の別名も。ほかの import は見ない）', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-stub-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'lang/deep'), { recursive: true });
+  writeFileSync(join(dir, 'lang/javascript.js'), "import { JSDebugger as EngineDebugger, ExecutionError,\n  describeValue } from '../../web/interpreter.bundle.js';\nimport { other } from './x.js';\n");
+  writeFileSync(join(dir, 'lang/deep/promise.js'), 'import { promiseState } from "../../../web/interpreter.bundle.js";\n');
+  writeFileSync(join(dir, 'lang/readme.md'), "import { notJs } from '../../web/interpreter.bundle.js';\n");
+  const src = engineStub(dir);
+  const file = join(dir, 'stub.mjs');
+  writeFileSync(file, src);
+  const m = await import(file);
+  assert.deepEqual(Object.keys(m).sort(), ['ExecutionError', 'JSDebugger', 'describeValue', 'promiseState']);
+  assert.ok(new m.ExecutionError() instanceof Error);
+  assert.equal(typeof m.JSDebugger, 'function');
+  assert.equal(m.describeValue(1), undefined);
+  // 今の画面の作業ツリーで、ビルドが通る名前がそろう
+  assert.match(engineStub(join(ROOT, 'node_modules/js-visualizer/src')), /export class JSDebugger/);
 });

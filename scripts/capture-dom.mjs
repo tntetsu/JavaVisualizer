@@ -83,7 +83,16 @@ if (!Object.keys(replaced).length) {
     symlinkSync(replaced[f] ?? join(ROOT, 'node_modules', f), join(baseDir, 'node_modules', f));
   }
 }
-execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
+try {
+  execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'pipe'] });
+} catch {
+  // 画面（../JSVisualizer-multilang）は作業ツリーのまま読むので、画面の側が変わると、比べる相手の古いビルドの道具では
+  // ビルドできないことがある（JS のエンジンの代わりに出す名前が足りない、など。HAR-018・Cpp-HAR-038）。そのときだけ、
+  // 今のビルドの道具でビルドし直す。エンジン・言語プロファイル・サンプルは比べる相手のまま
+  console.log('比べる相手の scripts/build.mjs ではビルドできないので、今の scripts/build.mjs でビルドします');
+  copyFileSync(join(ROOT, 'scripts/build.mjs'), join(baseDir, 'scripts/build.mjs'));
+  execFileSync('node', ['scripts/build.mjs'], { cwd: baseDir, stdio: ['ignore', 'ignore', 'inherit'] });
+}
 const baseIds = JSON.parse(execFileSync('node', ['-e', 'import("./scripts/build.mjs").then(m => console.log(JSON.stringify(m.readSamples().samples.map(s => s.id))))'], { cwd: baseDir }).toString());
 
 console.log('今の作業中のソースをビルドしています…');

@@ -5,8 +5,8 @@
  * （src/lang/java.js）で起動する入口 src/app.js をバンドルし、web/ に出力する。
  *
  * - virtual:java-samples … samples/*.java を組み込みサンプルにする
- * - JSVisualizer の JS プロファイルが import する JS のエンジン（web/interpreter.bundle.js）は空の代わりに差し替える
- *   （Java のサイトには JS のエンジンを含めない）
+ * - JSVisualizer の JS プロファイルが import する JS のエンジン（web/interpreter.bundle.js）は、何もしない代わりに差し替える
+ *   （Java のサイトには JS のエンジンを含めない。出す名前は画面のソースから集める。engineStub）
  * - codemirror・@codemirror/*・@lezer/{common,highlight,lr} は JSVisualizer 側の 1 か所から解決する
  *   （CodeMirror は同じパッケージが 2 つ読み込まれると動かない）
  * - index.html・style.css は JSVisualizer からコピーし、画面の名前を JavaVisualizer にする
@@ -44,6 +44,35 @@ export function readSamples() {
   };
 }
 
+/**
+ * JS のエンジン（web/interpreter.bundle.js）の代わりに入れるもの（HAR-018。Cpp-HAR-038 の追記を写す、台帳 XR-036）。
+ * 画面のソース（dir の下の .js。入れ子のディレクトリも）がエンジンから import する名前を集め、すべて何もしない形で出す。
+ * 名前を手で書いていたときは、JS の言語プロファイルが新しい名前（describeValue・flowOf）を読むようになって、ビルドが落ちた
+ * （JSVisualizer の a88ca48。JSInterpreter の Phase 5）。大文字で始まる名前はクラス（ExecutionError は instanceof で
+ * 使うので Error を継ぐ）、ほかは undefined を返す関数。Java の画面は JS の言語プロファイルを使わないので、表示は変わらない
+ */
+export function engineStub(dir) {
+  const names = new Set();
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(d, e.name));
+      else if (e.name.endsWith('.js')) {
+        const text = readFileSync(join(d, e.name), 'utf8');
+        for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"][^'"]*interpreter\.bundle\.js['"]/g)) {
+          for (const part of m[1].split(',')) {
+            const name = part.trim().split(/\s+as\s+/)[0];
+            if (name) names.add(name);
+          }
+        }
+      }
+    }
+  };
+  walk(dir);
+  return [...names].sort().map(n => /^[A-Z]/.test(n)
+    ? `export class ${n}${/Error$/.test(n) ? ' extends Error' : ''} {}\n`
+    : `export const ${n} = () => undefined;\n`).join('');
+}
+
 const javaVisualizerPlugin = {
   name: 'java-visualizer',
   setup(build) {
@@ -59,11 +88,9 @@ const javaVisualizerPlugin = {
         loader: 'js',
       };
     });
-    // JS のエンジンは含めない
+    // JS のエンジンは含めない。画面が JS のエンジンから読み込む名前を集めて、すべて何もしない形で出す（HAR-018。Cpp-HAR-038）
     build.onResolve({ filter: /interpreter\.bundle\.js$/ }, () => ({ path: 'js-engine-stub', namespace: 'stub' }));
-    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-      contents: 'export class JSDebugger {}\nexport class ExecutionError extends Error {}\n', loader: 'js',
-    }));
+    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: engineStub(join(JSV, 'src')), loader: 'js' }));
     // CodeMirror と Lezer の共有パッケージは JSVisualizer 側から解決する
     build.onResolve({ filter: /^(codemirror|@codemirror\/(state|view|language|autocomplete|commands|lint|search)|@lezer\/(common|highlight|lr))$/ }, async (args) => {
       if (args.pluginData?.dedupe) return undefined;

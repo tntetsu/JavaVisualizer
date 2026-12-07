@@ -108,7 +108,7 @@ npm run coverage                # 同じテストを、src/ の行・分岐の�
 npm run coverage:check          # カバレッジの抜けの確認：テストが通っていない行のうち、理由（tests/coverage-allowlist.json）のないものを一覧にする
 npm run test:dom                # 画面の回帰テスト：HEAD（--base で変更可）と作業中のソースで、全サンプル × 5 位置 × 全タブの表示を比べる（約 4 分）
 node scripts/capture-dom.mjs --base-visualizer <画面のタグ>   # 比べる相手だけ古い画面でビルドする（画面のタグを上げるとき）
-npm run mutation:check          # わざと壊す確認（mutation）：表の壊し方をテストが見つけるか（テスト・hook を変えたとき）
+npm run mutation:check          # わざと壊す確認（mutation）：表の壊し方をテストが見つけるか（前に通ってから壊すファイル・テストのファイル・壊し方が変わった通りだけ。-- --all で全部）
 npm run doctor                  # 開発環境の点検（java・JDI・兄弟の worktree のタグ・Chromium・hooks）
 node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8124/ で確認（PyVisualizer は 8123）
 node scripts/run.mjs Main.java  # エンジンだけで実行（出力と例外を表示）
@@ -116,7 +116,7 @@ java Main.java                  # 本物の Java で実行（比較の正解）
 java tests/tools/TraceStates.java Main.java   # 本物の Java の変数の状態の変化（JDI）
 node scripts/capture-spike.mjs <出力先>        # 全サンプル × 全タブのスクリーンショットとブラウザのエラー
 node scripts/shot.mjs 14_binary_tree --human 6 --tab memory -o <出力.png>   # 1 つの場面の撮影
-node scripts/harness-stamp.mjs check coverage｜test-dom｜mutation            # 印が今のソースと合うか
+node scripts/harness-stamp.mjs check coverage｜test-dom            # 印が今のソースと合うか（わざと壊す確認は node scripts/mutation-check.mjs --status [ファイル…]）
 ```
 
 ## 構成（Phase 0 時点）
@@ -142,12 +142,13 @@ Java で分かったこと（Phase 5 で足したもの）：
 - ストリームは JS のジェネレーターをつないだ遅延評価（`src/engine/streams.js`）。要素ごとに filter → map と進む順序を本物と同じにしている。`map(x -> …)` の結果の型は、静的な検査がラムダ式の本体の型（`bodyType`）から決める。メソッドの呼び出しの検査は、受け手の型を引数より先に求める（`collect(Collectors.groupingBy(s -> …))` の `s` の型のため。ADR-011）
 - 入れ子のクラス（`static class Point`）の値は、変数の状態の比較では JDI と同じく `Main$Point{…}` と書く
 - 画面（言語プロファイル・評価器のトレースの形）を変えたら、コミットの前に `npm run test:dom` を流し、出た違いが意図どおりかを読む（**hook が強制する**：`.claude/hooks/commit-gate.py` が印 `.harness/test-dom.json` を照らし合わせ、表示が変わったときはコミットのメッセージに「test:dom」と意図を書かせる）。違いがなければ「表示は変わっていない」と言える。基準のファイルは置かない（全サンプルで 35 MB になるため。変更前は git worktree に HEAD をビルドして並べる）。矢印・図の座標と px の値は、フォントで変わるので取り除いて比べる（字間をわざと変える `--perturb` で、取り除けることを確かめた）
-- **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：`commit-gate.py` が印 `.harness/coverage.json` を照らし合わせる。テスト・hook を変えたら `npm run mutation:check` の印も。`npm test` と同じテストを網羅率の計測つきで流す。2 回目からは十数秒）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
+- **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：`commit-gate.py` が印 `.harness/coverage.json` を照らし合わせる。テスト・hook・壊すファイルを変えたら、関わるわざと壊す確認の通りの印も。`npm test` と同じテストを網羅率の計測つきで流す。2 回目からは十数秒）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
   1. 届く行なら、テストを足す。本物の Java と比べられるもの → `tests/cases/*.java`（出力・例外・変数の状態）か `tests/compile-errors/*.java`。比べられないもの（ハッシュ値の形・`Math.random()`・画面への見せ方）→ `tests/value-model.test.js` などに、決めた形をテストにする
   2. 届かない行（静的な検査が先に止める守りの行など）なら、`tests/coverage-allowlist.json` に理由（why）を書いて登録する。登録は行の中身で照らし合わせ（行番号は使わない）、通るようになった登録は「古い登録」と出るので外す。古い登録は失敗にはしない（Node のカバレッジは、テストのファイルごとの結果を合わせるとき、実際には通っていない守りの行を「通った」と数えることがある。2026-11-26 に、テストのファイルを足しただけで起きた）
   - テストを足すと、本物との食い違いが見つかることが多い（2026-11-26 には `StringBuilder.delete` のメッセージ、`printf` の途中までの出力、`Math.round(int)` の型など 9 件）。その場合は直して、報告する
   - 2026-11-26 時点：行 99.0%・分岐 89.8%、通っていない 57 行はすべて理由つきで登録済み
   - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）は、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 377 秒 → 同時に 247 秒。HAR-015、台帳 XR-022）。終わりを `while pgrep -f …` で待たない（hook が止める）。落ちたら、落ちたものだけを流し直す
+  - わざと壊す確認（mutation）は、ふだん（コミットの前）は変わった通りだけを流す（`npm run mutation:check`。コミットするファイルに関わる通りの印を **hook が照らし合わせる**）。全部の通り（`-- --all`）は高々 1 日 1 回、人の手で流す。CI には載せない（Cpp-HAR-036・HAR-017、台帳 XR-034）
   - CI（push のたびのテスト）も `npm run coverage:check` で流すので、理由のない行が残っていると push の時点で失敗する
 - テスト：`npm test` は初回が約 2 分、2 回目からは十数秒（510 件ほど。本物の Java の結果は `tests/.cache/` に、プログラム・入力・道具・JDK の版のハッシュで残す。`tests/tools/real-cache.js`。HAR-004）。`tests/cases/*.java`（同じ名前の `.stdin` は入力）・`tests/compile-errors/*.java` に足すと、本物の Java との比較に自動で入る
 

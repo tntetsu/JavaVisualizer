@@ -1,7 +1,7 @@
 /**
  * harness-stamp.mjs — 重い確認の「印」（docs/harness-plan.md 3.2 節、docs/harness/README.md。CppVisualizer の写し）
  *
- * 確認（coverage:check・test:dom・mutation:check）が通ったら、確かめた対象のファイルの中身のハッシュを
+ * 確認（coverage:check・test:dom）が通ったら、確かめた対象のファイルの中身のハッシュを
  * .harness/<名前>.json に書く。コミット・タグの前に hook（.claude/hooks/commit-gate.py）が、印のハッシュと
  * 今の中身のハッシュを照らし合わせ、合わなければ止める（確かめていないソースを入れない）。
  *
@@ -9,7 +9,8 @@
  *   node scripts/harness-stamp.mjs hash <名前>    今の中身のハッシュ
  *
  * 対象のファイルは、git が知っているもの（追跡中と、.gitignore にない未追跡のもの）。印の置き場所は
- * 環境変数 HARNESS_STAMP_DIR で変えられる（テスト用）。
+ * 環境変数 HARNESS_STAMP_DIR で変えられる（テスト用）。わざと壊す確認（mutation）の印は通りごとなので、
+ * scripts/mutation-check.mjs が自分で書き、自分で確かめる（--status。Cpp-HAR-036・HAR-017）。
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -24,8 +25,6 @@ export const TARGETS = {
   coverage: { repo: ROOT, paths: ['src', 'tests', 'samples', 'scripts/coverage-check.mjs', 'package.json'] },
   // npm run test:dom：画面の回帰（エンジン・言語プロファイル・画面の入口・サンプルの表示）
   'test-dom': { repo: ROOT, paths: ['src', 'samples', 'scripts/build.mjs'] },
-  // npm run mutation:check：わざと壊して、テストが見つけるか（テスト・hook を変えたとき）
-  mutation: { repo: ROOT, paths: ['src', 'tests', '.claude/hooks', 'scripts/mutation-check.mjs'] },
 };
 
 export const stampDir = () => process.env.HARNESS_STAMP_DIR ?? join(ROOT, '.harness');

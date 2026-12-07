@@ -240,10 +240,10 @@ test('リポジトリの直下には、決まったものしか置かない（�
 
 // ── CI ──
 
-/** CLAUDE.md の「いまの最新は」に書いた、兄弟リポジトリのタグ（共通コア・JSInterpreter の master・画面） */
+/** CLAUDE.md の「いまの最新は」に書いた、兄弟リポジトリのタグ（共通コア・JSInterpreter の master・JS のエンジン・画面） */
 function latestTags(claude) {
-  const m = claude.match(/いまの最新は JSInterpreter の `([^`]+)`・`([^`]+)`[^、]*、JSVisualizer の `([^`]+)`/);
-  return m && { core: m[1], master: m[2], visualizer: m[3] };
+  const m = claude.match(/いまの最新は JSInterpreter の `([^`]+)`・`([^`]+)`・`([^`]+)`[^、]*、JSVisualizer の `([^`]+)`/);
+  return m && { core: m[1], master: m[2], lezer: m[3], visualizer: m[4] };
 }
 
 test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最新」と同じ（手元にだけあるものに頼らない。Cpp-HAR-009）', () => {
@@ -253,8 +253,13 @@ test('CI が参照する兄弟リポジトリのタグは、CLAUDE.md の「最�
   assert.deepEqual({
     core: ci.match(/INTERP_CORE_REF:\s*(\S+)/)[1],
     master: ci.match(/INTERP_MASTER_REF:\s*(\S+)/)[1],
+    lezer: ci.match(/INTERP_LEZER_REF:\s*(\S+)/)?.[1],
     visualizer: ci.match(/VISUALIZER_REF:\s*(\S+)/)[1],
   }, latest);
+  // 画面の build:interp は JS のエンジンを ../JSInterpreter-lezer から作る（台帳 XR-037。PyVisualizer・GoVisualizer の CI と同じ）。そこに取って npm ci してから画面を作る
+  const lezerClone = ci.indexOf('../JSInterpreter-lezer\n');
+  const lezerCi = ci.search(/working-directory: \.\.\/JSInterpreter-lezer\n\s+run: npm ci/);
+  assert.ok(lezerClone > 0 && lezerCi > lezerClone && lezerCi < ci.indexOf('npm run build:interp'), 'CI が ../JSInterpreter-lezer を取って npm ci してから build:interp していない');
   // CI は npm run coverage:check を流す（テストとカバレッジの抜けの確認）。公開は手動の実行のときだけ
   assert.match(ci, /npm run coverage:check/);
   assert.match(ci, /deploy:\n\s+if: github\.event_name == 'workflow_dispatch'/);

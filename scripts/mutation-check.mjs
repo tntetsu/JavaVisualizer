@@ -185,6 +185,11 @@ const MUTATIONS = [
     from: "const name = part.trim().split(/\\s+as\\s+/)[0];", to: 'const name = part.trim().split(/\\s+/).pop();', test: 'tests/harness.test.js' },
   { name: 'ビルド：JS のエンジンの代わりで、入れ子のディレクトリを見ない', file: 'scripts/build.mjs',
     from: 'if (e.isDirectory()) walk(join(d, e.name));', to: 'if (e.isDirectory()) continue;', test: 'tests/harness.test.js' },
+  // 共有のリポジトリのブランチの push は、確かめたコミットを名指しする（Cpp-HAR-040・HAR-020）
+  { name: 'hook：共有のリポジトリで、名指ししないブランチの push を止めない', file: '.claude/hooks/command-guard.py',
+    from: '    if other_push and unpinned_branch_push(other_push[0], other_push[2]):', to: '    if False:', test: 'tests/harness.test.js' },
+  { name: 'hook：共有のリポジトリで、行き先だけの push（今のブランチ）を名指しとみなす', file: '.claude/hooks/command-guard.py',
+    from: '        return True       # 今のブランチを、その時の先頭まで出す', to: '        return False', test: 'tests/harness.test.js' },
 ];
 
 // 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。Cpp-HAR-031 を写す。HAR-012）

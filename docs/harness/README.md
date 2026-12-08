@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-038 -->
+<!-- 反映済み: Cpp-HAR-040 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -45,6 +45,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | Cpp の HAR | 内容 | 写さない理由 |
 |---|---|---|
 | Cpp-HAR-024 | `test:dom` の比べる相手の記録を、リポジトリの外（`~/.cache/`）にキャッシュする | 2026-12-01 に、コミットされたもの（向こうの `ed5f466`）を読んだ。Java の `test:dom` は約 4 分（Cpp は約 8 分）で、キャッシュの効き目（Cpp で約半分）が小さい。待ち時間が気になったら写す |
+| Cpp-HAR-039 | 画面の作業ブランチにタグを付ける前に、6 つの言語の画面の違いが、認めた違いの一覧に載ったものだけかを確かめる（`check-siblings.mjs`・`siblings-accepted.json`） | 2026-12-08 に読んだ。JavaVisualizer には兄弟の画面を比べる道具がなく、画面のタグを付けるのは CppVisualizer・JSInterpreter の側。追記 2（git が無視する場所を文書のテストが「ない」とする）は、こちらの `tests/docs.test.js` がもともと git に入らないパスを数えない（HAR-006）ので要らない。4 つのタグだけの作業ツリーで `tests/.cache` を消して流し、落ちないことを確かめた |
 
 ## ハーネスの変更の記録（HAR）
 
@@ -71,6 +72,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [017](HAR-017-mutation-changed-only.md) | わざと壊す確認（mutation）を、テスト・hook を変えるたびに全部の通り流していたが、テストの穴はほぼすべて壊し方を足したときに見つかっていた（Cpp-HAR-036 を写す。台帳 XR-034） | `mutation-check.mjs`（通りごとの印・変わった通りだけ・`--all`・`--status`）・`commit-gate.py`（関わる通りの印だけ）・`handoff-show.py`（全部を流してから 1 日たったら知らせる）・`tests/harness.test.js` に 4 つ・わざと壊す確認に 6 通り | 済み |
 | [018](HAR-018-sibling-change-breaks-base-build.md) | 画面の作業ブランチ（JSVisualizer の `a88ca48`）で JS の言語プロファイルがエンジンから読む名前が増え、手元のビルドと `test:dom` の比べる相手のビルドが落ちた（Cpp-HAR-038 とその追記。台帳 XR-036） | `scripts/build.mjs` の `engineStub` が、画面が JS のエンジンから読み込む名前を集めて出す。`capture-dom.mjs` は、比べる相手をその `build.mjs` でビルドできないときだけ今の `build.mjs` でビルドする | 済み |
 | [019](HAR-019-mutation-leftover-dirs.md) | わざと壊す確認を止めると `node --test` の親だけが止まり、子のテスト（と java・JDI）が動き続けて一時的な作業ツリーを作り直す。SIGKILL で止められると作業ツリーが残る（Cpp-HAR-037。台帳 XR-035） | `mutation-check.mjs` がテストをプロセスグループごと止め（`spawnGroup`・`killGroup`）、作業ツリーの名前に作ったプロセスの番号を入れて、起動のときに前の回の残りを片付ける（`staleMutationDirs`） | 済み |
+| [020](HAR-020-pinned-push.md) | 共有の agentic-coding-notes で、出ていくコミットを見せて push の許可を取ったあと、push までの間に別のセッションが足したコミットも出ていった（CppVisualizer で。Cpp-HAR-040 を写す） | `command-guard.py`（共有のリポジトリのブランチの push は、確かめたコミットを名指しした形 `push origin <コミット>:main` だけを通す。タグは通す）・`tests/harness.test.js`・わざと壊す確認に 2 通り | 済み |
 
 ## エージェントが使う道具
 

@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runReal, runOurs } from './tools/java-oracle.js';
@@ -117,9 +117,12 @@ ${methods.map((_, i) => `        m${i}();`).join('\n')}
 `;
 
 test(`演算子の優先順位と結合の向き：乱数で作った ${exprs.length} 個の式の結果が本物の Java と一致する`, async () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'javavisualizer-prec-')), 'Main.java');
+  // 一時ディレクトリは本物の Java を動かしたらすぐ消す（消さずに 1 回ごとに /tmp に残っていた。2026-12-08）
+  const dir = mkdtempSync(join(tmpdir(), 'javavisualizer-prec-'));
+  const file = join(dir, 'Main.java');
   writeFileSync(file, src);
-  const real = await runReal(file, { timeout: 60000 });
+  let real;
+  try { real = await runReal(file, { timeout: 60000 }); } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.equal(real.compileError, null, `本物の Java でコンパイルエラー（優先順位の表の誤り）：${JSON.stringify(real.compileError)}`);
   const ours = runOurs(src);
   assert.equal(ours.compileError, null, `こちらでコンパイルエラー：${ours.compileError?.ja}`);

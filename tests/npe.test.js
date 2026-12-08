@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, cpus } from 'node:os';
 import { join } from 'node:path';
 import { runOurs } from './tools/java-oracle.js';
@@ -91,6 +91,8 @@ const real = new Map();
   await Promise.all(Array.from({ length: Math.min(cpus().length, 8) }, async () => {
     while (queue.length) { const k = queue.shift(); real.set(k, await realOf(k)); }
   }));
+  // 本物の結果をそろえたら、一時ディレクトリを消す（消さずに 1 回ごとに /tmp に残っていた。2026-12-08）
+  rmSync(dir, { recursive: true, force: true });
 }
 
 /** こちらの例外の 1 行（比較用の正規化をしない） */

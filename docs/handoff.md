@@ -6,18 +6,19 @@
 
 ### 今の状態
 
-- **共通コアと JS のエンジンのタグを上げる（jsinterpreter-lezer-fe の 2 回目の依頼）＝ 済み・コミット済み（このコミット）。push はまだ**
+- **共通コアと JS のエンジンのタグを上げる（jsinterpreter-lezer-fe の 2 回目の依頼）＝ 済み・コミット `d0aec68`・push 済み（田中さんの指示。`bd5e220..d0aec68`）。公開はしていない**
   - `.github/workflows/deploy.yml` の `INTERP_CORE_REF` を `multilang-core-2026.12.08`（b5d2906）、`INTERP_LEZER_REF` を `multilang-lezer-2026.12.08.3`（4bf89d8）に。CLAUDE.md の「いまの最新は」も（GitHub にタグがあるのを確かめた。手元の `../JSInterpreter-core` はタグと同じ位置）
   - 共通コアの直し：humanStep が、本体の最初のノードが呼び出し式の関数のときに止まらなかった（ADR-003 の追記）・ExecutionError が利用者の toString・getter を呼ばない（ADR-015 の追記）。`capture-dom.mjs --base-core multilang-core-2026.12.07` で比べ、Java の表示は 31 本・2201 件すべて同じ
   - `npm test` 592 件通過。4 つのタグだけのきれいな作業ツリーで CI と同じ手順のビルドが通り、テストは冷えたキャッシュで本物の Java の比較が 15 件落ちたが、流し直すと 183 件通った（重い確認と同時に流した負荷による一時的なもの）
-- 見つけたこと（直していない）：`tests/precedence.test.js` が `/tmp/javavisualizer-prec-*` を消さず、11-26 から 73 個残っている。直すかは田中さんに聞く
-- 台帳 XR-037：1 行足してコミットする（**push しない**。依頼元のセッションが、4 つそろったら田中さんの許可を取って 1 回にまとめる）。前の行の `e6a46f5` も push していない
+- **一時ディレクトリの漏れを直した（田中さんの指示）＝ コミット済み（このコミット）。push はまだ**：`tests/precedence.test.js`（`/tmp/javavisualizer-prec-*`）と `tests/npe.test.js`（`/tmp/npe-*`）が一時ディレクトリを消していなかった（11-26 から計 224 個・17 MB。中身が `.java` だけなのを確かめて消した）。本物の Java を動かした後に `rmSync` する。キャッシュなしで流しても増えないことを確かめた。`coverage:check` 通過（行 99.1%）・`mutation:check` 39 通り検出
+- **HAR-021（Cpp-HAR-041 の写し。台帳 XR-042）＝ コミット `4456521`。push はまだ**：`commit-gate.py` の `tag_creates`（画面の作業ブランチのタグの一覧を見るだけの形 `--sort`・`--contains`・`-n5` などを、タグを作る形として止めない）。`tests/harness.test.js` に 1 つ（直す前に落ちるのを確かめた。38 件通過）・わざと壊す確認（mutation）に 2 通り・`docs/harness/HAR-021-tag-listing-misread.md`・README の表と印（Cpp-HAR-041）。文書のテスト 21 件通過。わざと壊す確認も通った
+- 台帳 XR-037：1 行足してコミットした（agentic-coding-notes の `4a12320`。**push しない**。依頼元のセッションが、4 つそろったら田中さんの許可を取って 1 回にまとめる）。前の行の `e6a46f5` も push していない
 - 前の作業（`6781383` HAR-020・`aaa52df` エンジン .12.08.2・`bd5e220` 引継ぎ）は push 済み・CI 成功（run 47966896987）。公開はしていない（2026-12-08 の 4b53559 が最新の公開）
 
 ### 次にやること
 
-1. 台帳に 1 行足してコミット（push しない）→ 依頼元のセッション（jsinterpreter-lezer-fe）に返事
-2. このリポジトリの push・公開は田中さんの許可を取る（表示は変わらない）
+1. `4456521`（HAR-021）と一時ディレクトリの直し（＋引継ぎ）の push を田中さんに聞く。台帳はこちらから push しない
+2. 公開は、表示が変わらないので、要るかを田中さんに聞く
 
 ### 利用者とのやり取りで決まっていること
 

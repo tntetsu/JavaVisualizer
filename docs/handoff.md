@@ -2,23 +2,22 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-08。台帳 XR-037：JS のエンジンのタグを multilang-lezer-2026.12.08.2 に上げる。HAR-020（Cpp-HAR-040 の写し）。前は XR-037 の最初の上げ）
+## 0. 最新（2026-12-08。台帳 XR-037：共通コア multilang-core-2026.12.08・JS のエンジン multilang-lezer-2026.12.08.3 に上げる。前は .12.08.2 への上げと HAR-020）
 
 ### 今の状態
 
-- **JS のエンジンのタグを上げた（JSInterpreter feature/js-lezer のセッション jsinterpreter-lezer-fe の依頼）＝ 済み・コミット `aaa52df`・push 済み（利用者の指示「終わったらコミットして、push して」）**
-  - `.github/workflows/deploy.yml` の `INTERP_LEZER_REF` と CLAUDE.md の「いまの最新は」を `multilang-lezer-2026.12.07.2` → `multilang-lezer-2026.12.08.2`（838922b）
-  - Java の画面のビルドは JS のエンジンを差し替える（HAR-018）ので、Java の表示は変わらない（`test:dom` 31 本・2201 件すべて同じ）
-  - 4 つのタグだけのきれいな作業ツリー（scratchpad）で CI と同じ手順が通った。冷えたキャッシュで流すと、本物の Java の比較が一時的に数件落ちることがあり、流し直すと通った
-- **HAR-020（Cpp-HAR-040 の写し）＝ 済み・コミット `6781383`・push 済み**：`command-guard.py` は、外のリポジトリのブランチの push を `git -C <リポジトリ> push origin <コミット>:main`（確かめたコミットの名指し）だけ通す。タグは通す。Cpp-HAR-039 は写さない（README の表に理由）。印は Cpp-HAR-040
-  - 重い確認：`coverage:check` 通過（行 99.1%）、`test:dom` 31 本同じ、わざと壊す確認（mutation）`mutation:check` 37 通りすべて検出
-- 台帳 XR-037 の JavaVisualizer の欄に 1 行足した（agentic-coding-notes の `e6a46f5`。別のセッションの `88c29e3` の上に載せ直して、名指しの形で push）
-- この引継ぎも、上の 2 つのコミットと一緒に push した。公開（ワークフローの手動の実行）はしていない（Java の表示は変わらないので、要るかは田中さんに聞く）
+- **共通コアと JS のエンジンのタグを上げる（jsinterpreter-lezer-fe の 2 回目の依頼）＝ 済み・コミット済み（このコミット）。push はまだ**
+  - `.github/workflows/deploy.yml` の `INTERP_CORE_REF` を `multilang-core-2026.12.08`（b5d2906）、`INTERP_LEZER_REF` を `multilang-lezer-2026.12.08.3`（4bf89d8）に。CLAUDE.md の「いまの最新は」も（GitHub にタグがあるのを確かめた。手元の `../JSInterpreter-core` はタグと同じ位置）
+  - 共通コアの直し：humanStep が、本体の最初のノードが呼び出し式の関数のときに止まらなかった（ADR-003 の追記）・ExecutionError が利用者の toString・getter を呼ばない（ADR-015 の追記）。`capture-dom.mjs --base-core multilang-core-2026.12.07` で比べ、Java の表示は 31 本・2201 件すべて同じ
+  - `npm test` 592 件通過。4 つのタグだけのきれいな作業ツリーで CI と同じ手順のビルドが通り、テストは冷えたキャッシュで本物の Java の比較が 15 件落ちたが、流し直すと 183 件通った（重い確認と同時に流した負荷による一時的なもの）
+- 見つけたこと（直していない）：`tests/precedence.test.js` が `/tmp/javavisualizer-prec-*` を消さず、11-26 から 73 個残っている。直すかは田中さんに聞く
+- 台帳 XR-037：1 行足してコミットする（**push しない**。依頼元のセッションが、4 つそろったら田中さんの許可を取って 1 回にまとめる）。前の行の `e6a46f5` も push していない
+- 前の作業（`6781383` HAR-020・`aaa52df` エンジン .12.08.2・`bd5e220` 引継ぎ）は push 済み・CI 成功（run 47966896987）。公開はしていない（2026-12-08 の 4b53559 が最新の公開）
 
 ### 次にやること
 
-1. push の CI の結果を見る。依頼元のセッション（jsinterpreter-lezer-fe）に返事を送る
-2. 公開するかは田中さんに聞く（表示は変わらない）
+1. 台帳に 1 行足してコミット（push しない）→ 依頼元のセッション（jsinterpreter-lezer-fe）に返事
+2. このリポジトリの push・公開は田中さんの許可を取る（表示は変わらない）
 
 ### 利用者とのやり取りで決まっていること
 

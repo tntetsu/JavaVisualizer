@@ -470,6 +470,23 @@ test('画面の作業ブランチのタグの前に、CppVisualizer の兄弟の
   assert.equal(bash(h, 'git tag v1', ROOT, env), null);   // JavaVisualizer のタグ
 });
 
+test('HAR-021：画面の作業ブランチのタグの一覧を見るだけの形（--sort・--contains など）は、タグの前の印を求めない（Cpp-HAR-041、台帳 XR-042）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'javav-stamp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const h = 'commit-gate.py';
+  const env = { HARNESS_STAMP_DIR: dir, HARNESS_CHANGED_FILES: '' };
+  // 一覧を見るだけの形は止めない（2026-12-08 に GoVisualizer で止めた形そのもの）
+  for (const c of ['git -C JSVisualizer-multilang tag --sort=-creatordate | head -3', 'git -C ../JSVisualizer-multilang tag --contains HEAD',
+    'git -C ../JSVisualizer-multilang tag --points-at HEAD', 'git -C ../JSVisualizer-multilang tag -n5', 'git -C ../JSVisualizer-multilang tag']) {
+    assert.equal(bash(h, c, c.includes('C JSVisualizer') ? resolve(ROOT, '..') : ROOT, env), null, c);
+  }
+  // タグを作る形は、選択肢の値をタグの名前と取り違えずに止める
+  for (const c of ['git -C ../JSVisualizer-multilang tag -m "x y" multilang-x', 'git -C ../JSVisualizer-multilang tag -a -m x multilang-x HEAD',
+    'git -C ../JSVisualizer-multilang tag -f multilang-x']) {
+    assert.equal(bash(h, c, ROOT, env), 'deny', c);
+  }
+});
+
 test('設定が commit-gate を登録している', () => {
   assert.ok(settings().hooks.PreToolUse.some(e => e.matcher === 'Bash' && e.hooks.some(x => x.command.includes('commit-gate.py'))));
 });

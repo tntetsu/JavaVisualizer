@@ -16,6 +16,7 @@ import { ExecutionError, joinConsoleLines } from 'js-interpreter/core';
 import { runJava, JavaDebugger } from '../engine/java-debugger.js';
 import { JavaSyntaxError } from '../engine/parse.js';
 import { JavaCompileError } from '../engine/values.js';
+import { isSignal } from '../engine/interpreter.js';
 import { createEncoder, runtimes } from './to-json.js';
 import { VERSION } from './version.js';
 
@@ -125,7 +126,8 @@ function typesOf(ev, envs) {
  */
 export function traceToJSON(trace, { env = true } = {}) {
   return trace.map((ev) => {
-    const hasValue = ev.phase === 'exit' && ev.value !== undefined;
+    // break・continue・return・yield の文の値は、評価器の中で使う印なので書かない（0.1.1）
+    const hasValue = ev.phase === 'exit' && ev.value !== undefined && !isSignal(ev.value);
     const envs = env ? ev.env ?? [] : [];
     const encode = createEncoder([...envs.flatMap(s => Object.values(s)), ...ev.callStack.flatMap(f => f.args ?? []), ...(hasValue ? [ev.value] : [])]);
     const out = {

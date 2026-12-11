@@ -123,6 +123,10 @@
     {
       "code": "throw compileError(`クラス ${obj.cls.name} にメソッド ${name} はありません`, loc, 'cannot find symbol');",
       "why": "静的な検査（check.js）が先にコンパイルエラーにするので、実行時には来ない（守りの行）"
+    },
+    {
+      "code": "return String(o);",
+      "why": "文字列にする受け皿（守りの行）。Java の値はすべて前の行のどれかに当てはまる（前は、ライブラリの値の JSON がメソッドの値を unknown として文字列にするときに届いていた。0.1.1 で method の形にした）"
     }
   ],
   "src/engine/maps.js": [

@@ -359,6 +359,25 @@ test('ADR-017：CLI（java-interpreter-cli.mjs）は出力・エラー・トレ�
 
 // ── 版・Release ──
 
+test('ADR-017（0.1.1）：全部の題材のトレースに、表にない値（unknown）と JS の関数のソースが出ない。メソッドは名前だけ、break などの文は値を書かない', () => {
+  const kinds = new Set();
+  for (const f of readdirSync(join(ROOT, 'samples')).filter(x => x.endsWith('.java'))) {
+    const r = source.run(read(`samples/${f}`), { stdin: '3\n4\nabc\n' });
+    const walk = (v) => {
+      if (v === null || typeof v !== 'object') return;
+      assert.ok(v.type !== 'unknown' && v.type !== 'function', `${f}: ${JSON.stringify(v).slice(0, 120)}`);
+      if (v.type === 'method' || v.type === 'builtin') kinds.add(`${v.type}:${v.name}`);
+      Object.values(v).forEach(walk);
+    };
+    for (const ev of r.trace) {
+      const e = source.traceToJSON([ev], { env: false })[0];
+      if (/^(Break|Continue|Yield|Return)Statement$/.test(e.nodeType) && e.phase === 'exit') assert.ok(!('value' in e) || e.nodeType === 'ReturnStatement', `${f}: ${e.nodeType}`);
+      walk(e);
+    }
+  }
+  for (const k of ['method:fib', 'method:println', 'builtin:Scanner']) assert.ok(kinds.has(k), k);
+});
+
 test('ADR-017：Release の前に、説明の「変更の記録」（どの深さの見出しでもよい）にその版の行があるかを確かめる', () => {
   const doc = (h) => `# t\n\n## 版と変更の記録\n\n${h} 変更の記録\n\n| 版 | 日付 | 内容 |\n|---|---|---|\n| 0.1.0 | 2026-12-11 | 最初 |\n\n## 作る人へ\n\n| 0.2.0 | x | 別の表 |\n`;
   assert.equal(changelogHas(doc('###'), '0.1.0'), true);

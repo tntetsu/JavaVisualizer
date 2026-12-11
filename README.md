@@ -53,7 +53,7 @@ Java のプログラムは、JavaVisualizer に組み込んだ Java のインタ
 画面と同じエンジンを、Java のインタープリター単体としても配っている（0.x。トレースの形式は変わりうる）。ブラウザだけで Java を実行し、実行の過程（トレース）を式の評価の単位で受け取れるので、自分の可視化・自動採点・学習ログの分析に組み込める。
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.1.js';
 
 const result = run(`public class Main {
     public static void main(String[] args) {
@@ -67,7 +67,7 @@ result.trace;    // イベントの配列（式・文の評価の始めと終わ
 const dbg = createDebugger(result);   // 画面と同じ「人」の単位のステップ実行
 ```
 
-Node の CLI（`node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json`）もある。API・トレースの形式・値の JSON の形・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
+Node の CLI（`node java-interpreter-cli-0.1.1.mjs Main.java --trace out.json`）もある。API・トレースの形式・値の JSON の形・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
 
 ## 動かし方
 

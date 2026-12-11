@@ -17,6 +17,7 @@ import { isStringBuilder } from '../engine/collections.js';
 import { isStream, isOptional, isCollector } from '../engine/streams.js';
 import { isIterator } from '../engine/iterators.js';
 import { createRecorder, stringOf } from '../engine/interpreter.js';
+import { isBuiltin } from '../engine/builtins.js';
 
 /** 利用者の toString() を、使い捨ての記録器の上で呼ぶときのステップ数の上限 */
 const DETACHED_MAX_STEPS = 10_000;
@@ -152,6 +153,9 @@ export function createEncoder(roots) {
     if (isIterator(v)) return { type: 'iterator', class: v.kind };
     if (isCollector(v)) return { type: 'collector', kind: v.kind };
     if (isClass(v)) return { type: 'class', name: v.name };
+    // 呼び出すメソッド（メソッドの呼び出しの callee の値）：自作のメソッドと組み込みのメソッド。名前だけを書く（0.1.1。前は JS のソースが出ていた）
+    if (v.__type__ === 'JSFunction' || typeof v === 'function') return { type: 'method', name: v.name || null };
+    if (isBuiltin(v)) return { type: 'builtin', name: v.name };   // Scanner の値
     return { type: typeof v === 'object' ? 'unknown' : typeof v, repr: plainRepr(v) };
   };
   return encode;

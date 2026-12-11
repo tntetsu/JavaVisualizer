@@ -53,7 +53,7 @@ Not yet supported: `float`, `record`, some stream operations (`flatMap`, `parall
 The same engine as the screen is also distributed as a standalone Java interpreter (0.x; the trace format may change). It runs Java in the browser alone and returns the execution process (the trace) at the granularity of each expression evaluation, so you can build it into your own visualizations, automatic grading, or learning-log analysis.
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.1.js';
 
 const result = run(`public class Main {
     public static void main(String[] args) {
@@ -67,7 +67,7 @@ result.trace;    // array of events (start and end of each evaluation, each with
 const dbg = createDebugger(result);   // human-sized stepping, the same as the screen
 ```
 
-There is also a Node CLI (`node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json`). See [docs/library.en.md](docs/library.en.md) for the API, the trace format, the JSON form of values, Known Limitations, and versioning; [lib/example.html](lib/example.html) is a minimal example.
+There is also a Node CLI (`node java-interpreter-cli-0.1.1.mjs Main.java --trace out.json`). See [docs/library.en.md](docs/library.en.md) for the API, the trace format, the JSON form of values, Known Limitations, and versioning; [lib/example.html](lib/example.html) is a minimal example.
 
 ## Running locally
 

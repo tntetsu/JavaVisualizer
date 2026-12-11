@@ -16,7 +16,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.1.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 Download `java-interpreter-X.Y.Z.js` from [the GitHub Releases](https://github.com/tntetsu/JavaVisualizer/releases) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './java-interpreter-0.1.0.js';
+import { run } from './java-interpreter-0.1.1.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 `java-interpreter-cli-X.Y.Z.mjs` in the Release (one file with the library bundled in).
 
 ```bash
-node java-interpreter-cli-0.1.0.mjs Main.java                  # print the output
-node java-interpreter-cli-0.1.0.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
-node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
+node java-interpreter-cli-0.1.1.mjs Main.java                  # print the output
+node java-interpreter-cli-0.1.1.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
+node java-interpreter-cli-0.1.1.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
 ```
 
 | Option | Meaning |
@@ -78,7 +78,7 @@ Only the following exports are promised. Engine internals (the internal value re
 | `repr(value, result?)` | `String.valueOf(value)` (the same string as `println`). With `result`, user-defined `toString()` is called |
 | `typeName(value)` | The runtime type name of a value (`int`, `String`, `int[]`, `ArrayList<Integer>`, `Node`) |
 | `traceToJSON(trace, options?)` | Turns the whole trace into a JSON-ready form (for saving learning logs) |
-| `VERSION` | The version (`'0.1.0'`) |
+| `VERSION` | The version (`'0.1.1'`) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source }` (shared core tag and commit, JavaVisualizer commit) |
 
 ### run(source, options?)
@@ -255,8 +255,12 @@ Trace values stay in the engine's internal representation, which is not promised
 | Streams | `{"type": "stream", "class": "IntStream"}` (the contents are lazy and not written) |
 | `Iterator` | `{"type": "iterator", "class": "Iterator"}` (how far it has gone is not written) |
 | `Collectors.toList()` and so on | `{"type": "collector", "kind": "toList"}` |
+| A method being called (`fib` in `fib(5)`, the value of `System.out.println`) | `{"type": "method", "name": "fib"}` (since 0.1.1; 0.1.0 wrote JavaScript source for built-in methods) |
+| `Scanner` | `{"type": "builtin", "name": "Scanner"}` (since 0.1.1) |
 
 Where the same object is referenced from two places (including cycles), the first place gets `"id": n` and later ones are written `{"type": "ref", "id": n}`. **`String` works the same way**: a `String` that is the same by `==` becomes a `ref`, while a `String` that is only `equals` (`new String("hi")`) is written as a separate object, so the difference between `==` and `equals` can be read from the JSON. String literals are shared as in real Java, so the same literal becomes a `ref`. `enum` constants and boxed values never get an id. In `traceToJSON` the numbers are consistent within one event (identity across events is not written).
+
+Events of `break`, `continue` and `yield` statements have no `value` (since 0.1.1; 0.1.0 wrote an internal marker of the evaluator as `unknown`).
 
 `traceToJSON(trace, { env: false })` leaves out `env` and `types` of each event. Including `env` grows the output by the number of events times the size of the variables (it can reach hundreds of MB for 100,000 events).
 
@@ -315,6 +319,7 @@ Old versions are not fixed (a bug fix is a new PATCH). The contents of a pinned-
 | Version | Date | Changes |
 |---|---|---|
 | 0.1.0 | 2026-12-11 | First version. Shared core `multilang-core-2026.12.08` |
+| 0.1.1 | 2026-12-11 | Engine gaps fixed ([ADR-018](adr/ADR-018-engine-gaps.md)): nested class names are `Main$E`, a nested class can use the outer class's static members by simple name, the range forms of `Arrays.sort` and `fill`, `iterator()`, `list.addAll(index, …)`, `to` and similar words as names, and inferring `<>` without a target type. JSON of values: method values are `method` (was JavaScript source), `Scanner` is `builtin`, and `break` and similar statements have no `value` (was `unknown`). Same shared core |
 
 ## For maintainers (steps inside this repository)
 

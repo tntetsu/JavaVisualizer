@@ -148,3 +148,8 @@ test('main がないプログラムは、本物の java コマンドと同じ文
   assert.ok(e);
   assert.equal(e.javac, "error: can't find main(String[]) method in class: Main");
 });
+
+test('println(Scanner) は class Scanner と書く（本物は内部の状態を並べた長い文字列。そろえない）', () => {
+  const src = 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        System.out.println(sc);\n    }\n}\n';
+  assert.deepEqual(joinConsoleLines(new JavaDebugger(src, { stdin: '' }).consoleLogs).map(l => l.text), ['class Scanner']);
+});

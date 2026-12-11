@@ -72,7 +72,7 @@ class YieldSignal {
   constructor(value) { this.value = value; }
 }
 
-const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal || r instanceof YieldSignal;
+export const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSignal || r instanceof ContinueSignal || r instanceof YieldSignal;
 
 /**
  * switch（文・式）を実行する。当てはまった case から（-> の形はその case だけ）文を実行し、

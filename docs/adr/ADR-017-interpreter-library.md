@@ -138,7 +138,7 @@ Java で足した `nodeType`（`VariableDeclaration`・`UpdateExpression`・`Thr
 
 ## あとでやること
 
-- PyVisualizer の multilang-plan.md の 8 節に、Java で決めたこと（`long` の形・`String` の `id`・`repr` の第 2 引数・イベントの `types`・ハッシュの数の `?`）を「言語に固有の例」として書き足す（library-plan.md の 6 節の 5。PyVisualizer の更新なので、田中さんの許可を取ってから）
+- PyVisualizer の multilang-plan.md の 8 節に、Java で決めたこと（`long` の形・`String` の `id`・`repr` の第 2 引数・イベントの `types`・ハッシュの数の `?`）を「言語に固有の例」として書き足す（library-plan.md の 6 節の 5。PyVisualizer の更新なので、田中さんの許可を取ってから）。**2026-12-11 に書き足した**（田中さんの指示。「言語に固有の例（Java）」の表と、0.1.1 で分かった「気をつけること」：値の JSON の受け皿から内部が漏れる・比べる道具が大きいトレースで落ちる）
 
 ## 影響
 

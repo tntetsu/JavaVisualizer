@@ -48,6 +48,27 @@ Java のプログラムは、JavaVisualizer に組み込んだ Java のインタ
 
 まだ使えないもの：`float`、`record`、ストリームの一部（`flatMap`・`parallelStream`）、総称のインターフェース・ワイルドカード（`?`）・総称クラスの継承、`static` でない内部クラス、ファイルの読み書き。
 
+## ライブラリとして使う（java-interpreter）
+
+画面と同じエンジンを、Java のインタープリター単体としても配っている（0.x。トレースの形式は変わりうる）。ブラウザだけで Java を実行し、実行の過程（トレース）を式の評価の単位で受け取れるので、自分の可視化・自動採点・学習ログの分析に組み込める。
+
+```js
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+
+const result = run(`public class Main {
+    public static void main(String[] args) {
+        System.out.println(10 / 0);
+    }
+}`);
+result.status;   // 'runtime-error'（Java の誤りでは投げず、状態と error を返す）
+result.error;    // { type: 'java.lang.ArithmeticException', message: '/ by zero', line: 3, column: 28 }
+result.trace;    // イベントの配列（式・文の評価の始めと終わり。その時点の変数の写しを持つ）
+
+const dbg = createDebugger(result);   // 画面と同じ「人」の単位のステップ実行
+```
+
+Node の CLI（`node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json`）もある。API・トレースの形式・値の JSON の形・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
+
 ## 動かし方
 
 兄弟ディレクトリに、共通コア（JSInterpreter の作業ブランチ `feature/interp-core`）と画面（JSVisualizer の作業ブランチ `feature/multilang`）が必要です。
@@ -76,12 +97,14 @@ npm run test:dom   # 画面の回帰テスト：最後のコミットと今の�
 | `tests/npe.test.js` | `NullPointerException` の詳しいメッセージを、`-g` 付きでコンパイルした本物と比べる |
 | `tests/messages-en.test.js` | エラーメッセージの英語表示に日本語が残らないこと |
 | `tests/adr-examples.test.js` | 設計の決定（ADR）の、利用者に見える例 |
+| `tests/library.test.js` | インタープリター単体の配布物を Node とブラウザで import して、約束した API・値の JSON の形・CLI・扱えないものの例を確かめる |
 | `scripts/capture-dom.mjs`（`npm run test:dom`） | 画面の表示（ビューの HTML・コード表示・ステップの表示）が、変更の前後で変わっていないこと。矢印・図の座標（フォントで変わる）は除いて比べる |
 
 ## ドキュメント
 
 - [開発計画書](docs/development-plan.md)（フェーズの状況）、各フェーズの報告書（`docs/phase0-report.md`〜）
 - 設計の決定：[docs/adr/](docs/adr/)
+- インタープリター単体（ライブラリ・CLI）：[docs/library.md](docs/library.md)（[ADR-017](docs/adr/ADR-017-interpreter-library.md)）
 
 ## ライセンス
 

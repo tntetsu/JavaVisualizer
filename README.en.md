@@ -48,6 +48,27 @@ Stepping (four granularities — Expr, Human, Stmt, Func — forward and backwar
 
 Not yet supported: `float`, `record`, some stream operations (`flatMap`, `parallelStream`), generic interfaces, wildcards (`?`) and extending a generic class, non-`static` inner classes, file I/O.
 
+## Using it as a library (java-interpreter)
+
+The same engine as the screen is also distributed as a standalone Java interpreter (0.x; the trace format may change). It runs Java in the browser alone and returns the execution process (the trace) at the granularity of each expression evaluation, so you can build it into your own visualizations, automatic grading, or learning-log analysis.
+
+```js
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+
+const result = run(`public class Main {
+    public static void main(String[] args) {
+        System.out.println(10 / 0);
+    }
+}`);
+result.status;   // 'runtime-error' (does not throw on Java errors; returns the status and error)
+result.error;    // { type: 'java.lang.ArithmeticException', message: '/ by zero', line: 3, column: 28 }
+result.trace;    // array of events (start and end of each evaluation, each with a snapshot of the variables)
+
+const dbg = createDebugger(result);   // human-sized stepping, the same as the screen
+```
+
+There is also a Node CLI (`node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json`). See [docs/library.en.md](docs/library.en.md) for the API, the trace format, the JSON form of values, Known Limitations, and versioning; [lib/example.html](lib/example.html) is a minimal example.
+
 ## Running locally
 
 The shared core (the `feature/interp-core` branch of JSInterpreter) and the frontend (the `feature/multilang` branch of JSVisualizer) must be checked out as sibling directories.
@@ -76,7 +97,12 @@ npm run test:dom   # screen regression test: compares every view of every sample
 | `tests/npe.test.js` | Detailed `NullPointerException` messages against real Java compiled with `-g` |
 | `tests/messages-en.test.js` | No Japanese left in English error messages |
 | `tests/adr-examples.test.js` | User-visible examples from the design decisions (ADRs) |
+| `tests/library.test.js` | Imports the standalone interpreter in Node and the browser and checks the promised API, the JSON form of values, the CLI, and the Known Limitations examples |
 | `scripts/capture-dom.mjs` (`npm run test:dom`) | The screen (view HTML, code display, step display) does not change between before and after a change. Coordinates of arrows and diagrams, which depend on fonts, are ignored |
+
+## Documents
+
+- The interpreter on its own (library and CLI): [docs/library.en.md](docs/library.en.md) (in English)
 
 ## License
 

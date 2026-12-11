@@ -14,3 +14,6 @@ web/
 
 # 本物の Java の結果のキャッシュ（tests/tools/real-cache.js）
 tests/.cache/
+
+# インタープリター単体の配布物（scripts/build-lib.mjs。Release に付ける。ADR-017）
+dist/

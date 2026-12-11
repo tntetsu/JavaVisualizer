@@ -316,7 +316,7 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
   // 組み込みのメソッドに渡す道具（String.valueOf・出力）
   rt.bctx = {
     str: (v) => stringOf(v, rt),
-    write: (text) => recorder.write(text),
+    write: (text) => rt.recorder.write(text),   // rt.recorder を見る（ライブラリの repr が使い捨ての記録器に差し替える。ADR-017 決定 5）
     intern: rt.intern,
     equals: (a, b) => javaEquals(a, b, rt),
     compareTo: (a, b) => javaCompareTo(a, b, rt),

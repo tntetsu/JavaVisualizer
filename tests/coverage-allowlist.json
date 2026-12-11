@@ -50,14 +50,6 @@
       "why": "NullPointerException の「何をしようとしたか」の日本語の受け皿：評価器が作る action（Cannot read field … など）は上ですべて扱っている（守りの行）"
     },
     {
-      "code": "if (isClass(o)) return `class ${o.name}`;",
-      "why": "クラスそのものを文字列にする所。クラスリテラル（X.class）に対応していないので来ない"
-    },
-    {
-      "code": "return String(o);",
-      "why": "文字列にする値の種類の受け皿。Java の値の種類は上ですべて扱っている（守りの行）"
-    },
-    {
       "code": "return { cls: null, thisObj: null, method: null };",
       "why": "スコープの ctx の受け皿。実行はいつもメソッドのスコープの中で行うので来ない（守りの行）"
     },
@@ -186,34 +178,6 @@
       "why": "数でない値を数にする受け皿（画面の色分け用）。数の値にしか使わない（守りの行）"
     },
     {
-      "code": "if (isList(v)) return v.__jlistElem ? `ArrayList<${v.__jlistElem}>` : 'ArrayList';",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isSet(v)) return v.__jsetElem ? `${v.__jset}<${v.__jsetElem}>` : v.__jset;",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isMap(v)) return v.keyType ? `${v.kind}<${v.keyType},${v.valType}>` : v.kind;",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isEntry(v)) return 'Entry';",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isLambda(v)) return 'lambda';",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isArray(v)) return `${v.__jelem}[]`;",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
-      "code": "if (isObject(v)) return v.cls.name;",
-      "why": "実行時の型の名前（メッセージ用）。これを使うのは、静的な検査が先に止める実行時のエラーだけなので来ない（守りの行）"
-    },
-    {
       "code": "return typeof v;",
       "why": "実行時の型の名前の受け皿（守りの行）"
     },
@@ -251,6 +215,12 @@
     {
       "code": "return ['{', '}'];",
       "why": "画面の値の見せ方の受け皿（オブジェクトでない値の要素・見出し）。ビューは、配列・リスト・マップ・オブジェクトにだけこれを尋ねる（守りの行）"
+    }
+  ],
+  "src/lib/java-interpreter.js": [
+    {
+      "code": "return result('internal-error', [], [], { type: null, message: String(e?.message ?? e), line: null, column: null });",
+      "why": "構文の読み取り・静的な検査の途中で、エンジン自体が誤った（JS の TypeError などを投げた）とき。Java の誤りはすべて JavaSyntaxError・JavaCompileError になるので、今わかっている形はない（見つけたら直すか、docs/library.md の Known Limitations に書く）"
     }
   ]
 }

@@ -117,7 +117,8 @@ node scripts/capture-dom.mjs --base-visualizer <画面のタグ>   # 比べる�
 npm run mutation:check          # わざと壊す確認（mutation）：表の壊し方をテストが見つけるか（前に通ってから壊すファイル・テストのファイル・壊し方が変わった通りだけ。-- --all で全部）
 npm run doctor                  # 開発環境の点検（java・JDI・兄弟の worktree のタグ・Chromium・hooks）
 node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8124/ で確認（PyVisualizer は 8123）
-node scripts/run.mjs Main.java  # エンジンだけで実行（出力と例外を表示）
+node scripts/run.mjs Main.java  # エンジンだけで実行（インタープリター単体の CLI の元。既定は英語の文面、--lang ja で日本語。--trace out.json）
+node scripts/build-lib.mjs      # インタープリター単体の配布物（java-interpreter.js・CLI）を dist/ に作る（ADR-017。使い方は docs/library.md。--release は Release 用）
 java Main.java                  # 本物の Java で実行（比較の正解）
 java tests/tools/TraceStates.java Main.java   # 本物の Java の変数の状態の変化（JDI）
 node scripts/capture-spike.mjs <出力先>        # 全サンプル × 全タブのスクリーンショットとブラウザのエラー
@@ -137,6 +138,7 @@ node scripts/harness-stamp.mjs check coverage｜test-dom            # 印が今�
 | 組み込みのクラス・メソッド・書式 | `src/engine/builtins.js` |
 | デバッガー（ノードの分類。ADR-003） | `src/engine/java-debugger.js` |
 | 言語プロファイル | `src/lang/java.js`、`src/register-java.js`、`src/app.js` |
+| インタープリター単体（ライブラリの API・値の JSON の形。ADR-017） | `src/lib/java-interpreter.js`・`src/lib/to-json.js`（使い方と約束は `docs/library.md`。テストは `tests/library.test.js`） |
 | 本物の Java との比較 | `tests/oracle.test.js`（出力・例外・コンパイルエラー）、`tests/line-state.test.js`（`tests/tools/TraceStates.java`、JDI）、`tests/format.test.js`（`tests/tools/FormatEcho.java`） |
 
 Java で分かったこと（Phase 5 で足したもの）：

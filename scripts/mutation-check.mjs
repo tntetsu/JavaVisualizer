@@ -195,6 +195,33 @@ const MUTATIONS = [
     from: '    if other_push and unpinned_branch_push(other_push[0], other_push[2]):', to: '    if False:', test: 'tests/harness.test.js' },
   { name: 'hook：共有のリポジトリで、行き先だけの push（今のブランチ）を名指しとみなす', file: '.claude/hooks/command-guard.py',
     from: '        return True       # 今のブランチを、その時の先頭まで出す', to: '        return False', test: 'tests/harness.test.js' },
+
+  // インタープリター単体（ADR-017）：約束した API と配布物
+  { name: 'ライブラリ：エラーメッセージの既定の言語を日本語にする（ADR-017。PyVisualizer の ADR-019 決定 4）', file: 'src/lib/java-interpreter.js',
+    from: "lang = 'en' } = {}) {", to: "lang = 'ja' } = {}) {", test: 'tests/library.test.js' },
+  { name: 'ライブラリ：上限で止まったのを step-limit にしない（internal-error になる）', file: 'src/lib/java-interpreter.js',
+    from: 'if (cause instanceof RangeError && MAX_STEPS_MESSAGE.test(cause.message)) {', to: 'if (false) {', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：コンパイルエラーを internal-error にする（ADR-017 決定 2）', file: 'src/lib/java-interpreter.js',
+    from: '    if (e instanceof JavaCompileError) {', to: '    if (false) {', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：英語の error.message を、getMessage() でなく日本語にする（ADR-017 決定 3）', file: 'src/lib/java-interpreter.js',
+    from: 'err(cause.javaClass, cause.javaMessage ?? null, ja, cause.javaLoc)', to: 'err(cause.javaClass, ja, ja, cause.javaLoc)', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：types を env の名前に絞らない（まだ宣言していない変数の型が入る。ADR-017 決定 6）', file: 'src/lib/java-interpreter.js',
+    from: '  for (const s of envs) for (const k of Object.keys(s)) if (table[k] !== undefined && !(k in out)) out[k] = table[k];\n  return out;', to: '  return table;', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：long を JSON の数にする（桁が丸められる。ADR-017 決定 4）', file: 'src/lib/to-json.js',
+    from: "if (typeof v === 'bigint') return { type: 'long', value: String(v) };", to: "if (typeof v === 'bigint') return Number(v);", test: 'tests/library.test.js' },
+  { name: 'ライブラリ：String に同一性を持たせない（== の違いが JSON から読めない。ADR-017 決定 4）', file: 'src/lib/to-json.js',
+    from: 'const hasIdentity = (v) => v instanceof JString || isArray(v)', to: 'const hasIdentity = (v) => isArray(v)', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：循環で自分を指す所の番号を、中を書いた後に決める（ref に id がない）', file: 'src/lib/to-json.js',
+    from: '      const id = ids.size + 1;\n      ids.set(v, id);   // 中を書く前に番号を決める（循環で自分を指す所が ref になる）\n      const { type, ...rest } = body(v);',
+    to: '      const { type, ...rest } = body(v);\n      const id = ids.size + 1;\n      ids.set(v, id);', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：repr で利用者の toString() を実行の記録器の上で呼ぶ（出力・トレースが足される）', file: 'src/lib/to-json.js',
+    from: '  rt.recorder = createRecorder(DETACHED_MAX_STEPS);\n', to: '', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：repr でハッシュの数を ? にしない（実行中に表示した数と合わない数が出る。ADR-017 決定 5）', file: 'src/lib/to-json.js',
+    from: '  rt.hashes = NO_HASHES;\n', to: '', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：配布物の先頭に、中に含めたパッケージのライセンスを書かない', file: 'scripts/build-lib.mjs',
+    from: "    ...packages.map(p => ` *   ${p.name} (${p.license}) ${p.copyright}`),\n", to: '', test: 'tests/library.test.js' },
+  { name: 'ライブラリ：共通コアのタグが変わっても、Release に出していない変更として知らせない', file: 'scripts/lib/unreleased.mjs',
+    from: "const coreChanged = coreAt(last) !== coreAt('HEAD');", to: 'const coreChanged = false;', test: 'tests/library.test.js' },
 ];
 
 // 表はテストからも読む（壊す場所がソースにあるかを、全体を流す前に確かめる。tests/harness.test.js。Cpp-HAR-031 を写す。HAR-012）

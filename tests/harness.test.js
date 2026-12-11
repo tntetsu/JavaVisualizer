@@ -270,6 +270,7 @@ test('リポジトリの直下には、決まったものしか置かない（�
   const allowed = new Set([
     '.git', '.github', '.claude', '.gitignore', '.harness', 'CLAUDE.md', 'LICENSE', 'README.md', 'README.en.md',
     'docs', 'manual', 'samples', 'scripts', 'src', 'tests', 'web', 'node_modules', 'package.json', 'package-lock.json',
+    'lib', 'dist',   // インタープリター単体の利用例と、作った配布物（git に入らない。ADR-017）
   ]);
   const stray = readdirSync(ROOT).filter(f => !allowed.has(f));
   assert.deepEqual(stray, [], `直下に置かないもの：${stray.join(', ')}（置き場所に移すか、ここの一覧に足す）`);

@@ -29,6 +29,7 @@ export class JavaSyntaxError extends Error {
     this.column = column;
     this.loc = { line, column };
     this.javac = javac;
+    this.english = english;   // 英語の本文（ライブラリが表を引かずに英語を作る。ADR-017 決定 3）
   }
 }
 

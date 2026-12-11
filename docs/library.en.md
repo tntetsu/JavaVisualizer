@@ -1,0 +1,328 @@
+# java-interpreter: the Java interpreter on its own (library and CLI)
+
+> [日本語](library.md)
+
+The engine of JavaVisualizer, distributed apart from the web page as a standalone Java interpreter ([ADR-017](adr/ADR-017-interpreter-library.md), in Japanese). It runs a Java program **in the browser alone** and returns how it ran (the trace) **at the level of each evaluated expression**. You can build it into your own visualizations, automated grading, or learning-log analysis.
+
+- Tools that record a real JVM line by line need a server and cannot be embedded as a library. This one runs in the browser, records each expression, and reports compile errors with the same wording as `javac`
+- It is the same engine as the JavaVisualizer page, checked by tests that compare output, exceptions and the sequence of variable states with real Java (OpenJDK 21). The stops of the "human" step are the same as on the page
+- **In 0.x versions the trace format may change.** To reproduce research results, use a URL with a pinned version
+
+## Usage
+
+### Browser
+
+One ES module with no other dependencies (the shared core and `@lezer/java` are bundled in).
+
+```html
+<script type="module">
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+
+  const result = run(`public class Main {
+    public static void main(String[] args) {
+        int x = 1 + 2 * 3;
+        System.out.println(x);
+    }
+}`);
+  console.log(result.status);        // 'ok'
+  console.log(result.output);        // ['7']
+  console.log(result.trace.length);  // number of events, one per evaluation step
+</script>
+```
+
+| URL | Contents |
+|---|---|
+| `https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-X.Y.Z.js` | That version (never changes; use this for research) |
+| `https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter.js` | The latest released version (changes when a new version is released) |
+| `https://tntetsu.github.io/JavaVisualizer/lib/example.html` | A minimal example (write code, run it, and list the trace; one HTML file) |
+
+### Node
+
+Download `java-interpreter-X.Y.Z.js` from [the GitHub Releases](https://github.com/tntetsu/JavaVisualizer/releases) and import it (not on npm yet; Node 22 or later).
+
+```js
+import { run } from './java-interpreter-0.1.0.js';
+const { status, output, error } = run(source, { stdin: '3\n4\n' });
+```
+
+### CLI
+
+`java-interpreter-cli-X.Y.Z.mjs` in the Release (one file with the library bundled in).
+
+```bash
+node java-interpreter-cli-0.1.0.mjs Main.java                  # print the output
+node java-interpreter-cli-0.1.0.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
+node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
+```
+
+| Option | Meaning |
+|---|---|
+| `--stdin FILE` | The input file that Scanner reads (same as the second argument) |
+| `--lang en\|ja` | Language of error messages (default `en`) |
+| `--max-steps N` | Maximum number of recorded events (default 2,000,000) |
+| `--trace FILE` | Write `{ version, status, output, error, trace }` as JSON |
+| `--no-env` | With `--trace`, leave out the variables (`env`) and types (`types`) of each event |
+| `--version` | Print the version |
+
+Without an input file, `Main.stdin` is read if it exists. The program's output goes to standard output; errors and the number of events go to standard error. English errors have the same form as real Java (an exception is `Exception in thread "main" java.lang.ArithmeticException: / by zero` with the line number added; a syntax or compile error is `Main.java:3: error: ';' expected`). Exit codes: 0 normal, 1 a Java error or the step limit, 2 a usage error. Inside the repository, `node scripts/run.mjs` is the same thing.
+
+## API
+
+Only the following exports are promised. Engine internals (the internal value representation, the AST, anything starting with `_`) are not.
+
+| export | Description |
+|---|---|
+| `run(source, options?)` | Runs the program and returns the result. **Does not throw on Java errors (syntax, compile, exceptions)** |
+| `createDebugger(result)` | Makes a stepping tool from a `run` result (also for a trace that stopped on an error) |
+| `toJSON(value)` | Turns a trace value into a fixed JSON-ready form (see "JSON form of values" below) |
+| `repr(value, result?)` | `String.valueOf(value)` (the same string as `println`). With `result`, user-defined `toString()` is called |
+| `typeName(value)` | The runtime type name of a value (`int`, `String`, `int[]`, `ArrayList<Integer>`, `Node`) |
+| `traceToJSON(trace, options?)` | Turns the whole trace into a JSON-ready form (for saving learning logs) |
+| `VERSION` | The version (`'0.1.0'`) |
+| `BUILD` | Build information `{ version, core, coreCommit, commit, source }` (shared core tag and commit, JavaVisualizer commit) |
+
+### run(source, options?)
+
+`source` is the contents of one file. The first class needs `public static void main(String[] args)` (the file name and class name need not match). Multiple files and resolving `package` are not supported (`import java.util.*;` and the like are accepted).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `maxSteps` | 100,000 | Maximum number of recorded events (a stopped trace has about that many, sometimes a few more). Beyond it, execution stops with `status: 'step-limit'` (guards against infinite loops) |
+| `stdin` | `''` | The string that `Scanner(System.in)` reads (`NoSuchElementException` when it runs out). What is read does not appear in the output (the same as piping standard input to real Java) |
+| `lang` | `'en'` | Language of error messages. `'en'` uses the same wording as `javac` and the JVM; `'ja'` gives explanations in Japanese for beginners |
+
+The result `{ status, source, trace, output, consoleLogs, error }`:
+
+| Field | Description |
+|---|---|
+| `status` | `'ok'`, `'syntax-error'` (syntax and compile errors), `'runtime-error'` (an uncaught exception), `'step-limit'`, or `'internal-error'` (an engine bug; please report it) |
+| `trace` | The array of events (see "Trace format" below). On an error, the events up to the stop are returned. Empty for `syntax-error` |
+| `output` | The output lines (fragments from `System.out.print` are joined into lines) |
+| `consoleLogs` | Output fragments `{ atIndex, text, eol }`. `atIndex` is the index of the event that printed; `eol: false` marks a fragment that ends mid-line |
+| `error` | `null`, or `{ type, message, line, column }` (table below). `message` is the body only, without the type or line (the wording may change between versions) |
+
+| What happened | `status` | `error.type` | `error.message` (`'en'`) | `error.message` (`'ja'`) |
+|---|---|---|---|---|
+| Syntax error | `syntax-error` | `'SyntaxError'` | `javac`'s wording (`';' expected`). Unsupported syntax gives `records are not supported yet` and so on | An explanation in Japanese |
+| Compile error | `syntax-error` | `'CompileError'` | `javac`'s wording (`incompatible types: possible lossy conversion from double to int`) | An explanation in Japanese |
+| Uncaught exception | `runtime-error` | `getClass().getName()` (`'java.lang.ArithmeticException'`; a nested class is `'Main$E'`) | `getMessage()` (`'/ by zero'`; `null` if it is `null`) | An explanation and the exception line |
+| Calls too deep | `runtime-error` | `'java.lang.StackOverflowError'` | `null` | An explanation of the depth |
+| Step limit | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` | A sentence in Japanese |
+| Engine bug | `internal-error` | `null` | The JavaScript error message | The same |
+
+A compile error found during execution (after the static checks) is also `syntax-error` with an empty `trace`. Only usage errors (`source` not a string, a wrong `lang`) throw a `TypeError`.
+
+### createDebugger(result)
+
+A tool that walks a `run` result one step at a time, forward or backward (the trace already exists, so going back is instant).
+
+| Operation | Description |
+|---|---|
+| `stepIn()`, `stepBack()` | One event forward or back |
+| `stepOver()`, `stepOut()` | Skip the inside of the current node, or run until the current method returns |
+| `humanStep()`, `humanStepBack()` | Move by the units a person reads (declarations, assignments, conditions, each loop iteration, method calls and returns). Stops at the same places as the step button on the JavaVisualizer page. The stops may change between versions |
+| `continue(breakpoints)` | Run until a line such as `[{ line: 3 }]` is hit |
+| `getCurrentEvent()` | The current event (`null` when done) |
+| `getVariables('local' \| 'all')` | The current variables (name → value; read values with `toJSON` and `repr`) |
+| `getCallStack()` | The current call stack |
+| `getConsoleOutput()` | The output fragments so far |
+| `isDone()` | Whether the end has been reached |
+| `cursor`, `trace` | The current position and the trace (read-only) |
+
+```js
+const result = run(`public class Main {
+    public static void main(String[] args) {
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            total += i;
+        }
+    }
+}`);
+const dbg = createDebugger(result);
+for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
+  console.log(dbg.getCurrentEvent().loc.line, repr(dbg.getVariables('all').total, result));
+}
+// 3 0 → 4 0 → 4 0 → 5 0 → 4 0 → 4 0 → 5 1 → … (stops at the condition, the update and the body of each iteration)
+```
+
+### repr and typeName
+
+`repr(value)` returns the text that can be made without calling user code (numbers, strings, `List`, `Map` and so on are the same as `println`). An object with a user-defined `toString()` is written as `Main$Node@?` without calling it.
+
+`repr(value, result)`, given the `run` result the value came from, calls user-defined `toString()`.
+
+- The record of the run (`trace`, `output`) does not change (it is called on a throwaway recorder; `println` inside `toString()` does not reach the output either)
+- If `toString()` throws or does not finish within 10,000 steps, the text without calling it (`Main$Node@?`) is returned
+- If `toString()` reads a static field, it reads the value **at the end of the run** (not the value at the event the value came from). If `toString()` writes a static field, the change stays for the next `repr` (trace values do not change)
+- The hash after `@` in `Object.toString()` is always `?` (arrays too: `[I@?`). Trace values are copies of the objects during the run, so the number printed by `println` during the run cannot be reproduced
+
+For boxed types (`Integer` and so on), `typeName` gives the primitive name (`int`), because the engine does not create box objects. The declared type is in `types` of `traceToJSON`.
+
+## Trace format
+
+`trace` is an array of events, one recorded when the evaluation of an expression or statement begins (`enter`) and one when it ends (`exit`). Each event holds a copy (snapshot) of the variables at that moment, so you can go back to any point (omniscient debugging).
+
+| Field | Description |
+|---|---|
+| `phase` | `'enter'` (evaluation begins) or `'exit'` (it ends) |
+| `nodeType` | The kind of node (table below) |
+| `loc`, `end` | Source positions `{ line, column }` (both 1-based; `end` includes the last character). `end` is set for expression nodes only and is `null` for statements. Cut the source from `loc` to `end` to get the node's text |
+| `depth` | Nesting depth of the node |
+| `callDepth` | Depth of method calls |
+| `callStack` | The call stack `[{ name, loc, args, callId }]` (`callId` numbers each call, telling calls of the same method apart; a lambda body is `lambda`) |
+| `env` | Copies of the variables: an array of name → value maps from the innermost scope outward (the last holds static fields named like `Main.count`; enum constants appear as `Color.RED`) |
+| `types` | `traceToJSON` only: the declared types of the variables in `env` (name → `'int'`, `'Integer'`, `'List<String>'`). This tells a boxed type from `int`, and an `int` declaration from a `double` one |
+| `value` | The result of the evaluation (`exit` only; read with `toJSON` and `repr`) |
+| `matchIdx` | The index of the matching `enter`/`exit` |
+
+Other fields (`frameEnvs`, `globalBlockVars` and so on) exist for the page and are not promised (`traceToJSON` leaves them out).
+
+### Example: `int x = 1 + 2 * 3;`
+
+A program with only this line in `main` gives 16 events.
+
+| Index | phase | nodeType | value |
+|---|---|---|---|
+| 0 | enter | Program | |
+| 1 | enter | BlockStatement (the body of `main`) | |
+| 2 | enter | VariableDeclaration | |
+| 3 | enter | BinaryExpression (`1 + 2 * 3`) | |
+| 4 | enter | Literal | |
+| 5 | exit | Literal | `1` |
+| 6 | enter | BinaryExpression (`2 * 3`) | |
+| 7 | enter | Literal | |
+| 8 | exit | Literal | `2` |
+| 9 | enter | Literal | |
+| 10 | exit | Literal | `3` |
+| 11 | exit | BinaryExpression | `6` |
+| 12 | exit | BinaryExpression | `7` |
+| 13 | exit | VariableDeclaration | |
+| 14 | exit | BlockStatement | |
+| 15 | exit | Program | |
+
+### Node types
+
+Constructs with the same meaning reuse the JavaScript (ESTree) names; Java-specific constructs get new names.
+
+| nodeType | Java |
+|---|---|
+| `Program` | The whole program (initializing static fields and calling `main`) |
+| `FieldDeclaration` | Initializing a static field |
+| `BlockStatement` | `{ … }` (including method bodies) |
+| `VariableDeclaration` | A variable declaration (`int x = 1;`) |
+| `ExpressionStatement` | An expression statement |
+| `AssignmentExpression`, `UpdateExpression` | Assignment (`=`, `+=` and so on), `++`/`--` |
+| `Identifier`, `Literal`, `ThisExpression` | Names, literals, `this` |
+| `BinaryExpression`, `UnaryExpression`, `LogicalExpression` | Binary and unary operators, `&&`/`\|\|` |
+| `ConditionalExpression`, `CastExpression`, `InstanceofExpression` | The conditional operator (`c ? a : b`), casts, `instanceof` |
+| `CallExpression`, `MemberExpression` | Method calls, fields and array elements |
+| `NewExpression`, `NewArrayExpression`, `ArrayExpression` | `new` (a constructor call), `new int[n]`, an array initializer `{1, 2}` |
+| `LambdaExpression`, `MethodReference` | Lambda expressions, method references (`Integer::compare`) |
+| `LambdaCall`, `LambdaBody` | One call of a lambda by a built-in method (`forEach`, `sort` and so on), the body of an expression lambda ([ADR-010](adr/ADR-010-lambdas.md)) |
+| `IfStatement`, `WhileStatement`, `DoWhileStatement`, `ForStatement`, `ForOfStatement` | `if`, `while`, `do while`, `for`, the enhanced `for` |
+| `SwitchStatement`, `SwitchExpression`, `YieldStatement` | The `switch` statement, the `switch` expression, `yield` |
+| `BreakStatement`, `ContinueStatement`, `ReturnStatement`, `EmptyStatement` | `break`, `continue`, `return`, `;` |
+| `TryStatement`, `ThrowStatement` | `try`, `throw` |
+| `SequenceExpression` | `,` in the init and update of a `for` |
+| `LoopBinding` | Assigning the loop variable on each iteration of the enhanced `for` (not in the AST; made only when recording. [ADR-003](adr/ADR-003-ast-and-trace.md)) |
+| `CatchBinding` | Where `catch` catches an exception |
+| `CaseMatch` | The matching `case` of a `switch` ([ADR-008](adr/ADR-008-interfaces-enums-switch.md)) |
+
+## JSON form of values
+
+Trace values stay in the engine's internal representation, which is not promised. Read them in the following form through `toJSON` and `traceToJSON` (this form is promised). `toJSON` never calls user code.
+
+| Java | JSON |
+|---|---|
+| `int`, `short`, `byte` | A number (`3`) |
+| `long` | `{"type": "long", "value": "9223372036854775807"}` (always this form) |
+| `double` | `{"type": "double", "value": 0.5}` (`Infinity`, `-Infinity` and `NaN` as strings) |
+| `char` | `{"type": "char", "value": "a"}` |
+| `boolean`, `null` | A boolean, `null` |
+| `String` | `{"type": "String", "value": "hi"}` |
+| Boxed types such as `Integer`, `Long`, `Double` | The same form as the primitive inside (`1000`). The declared type is in `types` |
+| Arrays | `{"type": "array", "elemType": "int", "items": [...]}` (2-D arrays are arrays of arrays with `elemType` `"int[]"`) |
+| `ArrayList`, `List.of` | `{"type": "list", "class": "ArrayList", "items": [...]}` (`List.of` has `"class": "List"`) |
+| `HashSet`, `TreeSet` and so on | `{"type": "set", "class": "HashSet", "items": [...]}` (in iteration order, the same as real Java) |
+| `HashMap`, `TreeMap` and so on | `{"type": "map", "class": "HashMap", "entries": [[key, value], ...]}` (in iteration order) |
+| `Map.Entry` | `{"type": "entry", "key": ..., "value": ...}` |
+| `StringBuilder` | `{"type": "StringBuilder", "value": "ab"}` |
+| `Optional`, `OptionalInt` and so on | `{"type": "Optional", "value": ...}` (`type` is the class name, so `OptionalInt` has the same form; no `value` when empty) |
+| `enum` constants | `{"type": "enum", "class": "Main$Color", "name": "RED"}` |
+| Objects | `{"type": "object", "class": "Main$Node", "attrs": {"val": 1, "next": null}}` (a nested class is `Main$Node`) |
+| Exceptions | `{"type": "exception", "class": "java.lang.ArithmeticException", "message": "/ by zero", "attrs": {...}}` |
+| Lambdas and method references | `{"type": "lambda", "name": "(p, q) -> p - q"}` (`name` is the page's label and may change between versions) |
+| Streams | `{"type": "stream", "class": "IntStream"}` (the contents are lazy and not written) |
+| `Collectors.toList()` and so on | `{"type": "collector", "kind": "toList"}` |
+
+Where the same object is referenced from two places (including cycles), the first place gets `"id": n` and later ones are written `{"type": "ref", "id": n}`. **`String` works the same way**: a `String` that is the same by `==` becomes a `ref`, while a `String` that is only `equals` (`new String("hi")`) is written as a separate object, so the difference between `==` and `equals` can be read from the JSON. String literals are shared as in real Java, so the same literal becomes a `ref`. `enum` constants and boxed values never get an id. In `traceToJSON` the numbers are consistent within one event (identity across events is not written).
+
+`traceToJSON(trace, { env: false })` leaves out `env` and `types` of each event. Including `env` grows the output by the number of events times the size of the variables (it can reach hundreds of MB for 100,000 events).
+
+## Known Limitations
+
+### Syntax, classes and methods
+
+The examples below give an error (`syntax-error`); `tests/library.test.js` checks that they really are not supported. When one becomes supported, remove it from this table. Examples go inside `main` (those starting with `static` or `record` go inside the class).
+
+| Item | Example | Result |
+|---|---|---|
+| `float` | `float f = 1.5f;` | CompileError (not supported) |
+| Variable-arity parameters | `static int sum(int... xs) { return 0; }` | SyntaxError (not supported) |
+| `record` | `record P(int x) { }` | SyntaxError (not supported) |
+| Static initializers | `static { }` | SyntaxError (not supported) |
+| Labeled statements | `outer: for (int i = 0; i < 1; i++) { break outer; }` | SyntaxError (not supported) |
+| `assert` | `assert 1 > 0;` | SyntaxError (not supported) |
+| Anonymous classes | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError (not supported) |
+| Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
+| Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
+| try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError (not supported) |
+| A nested class reading a static field of the outer class by its simple name (`Main.c` works) | `static int c = 5; static class P { int f() { return c; } }` | CompileError (cannot find symbol) |
+| `iterator()` of a `Set` | `java.util.Set<Integer> s = new java.util.HashSet<>(); s.iterator();` | CompileError (cannot find symbol) |
+| `ArrayDeque`, `LinkedList`, `PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError (cannot find symbol) |
+| `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError (cannot find symbol) |
+| Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
+| Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |
+| Threads | `Thread t = new Thread(() -> { });` | CompileError (cannot find symbol) |
+| Regular expressions | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError (cannot find symbol) |
+
+Also missing: multiple files, resolving `package`, reflection, and class literals (`String.class`). The full supported range is the same as [Supported Java in the README](../README.en.md#supported-java).
+
+Differences from real Java:
+
+- When an uncaught exception is a nested class (`static class E extends RuntimeException`), the class name in the page and in the `'ja'` message is `Main.E` (real Java says `Main$E`; `error.type` and the English message say `Main$E`)
+- `Arrays.sort(array, from, to)` (the range form) is an engine error (`internal-error`)
+- `==` on boxed values: when two variables point to the same box (`Integer y = x; x == y`), the result is `false` if the value is outside -128 to 127 (real Java gives `true`. [ADR-007](adr/ADR-007-collections-and-wrappers.md))
+- The hash numbers in `Object.toString()` and in printed arrays differ from real Java (also in `println` during the run; `repr` shows `?`)
+
+### Execution
+
+| Item | Description |
+|---|---|
+| Call depth | `StackOverflowError` at 2,000 levels including `main` (real Java goes deeper. [ADR-016](adr/ADR-016-common-core-depth.md)). Nested `toString`, `compareTo` and lambdas called from inside built-in methods (string concatenation, `println`, `sort` and so on) stop earlier, on the host JavaScript stack |
+| Length of a run | Stops at `maxSteps` (default 100,000 events). The whole trace is kept in memory, so raising it uses a lot of memory |
+| Values that vary | `Math.random()` differs on every run (it cannot be seeded; there is no `java.util.Random`) |
+| Concurrency | A run goes to the end synchronously (`run` blocks until it returns). To keep a page responsive during long runs, call it inside a Web Worker |
+
+## Versions and changes
+
+Versions are `0.MINOR.PATCH`, counted separately from releases of the JavaVisualizer page.
+
+- **MINOR**: when the promised API, trace fields or JSON form of values change in an incompatible way
+- **PATCH**: when the forms stay the same but the trace of the same program changes (stops, error wording, newly supported syntax), including updates of the shared core
+
+Old versions are not fixed (a bug fix is a new PATCH). The contents of a pinned-version URL never change.
+
+### Change log
+
+| Version | Date | Changes |
+|---|---|---|
+| 0.1.0 | 2026-12-11 | First version. Shared core `multilang-core-2026.12.08` |
+
+## For maintainers (steps inside this repository)
+
+- Build: `node scripts/build-lib.mjs` (current source as `java-interpreter.js` and `java-interpreter-cli.mjs` in `dist/`). The site build (`scripts/build.mjs`) also puts them in `web/lib/` for local checks
+- Release: update the version in `src/lib/version.js` and the change log here, commit, then `node scripts/build-lib.mjs --release` (it checks a clean working tree, that the shared-core worktree matches the CI tag, and that the tag does not exist yet). See the differences from the previous version with `node scripts/compare-lib-release.mjs`. Creating the Release (tag `java-interpreter-vX.Y.Z`) needs Tanaka's confirmation
+- Publishing: the deploy workflow replaces `lib/` on Pages with released versions only (`scripts/lib-releases.mjs`)
+- `npm run doctor` reports changes not yet in a Release
+- The plan and history are in [library-plan.md](library-plan.md) and the decision in [ADR-017](adr/ADR-017-interpreter-library.md) (both in Japanese)

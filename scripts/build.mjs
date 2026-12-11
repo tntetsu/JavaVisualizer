@@ -11,12 +11,14 @@
  *   （CodeMirror は同じパッケージが 2 つ読み込まれると動かない）
  * - index.html・style.css は JSVisualizer からコピーし、画面の名前を JavaVisualizer にする
  * - マニュアル（manual/manual.html・manual.en.html と manual/ja・manual/en のスクリーンショット）があれば web/ にコピーする（Phase 4 で作る）
+ * - インタープリター単体（ADR-017）：web/lib/ に利用例（lib/example.html）と、今のソースから作った java-interpreter.js を置く（手元の確認用）。
+ *   公開のときは、ワークフローが web/lib/ の配布物を Release に出した版に置き換える（scripts/lib-releases.mjs）
  *
  *   node scripts/build.mjs          # web/ にビルド
  *   node scripts/build.mjs --serve  # ビルドして http://127.0.0.1:8124/ で配信
  */
 import * as esbuild from 'esbuild';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -117,6 +119,13 @@ export async function build() {
   const { samples } = readSamples();
   writeFileSync(join(WEB, 'samples/java.json'), JSON.stringify({ title: 'Java サンプル', codes: samples.map(s => ({ title: s.id, code: s.code })) }, null, 2));
   for (const s of samples) writeFileSync(join(WEB, `samples/${s.id}.json`), JSON.stringify({ title: s.id, code: s.code }));
+
+  // インタープリター単体（ADR-017）
+  mkdirSync(join(WEB, 'lib'), { recursive: true });
+  copyFileSync(join(ROOT, 'lib/example.html'), join(WEB, 'lib/example.html'));
+  const { buildLib } = await import('./build-lib.mjs');
+  const { cli } = await buildLib({ outDir: join(WEB, 'lib') });
+  rmSync(cli);   // CLI は Pages に置かない（Release に付ける）
 
   await esbuild.build({
     entryPoints: [join(ROOT, 'src/app.js')],

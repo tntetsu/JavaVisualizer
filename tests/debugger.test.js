@@ -144,7 +144,7 @@ test('組み込みのメソッドから呼び戻す入れ子で JS のスタッ�
     + '        public String toString() { return n == 0 ? "" : "" + new R(n - 1); }\n    }\n'
     + '    public static void main(String[] args) {\n        System.out.println(("" + new R(120)).length());\n    }\n}\n');
   try {
-    const r = spawnSync(process.execPath, ['--stack-size=100', join(ROOT, 'scripts/run.mjs'), file], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['--stack-size=100', join(ROOT, 'scripts/run.mjs'), file, '--lang', 'ja'], { encoding: 'utf8' });
     const out = r.stdout + r.stderr;
     assert.match(out, /toString・equals・compareTo・ラムダ式などの入れ子が、このツールで扱える深さを超えました/);
     assert.doesNotMatch(out, /段までです/);

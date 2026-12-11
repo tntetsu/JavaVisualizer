@@ -54,7 +54,7 @@ Java で決めるのは次の 6 つ。
 
 - 構文エラー：`e.javac ?? e.english ?? 日本語の本文`。`JavaSyntaxError` に第 5 引数の `english` を欄として持たせる（今は表に入れるだけ。エンジンの変更は 1 行）
 - コンパイルエラー：`e.javac ?? 日本語の本文`（`javac` の欄は今もある）
-- 例外：`cause.javaClass`（今もある）と、`getMessage()` の文面を新しい欄 `cause.javaMessage` に持たせる（今は `javaException`＝`toString()` の 1 行だけ。エンジンの変更は 1 行）
+- 例外：`cause.javaClass` と、`getMessage()` の文面を新しい欄 `cause.javaMessage`、位置を `cause.javaLoc` に持たせる（今は `javaException`＝`toString()` の 1 行だけ）。`javaClass` は `getClass().getName()` と同じ名前にする（入れ子のクラスは `Main$E`。今は `Main.E` だったが、使うのはライブラリだけなので直した）
 - 上限：共通コアの `RangeError` を `[MaxSteps]` の印で見分け、表の層が英語の文を作る（PyVisualizer と同じ）
 
 ### 4. 値の JSON の形
@@ -76,12 +76,13 @@ Java で決めるのは次の 6 つ。
 | `HashMap`・`TreeMap` など | `{ "type": "map", "class": "HashMap", "entries": [[k, v], ...] }` |
 | `Map.Entry` | `{ "type": "entry", "key": k, "value": v }` |
 | `StringBuilder` | `{ "type": "StringBuilder", "value": "ab" }`（中身が変わるので、2 か所から指すときは `id`・`ref`） |
-| `Optional` | `{ "type": "Optional", "value": v }`（空なら `"value"` を持たない） |
+| `Optional`・`OptionalInt` など | `{ "type": "Optional", "value": v }`（`type` はクラスの名前。空なら `"value"` を持たない） |
 | `enum` の定数 | `{ "type": "enum", "class": "Color", "name": "RED" }` |
 | クラスのインスタンス | `{ "type": "object", "class": "Node", "attrs": { "val": 1, "next": null } }`（入れ子のクラスは `Main$Node`。変数の状態の比較の書き方と同じ） |
 | 例外 | `{ "type": "exception", "class": "java.lang.ArithmeticException", "message": "/ by zero", "attrs": {...} }` |
-| ラムダ・メソッド参照 | `{ "type": "lambda", "repr": "..." }` |
-| ストリーム・`Collector` | `{ "type": "stream", "repr": "..." }`（中身は遅延評価なので出さない） |
+| ラムダ・メソッド参照 | `{ "type": "lambda", "name": "(p, q) -> p - q" }`（`name` は画面の表示） |
+| ストリーム | `{ "type": "stream", "class": "IntStream" }`（中身は遅延評価なので出さない） |
+| `Collectors.toList()` など | `{ "type": "collector", "kind": "toList" }` |
 | クラス（static の置き場） | `{ "type": "class", "name": "Main" }` |
 
 ### 5. repr（`toString()` を呼ぶ表示）
@@ -89,13 +90,17 @@ Java で決めるのは次の 6 つ。
 - `runJava` が内部の欄として `rt` も返す（エンジンの変更は小さい）。表の層は、`result` から見えない形（`WeakMap`）で結びつける
 - **`repr(value, result)`**：その実行の `rt` で、使い捨ての記録器（10,000 ステップまで、入力は空）に差し替えて `stringOf` を呼ぶ。実行の記録は変えない。例外・終わらないときは、既定の表示
 - 注意：`toString()` が static フィールドを読むと、読むのは**実行の終わりの**値（スナップショットの時点の値ではない）。`library.md` に書く
-- `result` を渡さないとき：利用者のコードを呼ばずに作れる表示だけを返す。数・文字列・`List`・`Map` は `println` と同じ。利用者の `toString()` を持つオブジェクトと配列は、ハッシュの数の所を `?` にした形（`Node@?`・`[I@?`）
-  - 計画では「ハッシュの数はエンジンの `hashCode` と同じにする」としていたが、エンジンのハッシュの数は実行ごとの表（`rt.hashes`。初めて求めた順に数を振る）から出るので、`rt` がないと同じ数を作れない。違う数を出すと、同じ物が違う数に見えて誤解を招くので、`?` にする
+- `result` を渡さないとき：利用者のコードを呼ばずに作れる表示だけを返す。数・文字列・`List`・`Map` は `println` と同じ。利用者の `toString()` を持つオブジェクトは `Main$Node@?`
+- **`Object.toString()` のハッシュの数は、どちらの形でもいつも `?` にする**（`Main$Node@?`・`[I@?`）。エンジンのハッシュの数は実行ごとの表（`rt.hashes`。物 → 初めて求めた順の数）から出るが、トレースの値は実行中の物の複製（スナップショット）なので、`rt` があっても、実行中に `println` で出した数と同じ数を作れない。違う数を出すと、同じ物が違う数に見えて誤解を招く
+  - 計画では「`result` なしのときだけ `?`、あるときはエンジンの `hashCode` と同じ数」としていた。案を見せた時点では `result` なしのときだけ `?` にしていたが、実装で複製のことが分かり、両方を `?` にした
+- 使い捨ての記録器に差し替えるため、組み込みのメソッドの道具の出力（`rt.bctx.write`）が、作ったときの記録器でなく `rt.recorder` を見るようにした（画面の振る舞いは同じ）
 - export の名前は Python と同じにし、第 2 引数を足す形にする（Python の `repr(value)` は実行を渡さない。言語で違う唯一の API の差）
 
 ### 6. トレースの欄
 
-8 節の 4 の欄に加え、Java では変数の**宣言の型**を出す：`traceToJSON` の `env` を出すとき、各フレームに `types`（変数名 → 宣言の型。`int`・`Integer`・`List<String>`）を足す（ADR-002 の Phase 1 の追記にある、画面の `varType` と同じ情報）。`env: false` のときは出さない。
+8 節の 4 の欄に加え、Java では変数の**宣言の型**を出す：`traceToJSON` の `env` を出すとき、イベントに `types`（そのイベントの `env` に出てくる名前 → 宣言の型。`int`・`Integer`・`List<String>`、static フィールドは `Main.count` の名前で）を足す（ADR-002 の Phase 1 の追記にある、画面の `varType` と同じ情報）。`env: false` のときは出さない。
+
+案では「各フレームに `types`」としていたが、フレームの型の表（`varTypes`）はメソッドの中で宣言する変数をすべて持ち、まだ宣言していない変数の型も入っている（表は宣言のたびに足していく 1 つの物で、イベントは同じ表を指す）。そのため、イベントの `env` にある名前だけに絞って、イベントに書く（`env` と同じ所にあるほうが読みやすい）。
 
 Java で足した `nodeType`（`VariableDeclaration`・`UpdateExpression`・`ThrowStatement`・`LoopBinding`・`CatchBinding`・`CaseMatch`・`FieldDeclaration`・`NewExpression`・`LambdaCall`・`LambdaBody`・`DoWhileStatement` など）は、`library.md` の表に書く。
 
@@ -109,14 +114,34 @@ Java で足した `nodeType`（`VariableDeclaration`・`UpdateExpression`・`Thr
 
 あわせて、計画の値の表になかった `Map.Entry`・`StringBuilder`・`Optional`・ストリームの形を足した（エンジンの `__type__` の一覧 `JEntry`・`JOptional`・`JStream`・`JCollector` と、`StringBuilder` を見て）。
 
-## 実装のときにやること
+実装で、さらに次を変えた（案を採用した後。決定 4〜6 の本文に入れた）：
 
-- 決定 2〜6 の例を、ライブラリのテスト（実装のときに作る `library.test.js`）に置き、配布物とソースの両方で流す（`syntax-error` の `CompileError`、`String` の `id`・`ref`、`repr` の第 2 引数と `?` の形、`types`、`long` と包みの型）
-- 決定 3 のエンジンの変更（欄を 2 つ・`rt` を返す）で、画面の表示が変わらないこと（`npm run test:dom`）
-- 英語の文面が、表の層からと画面からで同じこと（今の `messageToEnglish` の結果と、表の層が欄から作った結果を、全テストのプログラムで比べる）
-- `java.util.Random(seed)` が JDK と同じ列になるかを確かめ、Known Limitations か保証の欄に書く
-- PyVisualizer の multilang-plan.md の 8 節に、Java で決めたこと（`long` の形・`String` の `id`・`repr` の第 2 引数・`types`）を「言語に固有の例」として書き足す（library-plan.md の 6 節の 5。PyVisualizer の更新なので、田中さんの許可を取ってから）
+4. `result` を渡しても、ハッシュの数を `?` にした（決定 5。トレースの値は複製なので、実行中の数と合わない）
+5. `types` を、フレームではなくイベントに、`env` にある名前だけ書く（決定 6。フレームの型の表は、まだ宣言していない変数も持つ）
+6. ラムダ式は `repr` でなく `name`、ストリームは `class`、`Collector` は `kind` を書く（`repr` はハッシュの数を含み、`?` になるだけなので）
+
+## 確かめたこと
+
+- 決定 2〜6 の例を `tests/library.test.js` に置き、配布物とソースの両方で流す（`syntax-error` の `CompileError`、入れ子の例外の `Main$E`、`String` の `id`・`ref`、`repr` の第 2 引数と `?` の形・トレースと出力が変わらないこと、`types`、`long` と包みの型）。配布物はブラウザ（Chromium）でも import して、Node と同じ結果になる
+- 英語の文面が、表の層からと画面からで同じ：全部の題材・テストのプログラム・コンパイルエラーのテストのうち、エラーになる 122 件で、表の層が欄から作った英語と、画面の `messageToEnglish` の英語が同じ（入れ子の例外のクラスの名前 `Main$E`／`Main.E` を除く）
+- エンジンの変更（欄を足す・`rt` を返す・`rt.bctx.write`）で、画面の表示が変わらない（`npm run test:dom`）
+- `java.util.Random` はエンジンにない（`Math.random()` だけ）ので、種の列の保証は書かず、Known Limitations に書いた
+
+## 調べる中で見つけた、エンジンの抜け
+
+`library.md` の Known Limitations を作るために本物の Java と比べて見つけた。0.1.0 では Known Limitations に書き、直すかは田中さんに尋ねる（library-plan.md の 5 節）。
+
+- 捕まえられなかった例外が入れ子のクラスのとき、画面の文面のクラスの名前が `Main.E` になる（本物は `Main$E`）。`throwableString` が `qualifiedName` をそのまま使うため。ライブラリの `error.type` と英語の文面は `Main$E`
+- 入れ子のクラスから、外のクラスの static フィールドを名前だけで読む形（`static int c; static class P { int f() { return c; } }`）が、コンパイルエラー（`cannot find symbol`）になる（本物は動く）
+- `Arrays.sort(配列, 始め, 終わり)` が、静的な検査を通ったあとエンジンの誤り（`internal-error`）になる
+- `Set` の `iterator()` がない（コンパイルエラー）
+
+## あとでやること
+
+- PyVisualizer の multilang-plan.md の 8 節に、Java で決めたこと（`long` の形・`String` の `id`・`repr` の第 2 引数・イベントの `types`・ハッシュの数の `?`）を「言語に固有の例」として書き足す（library-plan.md の 6 節の 5。PyVisualizer の更新なので、田中さんの許可を取ってから）
 
 ## 影響
 
-- エンジンの変更は 3 つの欄だけ（`JavaSyntaxError` の `english`、例外の `javaMessage`、`runJava` の `rt`）。評価器・静的な検査は変えない
+- エンジンの変更は小さい：`JavaSyntaxError` の `english`、例外の `javaMessage`・`javaLoc` と `javaClass` の名前、`runJava` が返す `runtime`（失敗のときは `ExecutionError` の見えない欄）、`rt.bctx.write` が `rt.recorder` を見る。評価器・静的な検査は変えない
+- `scripts/run.mjs` は表の層の上に書き直した。既定の言語が英語になったので、日本語の説明を見るテスト（`tests/debugger.test.js`）は `--lang ja` を渡す
+- わざと壊す確認（mutation）に 12 通りを足した（既定の言語・step-limit・コンパイルエラー・英語の `getMessage()`・`types` の絞り込み・`long`・`String` の同一性・循環の番号・使い捨ての記録器・ハッシュの `?`・ライセンスの表示・Release に出していない変更の知らせ）

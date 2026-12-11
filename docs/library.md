@@ -1,0 +1,328 @@
+# java-interpreter：Java のインタープリター単体（ライブラリ・CLI）
+
+> [English](library.en.md)
+
+JavaVisualizer のエンジンを、画面とは別に「Java のインタープリター単体」として配るもの（[ADR-017](adr/ADR-017-interpreter-library.md)）。Java のプログラムを**ブラウザだけで**実行し、実行の過程（トレース）を**式の評価の単位で**返す。自分の可視化・自動採点・学習ログの分析に組み込める。
+
+- 本物の JVM で行ごとに記録する道具はサーバーが要り、ライブラリとして組み込めない。こちらはブラウザだけで動き、式の単位で記録し、`javac` と同じ文面のコンパイルエラーまで出す
+- 中身は JavaVisualizer の画面と同じエンジン（本物の Java（OpenJDK 21）と出力・例外・変数の状態の変化を比べるテストで確かめている）。ステップ実行の「人」の単位の止まる所も画面と同じ
+- **0.x の版では、トレースの形式は変わりうる**。研究で結果を再現したいときは、版を固定した URL を使う
+
+## 使い方
+
+### ブラウザ
+
+1 つの ES モジュールで、ほかに何も要らない（共通コアと `@lezer/java` を中に含めている）。
+
+```html
+<script type="module">
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js';
+
+  const result = run(`public class Main {
+    public static void main(String[] args) {
+        int x = 1 + 2 * 3;
+        System.out.println(x);
+    }
+}`);
+  console.log(result.status);        // 'ok'
+  console.log(result.output);        // ['7']
+  console.log(result.trace.length);  // 式の評価の単位のイベントの数
+</script>
+```
+
+| URL | 中身 |
+|---|---|
+| `https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-X.Y.Z.js` | その版（変わらない。研究にはこちら） |
+| `https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter.js` | 出した最新の版（版を上げると中身が変わる） |
+| `https://tntetsu.github.io/JavaVisualizer/lib/example.html` | 最小の利用例（コードを書いて実行し、トレースを表にする。HTML 1 枚） |
+
+### Node
+
+[GitHub の Release](https://github.com/tntetsu/JavaVisualizer/releases) から `java-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
+
+```js
+import { run } from './java-interpreter-0.1.0.js';
+const { status, output, error } = run(source, { stdin: '3\n4\n' });
+```
+
+### CLI
+
+Release の `java-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。
+
+```bash
+node java-interpreter-cli-0.1.0.mjs Main.java                  # 出力を表示する
+node java-interpreter-cli-0.1.0.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
+node java-interpreter-cli-0.1.0.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
+```
+
+| 選択肢 | 意味 |
+|---|---|
+| `--stdin FILE` | Scanner が読む入力のファイル（2 つ目の引数と同じ） |
+| `--lang en\|ja` | エラーメッセージの言語（既定 `en`） |
+| `--max-steps N` | 記録するイベントの数の上限（既定 2,000,000） |
+| `--trace FILE` | `{ version, status, output, error, trace }` を JSON で書く |
+| `--no-env` | `--trace` で、各イベントの変数（`env`）と型（`types`）を省く |
+| `--version` | 版を表示する |
+
+入力のファイルを省くと、`Main.stdin` があれば読む。プログラムの出力は標準出力、エラーとイベントの数は標準エラーに出す。英語のエラーは本物と同じ形（例外は `Exception in thread "main" java.lang.ArithmeticException: / by zero` に行番号を添える。構文・コンパイルエラーは `Main.java:3: error: ';' expected`）。終了コードは、0 が正常、1 が Java の誤り・上限、2 が使い方の誤り。リポジトリの中では `node scripts/run.mjs` が同じもの。
+
+## API
+
+約束するのは、次の export だけ。エンジンの内部（値の内部の表現・AST の中身・`_` で始まるもの）は約束しない。
+
+| export | 内容 |
+|---|---|
+| `run(source, options?)` | 実行して結果を返す。**Java の誤り（構文・コンパイル・例外）では投げない** |
+| `createDebugger(result)` | `run` の結果からステップ実行の道具を作る（エラーで止まったトレースでも作れる） |
+| `toJSON(value)` | トレースの値を、JSON にできる決まった形にする（下の「値の JSON の形」） |
+| `repr(value, result?)` | `String.valueOf(value)`（`println` と同じ文字列）。`result` を渡すと利用者の `toString()` を呼ぶ |
+| `typeName(value)` | 実行時の値の型の名前（`int`・`String`・`int[]`・`ArrayList<Integer>`・`Node`） |
+| `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
+| `VERSION` | 版（`'0.1.0'`） |
+| `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source }`（共通コアのタグとコミット、JavaVisualizer のコミット） |
+
+### run(source, options?)
+
+`source` は 1 つのファイルの中身。最初のクラスに `public static void main(String[] args)` が要る（ファイル名とクラス名の一致は求めない）。複数のファイル・`package` の解決は扱わない（`import java.util.*;` などは受け付ける）。
+
+| 選択肢 | 既定 | 意味 |
+|---|---|---|
+| `maxSteps` | 100,000 | 記録するイベントの数の上限（止まったときのトレースは、上限の近くで、少し多いことがある）。超えたら `status: 'step-limit'` で止まる（無限ループの対策） |
+| `stdin` | `''` | `Scanner(System.in)` が読む文字列（足りなければ `NoSuchElementException`）。読んだ入力は出力に入らない（本物の Java に標準入力をパイプで渡したときと同じ） |
+| `lang` | `'en'` | エラーメッセージの言語。`'en'` は `javac`・JVM と同じ文面、`'ja'` は初学者向けの日本語の説明 |
+
+結果 `{ status, source, trace, output, consoleLogs, error }`：
+
+| 欄 | 内容 |
+|---|---|
+| `status` | `'ok'`・`'syntax-error'`（構文エラー・コンパイルエラー）・`'runtime-error'`（捕まえられなかった例外）・`'step-limit'`・`'internal-error'`（エンジンの誤り。見つけたら知らせてほしい） |
+| `trace` | イベントの配列（下の「トレースの形式」）。エラーのときも止まるまでのものを返す。`syntax-error` では空 |
+| `output` | 出力の行の配列（`System.out.print` の断片は行にまとめる） |
+| `consoleLogs` | 出力の断片 `{ atIndex, text, eol }`。`atIndex` は出力したイベントの位置、`eol: false` は行の途中で終わる断片 |
+| `error` | `null`、または `{ type, message, line, column }`（下の表）。`message` は型と行を含まない本文（文面は版で変わりうる） |
+
+| 起きたこと | `status` | `error.type` | `error.message`（`'en'`） | `error.message`（`'ja'`） |
+|---|---|---|---|---|
+| 構文エラー | `syntax-error` | `'SyntaxError'` | `javac` の文面（`';' expected`）。まだ対応していない構文は `records are not supported yet` など | 日本語の説明 |
+| コンパイルエラー | `syntax-error` | `'CompileError'` | `javac` の文面（`incompatible types: possible lossy conversion from double to int`） | 日本語の説明 |
+| 捕まえられなかった例外 | `runtime-error` | `getClass().getName()`（`'java.lang.ArithmeticException'`・入れ子のクラスは `'Main$E'`） | `getMessage()`（`'/ by zero'`。`null` なら `null`） | 説明と例外の 1 行（`整数を 0 で割りました。java.lang.ArithmeticException: / by zero`） |
+| 呼び出しが深すぎる | `runtime-error` | `'java.lang.StackOverflowError'` | `null` | 深さの説明 |
+| ステップ数の上限 | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` | 日本語の文 |
+| エンジンの誤り | `internal-error` | `null` | JavaScript の誤りの文面 | 同じ |
+
+実行の途中で見つかるコンパイルエラー（静的な検査の後で見つかるもの）も `syntax-error` で、`trace` は空。使い方の誤り（`source` が文字列でない、`lang` が違う）だけは `TypeError` を投げる。
+
+### createDebugger(result)
+
+`run` の結果を、前にも後ろにも 1 つずつたどる道具（トレースはもうできているので、戻るのも一瞬）。
+
+| 操作 | 内容 |
+|---|---|
+| `stepIn()`・`stepBack()` | イベントを 1 つ進む・戻る |
+| `stepOver()`・`stepOut()` | 今のノードの中を飛ばす・今のメソッドを出るまで進む |
+| `humanStep()`・`humanStepBack()` | 「人」が読む単位（宣言・代入・条件・ループの各回・メソッドの呼び出しと戻り）で進む・戻る。JavaVisualizer の画面のステップのボタンと同じ所で止まる。止まる所は版で変わりうる |
+| `continue(breakpoints)` | `[{ line: 3 }]` のような行に当たるまで進む |
+| `getCurrentEvent()` | 今のイベント（終わっていれば `null`） |
+| `getVariables('local' \| 'all')` | 今の変数（名前 → 値。値は `toJSON`・`repr` で読む） |
+| `getCallStack()` | 今のコールスタック |
+| `getConsoleOutput()` | 今までの出力の断片 |
+| `isDone()` | 最後まで進んだか |
+| `cursor`・`trace` | 今の位置・トレース（読むだけ） |
+
+```js
+const result = run(`public class Main {
+    public static void main(String[] args) {
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            total += i;
+        }
+    }
+}`);
+const dbg = createDebugger(result);
+for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
+  console.log(dbg.getCurrentEvent().loc.line, repr(dbg.getVariables('all').total, result));
+}
+// 3 0 → 4 0 → 4 0 → 5 0 → 4 0 → 4 0 → 5 1 → …（for の条件・更新・本体の各回で止まる）
+```
+
+### repr・typeName
+
+`repr(value)` は、利用者のコードを呼ばずに作れる表示を返す（数・文字列・`List`・`Map` などは `println` と同じ）。利用者の `toString()` を持つオブジェクトは、呼ばずに `Main$Node@?` と書く。
+
+`repr(value, result)` は、その値を取り出した `run` の結果を渡すと、利用者の `toString()` を呼ぶ。
+
+- 呼んでも、実行の記録（`trace`・`output`）は変わらない（使い捨ての記録器の上で呼ぶ。`toString()` の中の `println` も出力に入らない）
+- `toString()` が例外を投げた・10,000 ステップで終わらないときは、呼ばない表示（`Main$Node@?`）を返す
+- `toString()` が static フィールドを読むと、読むのは**実行の終わりの**値（その値を取り出したイベントの時点の値ではない）。`toString()` が static フィールドを書き換えると、次の `repr` に残る（トレースの値は変わらない）
+- `Object.toString()` の `@` の後のハッシュの数は、いつも `?` にする（配列 `[I@?` も）。トレースの値は実行中の物の写しなので、実行中に `println` で出した数と同じ数を作れない
+
+`typeName` の包みの型（`Integer` など）は、中のプリミティブの名前（`int`）になる（エンジンは箱のオブジェクトを作らない）。宣言の型は `traceToJSON` の `types` で分かる。
+
+## トレースの形式
+
+`trace` はイベントの配列。式や文の評価を始めるとき（`enter`）と終えたとき（`exit`）に 1 つずつ記録する。各イベントは、その時点の変数の写し（スナップショット）を持つので、どの時点にも戻れる（オムニシェント・デバッグ）。
+
+| 欄 | 内容 |
+|---|---|
+| `phase` | `'enter'`（評価を始める）・`'exit'`（終える） |
+| `nodeType` | ノードの種類（下の表） |
+| `loc`・`end` | ソースの位置 `{ line, column }`（どちらも 1 始まり。`end` は最後の文字を含む）。`end` は式のノードだけで、文では `null`。ノードの文字列は、ソースを `loc` から `end` まで切り出す |
+| `depth` | ノードの入れ子の深さ |
+| `callDepth` | メソッドの呼び出しの深さ |
+| `callStack` | コールスタック `[{ name, loc, args, callId }]`（`callId` は呼び出しごとの通し番号。同じメソッドの呼び出しを区別する。ラムダ式の本体は `lambda`） |
+| `env` | 変数の写し。内側のスコープから順の、名前 → 値の配列（最後が static フィールドで、名前は `Main.count` の形。enum の定数も `Color.RED` の形で入る） |
+| `types` | `traceToJSON` だけ：`env` に出てくる変数の宣言の型（名前 → `'int'`・`'Integer'`・`'List<String>'`）。包みの型と `int` の違い、`int` と `double` の宣言はここで分かる |
+| `value` | 評価の結果（`exit` のときだけ。値は `toJSON`・`repr` で読む） |
+| `matchIdx` | 対になる `enter`／`exit` の位置 |
+
+ほかの欄（`frameEnvs`・`globalBlockVars` など）は画面の都合のもので、約束しない（`traceToJSON` は書かない）。
+
+### 例：`int x = 1 + 2 * 3;`
+
+`main` の中にこの 1 行だけのプログラムは、16 個のイベントになる。
+
+| 位置 | phase | nodeType | value |
+|---|---|---|---|
+| 0 | enter | Program | |
+| 1 | enter | BlockStatement（`main` の本体） | |
+| 2 | enter | VariableDeclaration | |
+| 3 | enter | BinaryExpression（`1 + 2 * 3`） | |
+| 4 | enter | Literal | |
+| 5 | exit | Literal | `1` |
+| 6 | enter | BinaryExpression（`2 * 3`） | |
+| 7 | enter | Literal | |
+| 8 | exit | Literal | `2` |
+| 9 | enter | Literal | |
+| 10 | exit | Literal | `3` |
+| 11 | exit | BinaryExpression | `6` |
+| 12 | exit | BinaryExpression | `7` |
+| 13 | exit | VariableDeclaration | |
+| 14 | exit | BlockStatement | |
+| 15 | exit | Program | |
+
+### ノードの種類
+
+意味が同じ構文には JavaScript（ESTree）の名前を流用し、Java 固有の構文には新しい名前を足している。
+
+| nodeType | Java |
+|---|---|
+| `Program` | プログラム全体（static フィールドの初期化と `main` の呼び出し） |
+| `FieldDeclaration` | static フィールドの初期化 |
+| `BlockStatement` | `{ … }`（メソッドの本体も） |
+| `VariableDeclaration` | 変数の宣言（`int x = 1;`） |
+| `ExpressionStatement` | 式文 |
+| `AssignmentExpression`・`UpdateExpression` | 代入（`=`・`+=` など）・`++`／`--` |
+| `Identifier`・`Literal`・`ThisExpression` | 名前・リテラル・`this` |
+| `BinaryExpression`・`UnaryExpression`・`LogicalExpression` | 二項演算・単項演算・`&&`／`\|\|` |
+| `ConditionalExpression`・`CastExpression`・`InstanceofExpression` | 条件演算子（`c ? a : b`）・キャスト・`instanceof` |
+| `CallExpression`・`MemberExpression` | メソッドの呼び出し・フィールドと配列の要素 |
+| `NewExpression`・`NewArrayExpression`・`ArrayExpression` | `new`（コンストラクタの呼び出し）・`new int[n]`・配列の初期化子 `{1, 2}` |
+| `LambdaExpression`・`MethodReference` | ラムダ式・メソッド参照（`Integer::compare`） |
+| `LambdaCall`・`LambdaBody` | 組み込みのメソッド（`forEach`・`sort` など）がラムダ式を呼ぶ 1 回・式だけのラムダ式の本体（[ADR-010](adr/ADR-010-lambdas.md)） |
+| `IfStatement`・`WhileStatement`・`DoWhileStatement`・`ForStatement`・`ForOfStatement` | `if`・`while`・`do while`・`for`・拡張 `for` |
+| `SwitchStatement`・`SwitchExpression`・`YieldStatement` | `switch` 文・`switch` 式・`yield` |
+| `BreakStatement`・`ContinueStatement`・`ReturnStatement`・`EmptyStatement` | `break`・`continue`・`return`・`;` |
+| `TryStatement`・`ThrowStatement` | `try`・`throw` |
+| `SequenceExpression` | `for` の初期化・更新の `,` |
+| `LoopBinding` | 拡張 `for` の各回のループ変数への代入（AST にはなく、記録するときだけ作る。[ADR-003](adr/ADR-003-ast-and-trace.md)） |
+| `CatchBinding` | `catch` で例外を捕まえたところ |
+| `CaseMatch` | `switch` の当てはまった `case`（[ADR-008](adr/ADR-008-interfaces-enums-switch.md)） |
+
+## 値の JSON の形
+
+トレースの値はエンジンの内部の表現のままで、それは約束しない。`toJSON`・`traceToJSON` で、次の形にして読む（この形は約束する）。`toJSON` は利用者のコードを呼ばない。
+
+| Java | JSON |
+|---|---|
+| `int`・`short`・`byte` | 数（`3`） |
+| `long` | `{"type": "long", "value": "9223372036854775807"}`（いつもこの形） |
+| `double` | `{"type": "double", "value": 0.5}`（`Infinity`・`-Infinity`・`NaN` は文字列） |
+| `char` | `{"type": "char", "value": "a"}` |
+| `boolean`・`null` | 真偽値・`null` |
+| `String` | `{"type": "String", "value": "hi"}` |
+| `Integer`・`Long`・`Double` などの包み | 中のプリミティブと同じ形（`1000`）。宣言の型は `types` で分かる |
+| 配列 | `{"type": "array", "elemType": "int", "items": [...]}`（2 次元は配列の配列。`elemType` は `"int[]"`） |
+| `ArrayList`・`List.of` | `{"type": "list", "class": "ArrayList", "items": [...]}`（`List.of` は `"class": "List"`） |
+| `HashSet`・`TreeSet` など | `{"type": "set", "class": "HashSet", "items": [...]}`（並びは繰り返しの順＝本物と同じ） |
+| `HashMap`・`TreeMap` など | `{"type": "map", "class": "HashMap", "entries": [[key, value], ...]}`（並びは繰り返しの順） |
+| `Map.Entry` | `{"type": "entry", "key": ..., "value": ...}` |
+| `StringBuilder` | `{"type": "StringBuilder", "value": "ab"}` |
+| `Optional`・`OptionalInt` など | `{"type": "Optional", "value": ...}`（`type` はクラスの名前で、`OptionalInt` なども同じ形。空なら `value` がない） |
+| `enum` の定数 | `{"type": "enum", "class": "Main$Color", "name": "RED"}` |
+| オブジェクト | `{"type": "object", "class": "Main$Node", "attrs": {"val": 1, "next": null}}`（入れ子のクラスは `Main$Node`） |
+| 例外 | `{"type": "exception", "class": "java.lang.ArithmeticException", "message": "/ by zero", "attrs": {...}}` |
+| ラムダ式・メソッド参照 | `{"type": "lambda", "name": "(p, q) -> p - q"}`（`name` は画面の表示。版で変わりうる） |
+| ストリーム | `{"type": "stream", "class": "IntStream"}`（中身は遅延評価なので書かない） |
+| `Collectors.toList()` など | `{"type": "collector", "kind": "toList"}` |
+
+同じ物を 2 か所から指す所（循環を含む）は、初めの所に `"id": n` を付け、2 回目からは `{"type": "ref", "id": n}` と書く。**`String` も同じ**で、`==` で同じ `String` は `ref` になり、`equals` だけ同じ `String`（`new String("hi")`）は別の物として書く（`==` と `equals` の違いを JSON から読める）。文字列のリテラルは本物と同じく共有されるので、同じリテラルは `ref` になる。`enum` の定数・包みの型には付けない。`traceToJSON` では、1 つのイベントの中で番号をそろえる（イベントをまたいだ同じ物は書かない）。
+
+`traceToJSON(trace, { env: false })` は各イベントの `env` と `types` を省く。`env` を含めると、イベントの数 × 変数の量だけ大きくなる（10 万イベントなら数百 MB になりうる）。
+
+## 扱えないもの（Known Limitations）
+
+### 構文・クラス・メソッド
+
+次の例は、エラー（`syntax-error`）になる（`tests/library.test.js` が、ここの例が本当に扱えないことを確かめる。扱えるようにしたら、この表から外す）。例は `main` の中に書くもの（`static`・`record` で始まるものはクラスの中に書くもの）。
+
+| もの | 例 | 結果 |
+|---|---|---|
+| `float` | `float f = 1.5f;` | CompileError（not supported） |
+| 可変長引数 | `static int sum(int... xs) { return 0; }` | SyntaxError（not supported） |
+| `record` | `record P(int x) { }` | SyntaxError（not supported） |
+| static 初期化ブロック | `static { }` | SyntaxError（not supported） |
+| ラベル付きの文 | `outer: for (int i = 0; i < 1; i++) { break outer; }` | SyntaxError（not supported） |
+| `assert` | `assert 1 > 0;` | SyntaxError（not supported） |
+| 匿名クラス | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError（not supported） |
+| メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
+| ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
+| try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError（not supported） |
+| 入れ子のクラスから外のクラスの static フィールドを名前だけで読む（`Main.c` と書けば読める） | `static int c = 5; static class P { int f() { return c; } }` | CompileError（cannot find symbol） |
+| `Set` の `iterator()` | `java.util.Set<Integer> s = new java.util.HashSet<>(); s.iterator();` | CompileError（cannot find symbol） |
+| `ArrayDeque`・`LinkedList`・`PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError（cannot find symbol） |
+| `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError（cannot find symbol） |
+| 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
+| ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |
+| スレッド | `Thread t = new Thread(() -> { });` | CompileError（cannot find symbol） |
+| 正規表現 | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError（cannot find symbol） |
+
+ほかに、複数のファイル・`package` の解決・リフレクション・クラスリテラル（`String.class`）もない。使える範囲の全体は [README の「使える Java の範囲」](../README.md#使える-java-の範囲) と同じ。
+
+扱いが本物の Java と違うもの：
+
+- 捕まえられなかった例外が入れ子のクラス（`static class E extends RuntimeException`）のとき、画面と `'ja'` の文面のクラスの名前が `Main.E` になる（本物は `Main$E`。`error.type` と英語の文面は `Main$E`）
+- `Arrays.sort(配列, 始め, 終わり)`（範囲を指定する形）は、エンジンの誤り（`internal-error`）になる
+- 包みの型の `==`：同じ箱を 2 つの変数で指すとき（`Integer y = x; x == y`）、値が -128〜127 の外だと `false` になる（本物は `true`。[ADR-007](adr/ADR-007-collections-and-wrappers.md)）
+- `Object.toString()`・配列の表示のハッシュの数は、本物と違う（実行中の `println` の数も本物とは違う。`repr` では `?`）
+
+### 実行
+
+| 事柄 | 内容 |
+|---|---|
+| 呼び出しの深さ | `main` を含めて 2,000 段で `StackOverflowError`（本物の Java はもっと深くまで動く。[ADR-016](adr/ADR-016-common-core-depth.md)）。組み込みのメソッド（文字列の連結・`println`・`sort` など）の中から呼ぶ `toString`・`compareTo`・ラムダ式の入れ子は、ホストの JavaScript のスタックで、もっと浅い所で止まる |
+| 実行の長さ | `maxSteps`（既定 100,000 イベント）で止まる。トレースはすべてメモリに持つので、大きくすると多くのメモリを使う |
+| 決まらない値 | `Math.random()` は実行ごとに変わる（種を決められない。`java.util.Random` はない） |
+| 実行の並行 | 実行は同期的に最後まで行う（`run` は返るまで止まる）。長い実行で画面を止めたくないときは、Web Worker の中で呼ぶ |
+
+## 版と変更の記録
+
+版は `0.MINOR.PATCH`。JavaVisualizer の画面の公開とは別に数える。
+
+- **MINOR**：約束した API・トレースの欄・値の JSON の形を、前と合わない形に変えたとき
+- **PATCH**：形は同じで、同じプログラムのトレースの中身（止まる所・エラーの文面・新しく扱える構文）が変わるとき（共通コアを新しくしたときを含む）
+
+古い版は直さない（バグを直したら新しい PATCH を出す）。版を固定した URL の中身は変わらない。
+
+### 変更の記録
+
+| 版 | 日付 | 内容 |
+|---|---|---|
+| 0.1.0 | 2026-12-11 | 最初の版。共通コア `multilang-core-2026.12.08` |
+
+## 作る人へ（このリポジトリの中の手順）
+
+- 配布物を作る：`node scripts/build-lib.mjs`（`dist/` に今のソースの `java-interpreter.js`・`java-interpreter-cli.mjs`）。サイトのビルド（`scripts/build.mjs`）も `web/lib/` に置く（手元の確認用）
+- 版を出す：`src/lib/version.js` の版と、この文書の変更の記録を書き、コミットしてから `node scripts/build-lib.mjs --release`（作業ツリーがきれい・共通コアの作業ツリーが CI のタグと同じ・タグがまだない、を確かめる）。前の版との違いは `node scripts/compare-lib-release.mjs` で見る。Release の作成（タグ `java-interpreter-vX.Y.Z`）は、田中さんの確認を取ってから
+- 公開：公開のワークフローが、Pages の `lib/` を Release に出した版だけに置き換える（`scripts/lib-releases.mjs`）
+- Release に出していない変更があると、`npm run doctor` が知らせる
+- 計画と経緯は [library-plan.md](library-plan.md)、決定は [ADR-017](adr/ADR-017-interpreter-library.md)

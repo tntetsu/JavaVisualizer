@@ -10,7 +10,7 @@ import { parse } from './parse.js';
 import { check } from './check.js';
 import { evaluate, createRecorder, createRuntime, buildClasses, MAX_CALL_DEPTH } from './interpreter.js';
 import { JavaError, JavaCompileError } from './values.js';
-import { toJavaException, throwableString } from './objects.js';
+import { toJavaException, throwableString, throwableMessage } from './objects.js';
 import { resetRandom } from './builtins.js';
 import { registerEnglish } from './messages-en.js';
 
@@ -90,12 +90,17 @@ export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = 
       // 英語表示：本物の JVM と同じ 1 行に、行番号を添える（ADR-006）
       registerEnglish(wrapped.message, `Exception in thread "main" ${throwableString(exc)}${err.loc ? ` (line ${err.loc.line})` : ''}`);
       wrapped.javaException = throwableString(exc);
-      wrapped.javaClass = exc.cls.qualifiedName;
+      // getClass().getName() と同じ名前（入れ子のクラスは Main$E）。使うのはライブラリだけ（ADR-017 決定 2）
+      wrapped.javaClass = exc.cls.qualifiedName.replace(/\.(?=[^.]*$)/, exc.cls.outer ? '$' : '.');
+      wrapped.javaMessage = throwableMessage(exc);   // getMessage()（ライブラリの英語の error.message。ADR-017 決定 3）
+      wrapped.javaLoc = err.loc ?? null;
       err = wrapped;
     }
-    throw new ExecutionError(err, source, finalizePartialTrace(recorder.trace), ast, recorder.consoleLogs);
+    const ex = new ExecutionError(err, source, finalizePartialTrace(recorder.trace), ast, recorder.consoleLogs);
+    Object.defineProperty(ex, 'runtime', { value: rt });   // ライブラリの repr が、実行の終わりの状態で toString() を呼ぶ（ADR-017 決定 5）
+    throw ex;
   }
-  return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs };
+  return { ast, trace: recorder.trace, consoleLogs: recorder.consoleLogs, runtime: rt };
 }
 
 export class JavaDebugger extends TraceDebugger {

@@ -13,6 +13,8 @@
 | ハーネス（hooks・印・わざと壊す確認・文書のテスト） | CppVisualizer（`.claude/hooks/`・`scripts/`・`tests/harness.test.js`・`tests/docs.test.js`、記録は向こうの `docs/harness/`） | このリポジトリ（[harness-plan.md](harness-plan.md) で写した。HAR-001） | `docs/harness/README.md` の先頭の `<!-- 反映済み: Cpp-HAR-NNN -->`。CppVisualizer が手元にあれば、向こうの最新の HAR と同じことを `tests/docs.test.js` が確かめる（HAR が増えたら読み、要るものを写して印を上げる）。学期後に共有の置き場を agentic-coding-notes に作る（台帳 XR-009） |
 | 兄弟リポジトリのタグ | CLAUDE.md の「いまの最新は」 | `.github/workflows/deploy.yml` の `env` | `tests/harness.test.js` |
 | 他のリポジトリに回す課題 | 台帳 `../agentic-coding-notes/cross-repo/` | 報告書・ADR（番号で指すだけ） | `tests/docs.test.js` |
+| インタープリター単体の使い方（API・トレースの形式・値の JSON の形・Known Limitations・変更の記録） | `docs/library.md`（決定は ADR-017） | `docs/library.en.md`・README（日本語・英語）の「ライブラリとして使う」の節 | export の一覧と、Known Limitations の例が本当に扱えない・日英の例の並び・変更の記録の今の版（`tests/library.test.js`） |
+| インタープリター単体の配布の言語に依存しない手順 | PyVisualizer の `docs/multilang-plan.md` の 8 節 | このリポジトリの `docs/library-plan.md`・ADR-017 | 写すときに読む（機械では確かめない） |
 | マニュアルの日本語版と英語版 | 日本語版 | 英語版 | 節・画像の並び、使える範囲の表のコードの並び（`tests/manual.test.js`） |
 | Java の意味（出力・例外・変数の状態・エラーの文面） | 本物の `java`・`javac`・JDI | エンジン | 本物と比べるテスト（`tests/oracle.test.js`・`tests/line-state.test.js` ほか。本物の結果は `tests/.cache/` に残す） |
 

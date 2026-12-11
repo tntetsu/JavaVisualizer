@@ -1,6 +1,6 @@
 # JavaVisualizer
 
-<!-- 反映済み: ADR-016 -->
+<!-- 反映済み: ADR-017 -->
 
 > 🚀 **[Live Demo](https://tntetsu.github.io/JavaVisualizer/)** — hosted on GitHub Pages
 

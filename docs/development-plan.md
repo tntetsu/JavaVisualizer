@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-016 -->
+<!-- 反映済み: ADR-017 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -65,6 +65,7 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 | **3. 言語プロファイル** | 値の見せ方（`valueModel`）・色分け・実行トレースの行・エラーメッセージの英語化 | Java の値が Java の書き方で表示される。ADR の例のテスト | **済み**（2026-11-26） |
 | **4. アプリ** | サンプル（JS 版の 21 本に対応）、マニュアル（日本語・英語）、デプロイの準備、README | 全サンプル × 全タブでブラウザのエラー 0 件 | **済み**（2026-11-26）。2026-11-26 に公開（https://tntetsu.github.io/JavaVisualizer/） |
 | **5. 対象の拡大** | `ArrayList`・`HashMap`・インターフェース・`switch` の新しい形など、授業で使う範囲まで | 比較テストがすべて通る | **済み**（2026-11-26）。同じ日に公開した |
+| **6. インタープリター単体の配布** | エンジンを画面とは別のライブラリ `java-interpreter.js`・CLI として配る（[library-plan.md](library-plan.md)、PyVisualizer の ADR-019 の写し） | ライブラリのテストが配布物とソースの両方で通る。`java-interpreter-v0.1.0` の Release | 方針を決めた（2026-12-11、[ADR-017](adr/ADR-017-interpreter-library.md)）。実装はまだ |
 
 ### 4.1 各フェーズの結果
 
@@ -94,6 +95,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-05（台帳 XR-024）**：自作の総称クラス・総称メソッドを動かした。GoVisualizer の ADR-007 の案 A と同じ見せ方で、コールスタックに決まった型引数つきの名前（`<Integer>max`）、変数は実際の型（`Integer a`）、値は `Box<String>{…}`。実行の意味は本物と同じく型消去。サンプル `34_generics`（[ADR-015](adr/ADR-015-generics.md)）
 
 **同じ日（台帳 XR-030）**：駆動役と書き込みの追跡を、このリポジトリの写しから共通コアのもの（JSInterpreter の ADR-019）に置き換えた（全 74 本のトレースが前と同じ）。呼び出しの深さの上限を 1,200 段から 2,000 段にした（田中さんの判断。3,000 段だと止まらない再帰の約半分が先に画面の最大ステップ数に当たる）。CI の参照を共通コア `multilang-core-2026.12.04`・画面 `multilang-2026.12.05` に上げた（[ADR-016](adr/ADR-016-common-core-depth.md)）
+
+**2026-12-11**：インタープリター単体の配布（java-interpreter）の方針を決めた。言語に依存しない決めごとは PyVisualizer の ADR-019 と同じにし、Java で決めたのは 6 つ（コンパイルエラーは `syntax-error` の `CompileError`、`long` の JSON の形、`String` の `id`・`ref`、`repr` の第 2 引数に実行を渡す、変数の宣言の型 `types` など。[ADR-017](adr/ADR-017-interpreter-library.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

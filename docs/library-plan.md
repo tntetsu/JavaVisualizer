@@ -1,6 +1,6 @@
 # インタープリター単体の配布の計画（java-interpreter）
 
-- ステータス: 案（2026-12-11。PyVisualizer のセッションで、JavaVisualizer のソースを読んで書き、田中さんの許可を取ってここに置いた。決めごとは JavaVisualizer のセッションが ADR-017 の案にして確かめる）
+- ステータス: 3 節は [ADR-017](adr/ADR-017-interpreter-library.md) で採用（2026-12-11。計画から変えた 3 つは ADR-017 の「計画から変えたこと」）。案は 2026-12-11、PyVisualizer のセッションで、JavaVisualizer のソースを読んで書き、田中さんの許可を取ってここに置いた）
 - 出発点: PyVisualizer の [multilang-plan.md の 8 節](../../PyVisualizer/docs/multilang-plan.md)（言語で同じにする決めごと 10 個と手順 6 つ）・[library-plan.md](../../PyVisualizer/docs/library-plan.md)・ADR-019。この計画は、そこから **Java に固有の所だけ**を決める
 
 ## 1. ねらい

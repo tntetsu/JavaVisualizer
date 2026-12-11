@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-017 -->
+<!-- 反映済み: ADR-018 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -148,7 +148,9 @@ Java で分かったこと（Phase 5 で足したもの）：
 - `HashMap`・`HashSet` の繰り返しの順序は、本物の表（容量・`hash ^ (hash >>> 16)`・同じ位置は入れた順・9 個で広げる）を `src/engine/maps.js` で再現している（ADR-009）。JDI 側は `HashMap` の `table`・`LinkedHashMap` の `head`/`after`・`TreeMap` の木を読む。`Map.of`・`Set.of` は本物の順序が実行ごとに変わるので、比較では文字列の順に並べる
 - ラムダ式の本体は `lambda` という名前のフレームで実行し、とらえた外側の変数を作ったときに写す（本物と同じ）。`forEach` などがラムダ式を呼ぶ 1 回を `LambdaCall`、式だけの本体を `LambdaBody` のイベントにして、「人」のステップが各回に止まるようにした（共通コアの「呼び出しの直後のノードが本体の始まり」の判定のため。ADR-010）。変数の状態の比較では、ラムダ式のフレームは比べない
 - ストリームは JS のジェネレーターをつないだ遅延評価（`src/engine/streams.js`）。要素ごとに filter → map と進む順序を本物と同じにしている。`map(x -> …)` の結果の型は、静的な検査がラムダ式の本体の型（`bodyType`）から決める。メソッドの呼び出しの検査は、受け手の型を引数より先に求める（`collect(Collectors.groupingBy(s -> …))` の `s` の型のため。ADR-011）
-- 入れ子のクラス（`static class Point`）の値は、変数の状態の比較では JDI と同じく `Main$Point{…}` と書く
+- 入れ子のクラス（`static class Point`）の値は、変数の状態の比較では JDI と同じく `Main$Point{…}` と書く。例外の文面・`toString()` の既定の名前も本物の `getClass().getName()` と同じ `Main$E`（`JClass.binaryName`。`qualifiedName` の `Main.E` は `enum` の `valueOf` の文面だけ。ADR-018）
+- `@lezer/java` は `to`・`with`・`requires` などのモジュールの宣言の語をどこでも予約語として読むので、`parse.js` の `maskModuleWords` で読む前に置き換える（名前は元のソースから切り出す。ADR-018）
+- `iterator()` の値は画面では `Iterator` の 1 語で、変数の状態の比較では両側とも `<Iterator>`（JDI 側は `java.util.Iterator` を実装したクラス。`Scanner` も実装しているので除く。ADR-018）
 - 画面（言語プロファイル・評価器のトレースの形）を変えたら、コミットの前に `npm run test:dom` を流し、出た違いが意図どおりかを読む（**hook が強制する**：`.claude/hooks/commit-gate.py` が印 `.harness/test-dom.json` を照らし合わせ、表示が変わったときはコミットのメッセージに「test:dom」と意図を書かせる）。違いがなければ「表示は変わっていない」と言える。基準のファイルは置かない（全サンプルで 35 MB になるため。変更前は git worktree に HEAD をビルドして並べる）。矢印・図の座標と px の値は、フォントで変わるので取り除いて比べる（字間をわざと変える `--perturb` で、取り除けることを確かめた）
 - **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：`commit-gate.py` が印 `.harness/coverage.json` を照らし合わせる。テスト・hook・壊すファイルを変えたら、関わるわざと壊す確認の通りの印も。`npm test` と同じテストを網羅率の計測つきで流す。2 回目からは十数秒）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
   1. 届く行なら、テストを足す。本物の Java と比べられるもの → `tests/cases/*.java`（出力・例外・変数の状態）か `tests/compile-errors/*.java`。比べられないもの（ハッシュ値の形・`Math.random()`・画面への見せ方）→ `tests/value-model.test.js` などに、決めた形をテストにする

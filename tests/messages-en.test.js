@@ -101,7 +101,7 @@ for (const f of readdirSync(join(ROOT, 'tests/cases')).filter(x => x.startsWith(
   test(`英語表示：${f} は JVM と同じ 1 行で、日本語が残らない`, () => {
     const stdinFile = join(ROOT, 'tests/cases', f.replace(/\.java$/, '.stdin'));
     const en = englishOf(readFileSync(join(ROOT, 'tests/cases', f), 'utf8'), existsSync(stdinFile) ? readFileSync(stdinFile, 'utf8') : '');
-    assert.match(en, /^Exception in thread "main" [\w.]+(: .*)? \(line \d+\)$/);
+    assert.match(en, /^Exception in thread "main" [\w.$]+(: .*)? \(line \d+\)$/);
     assert.ok(!JAPANESE.test(en), en);
   });
 }

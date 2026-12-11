@@ -83,7 +83,15 @@ export function callListMethod(list, name, args, ctx, argTypes = []) {
       if (a0 < 0 || a0 > list.length) throw new JavaError('IndexOutOfBoundsException', `Index: ${a0}, Size: ${list.length}`);
       list.splice(a0, 0, args[1]);
       return undefined;
-    case 'addAll': need(); list.push(...a0); return a0.length > 0;
+    case 'addAll': {
+      need();
+      if (args.length === 1) { list.push(...a0); return a0.length > 0; }
+      // addAll(位置, コレクション)：本物の ArrayList.rangeCheckForAdd と同じ文面
+      if (a0 < 0 || a0 > list.length) throw new JavaError('IndexOutOfBoundsException', `Index: ${a0}, Size: ${list.length}`);
+      const xs = [...args[1]];
+      list.splice(a0, 0, ...xs);
+      return xs.length > 0;
+    }
     case 'remove': {
       need();
       // remove(int) は位置で、remove(Object) は値で消す（引数の静的な型で決まる。型が分からなければ値の種類で）

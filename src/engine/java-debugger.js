@@ -90,8 +90,7 @@ export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = 
       // 英語表示：本物の JVM と同じ 1 行に、行番号を添える（ADR-006）
       registerEnglish(wrapped.message, `Exception in thread "main" ${throwableString(exc)}${err.loc ? ` (line ${err.loc.line})` : ''}`);
       wrapped.javaException = throwableString(exc);
-      // getClass().getName() と同じ名前（入れ子のクラスは Main$E）。使うのはライブラリだけ（ADR-017 決定 2）
-      wrapped.javaClass = exc.cls.qualifiedName.replace(/\.(?=[^.]*$)/, exc.cls.outer ? '$' : '.');
+      wrapped.javaClass = exc.cls.binaryName;   // getClass().getName() と同じ名前（入れ子のクラスは Main$E。ADR-017 決定 2）
       wrapped.javaMessage = throwableMessage(exc);   // getMessage()（ライブラリの英語の error.message。ADR-017 決定 3）
       wrapped.javaLoc = err.loc ?? null;
       err = wrapped;

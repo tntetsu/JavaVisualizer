@@ -21,6 +21,7 @@ export function srepr(v, depth = 0) {
   if (isLambda(v)) return '<lambda>';   // ラムダ式・メソッド参照の値（ADR-010）
   // ストリーム・Optional（ADR-011）
   if (v.__type__ === 'JStream') return '<stream>';
+  if (v.__type__ === 'JIterator') return '<Iterator>';   // 本物の内部のクラス（HashMap$KeyIterator など）はそろえない
   if (v.__type__ === 'JOptional') return v.present ? `${v.kind}[${srepr(v.value, depth + 1)}]` : `${v.kind}.empty`;   // Scanner など（TraceStates.java と同じく型名だけ）
   if (isStringBuilder(v)) return `StringBuilder(${quoteString(v.fields.value.s)})`;
   // マップ・集合・Map.Entry（ADR-009）。Map.of・Set.of は本物の順序が実行ごとに変わるので、文字列の順に並べる

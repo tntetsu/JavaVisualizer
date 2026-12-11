@@ -129,7 +129,7 @@ Java で足した `nodeType`（`VariableDeclaration`・`UpdateExpression`・`Thr
 
 ## 調べる中で見つけた、エンジンの抜け
 
-`library.md` の Known Limitations を作るために本物の Java と比べて見つけた。0.1.0 では Known Limitations に書き、直すかは田中さんに尋ねる（library-plan.md の 5 節）。
+`library.md` の Known Limitations を作るために本物の Java と比べて見つけた。0.1.0 では Known Limitations に書き、直すかは田中さんに尋ねる（library-plan.md の 5 節）。**2026-12-11 に 4 つとも直した（[ADR-018](ADR-018-engine-gaps.md)）。**
 
 - 捕まえられなかった例外が入れ子のクラスのとき、画面の文面のクラスの名前が `Main.E` になる（本物は `Main$E`）。`throwableString` が `qualifiedName` をそのまま使うため。ライブラリの `error.type` と英語の文面は `Main$E`
 - 入れ子のクラスから、外のクラスの static フィールドを名前だけで読む形（`static int c; static class P { int f() { return c; } }`）が、コンパイルエラー（`cannot find symbol`）になる（本物は動く）

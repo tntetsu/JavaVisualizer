@@ -14,7 +14,7 @@
  * 呼び出しの式に印（typeArgMap）を付ける。評価器はその印で、変数の型を実際の型で見せる。
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
-import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, isSubtypeName, lookupOrder } from './objects.js';
+import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
 import { substType, classTypeMap, erasureOf, selfType } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(ja, loc, javac);
@@ -61,7 +61,7 @@ function constIntValue(n) {
 const COLL_SUPER = {
   ArrayList: ['List', 'Collection'], List: ['Collection'], Collection: [],
   HashSet: ['Set', 'Collection'], LinkedHashSet: ['HashSet', 'Set', 'Collection'], TreeSet: ['Set', 'Collection'], Set: ['Collection'],
-  HashMap: ['Map'], LinkedHashMap: ['HashMap', 'Map'], TreeMap: ['Map'], Map: [], Entry: [],
+  HashMap: ['Map'], LinkedHashMap: ['HashMap', 'Map'], TreeMap: ['Map'], Map: [], Entry: [], Iterator: [],
 };
 const LIST_TYPES = new Set(['ArrayList', 'List']);
 const SET_TYPES = new Set(['HashSet', 'LinkedHashSet', 'TreeSet', 'Set', 'Collection']);
@@ -298,7 +298,7 @@ const SCANNER_METHODS = {
 
 /** java.util のクラス（import が要る） */
 const JAVA_UTIL = new Set(['Scanner', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
-  'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet']);
+  'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator']);
 
 /** java.util.stream のクラス（import が要る。ADR-011） */
 const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']);
@@ -774,6 +774,20 @@ export function check(ast, classes) {
     }
   }
 
+  /**
+   * new ArrayList<>(コレクション)・new HashMap<>(マップ) の <> を、代入先の型がないとき（メソッドの受け手・var）に、
+   * 引数の型から決める（本物の推論と同じ。new ArrayList<>(List.of(1, 2)).get(0) は Integer）。決めたら型を返す
+   */
+  function diamondFromArg(n, argTypes, isMap) {
+    if (!n.genericType?.endsWith('<>') || n.typeArgs?.length) return null;
+    const a = argTypes[0], ta = typeArgs(a ?? '');
+    if (!ta.length || !COLL_SUPER[baseType(a)] || /^(Entry|Iterator)$/.test(baseType(a)) || isMap !== MAP_TYPES.has(baseType(a))) return null;
+    const args = isMap ? ta : [ta[0]];
+    markType(n, 'elemType', args[0]);
+    markType(n, 'typeArgs', args);
+    return `${n.callee.name}<${args.join(',')}>`;
+  }
+
   /** final のローカル変数の名前（メソッドごとに作り直す） */
   let finals = new Set();
   /** ラムダ式がとらえた外側の変数（{ scope, name, loc }）。メソッドの最後に、実質的に final かを調べる（ADR-010） */
@@ -900,7 +914,8 @@ export function check(ast, classes) {
       cls = ot && classes.get(ot);
       if (!cls) return;
     }
-    const f = cls.fields.find(x => x.name === name) ?? findStaticField(cls, name)?.field;
+    const f = cls.fields.find(x => x.name === name)
+      ?? (target.type === 'Identifier' ? findStaticFieldInScope(cls, name, classes) : findStaticField(cls, name))?.field;
     if (f && f.final && f.init) {
       throw err(`final の${f.static ? ' static ' : ''}フィールド ${name} には、値を入れ直せません（定数です）`, target.loc,
         `cannot assign a value to ${f.static ? 'static final' : 'final'} variable ${name}`);
@@ -1138,8 +1153,15 @@ export function check(ast, classes) {
       if (ctx.isStatic) throw err(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, loc, `non-static variable ${name} cannot be referenced from a static context`);
       return inst.type;
     }
-    const sf = findStaticField(ctx.cls, name);
+    const sf = findStaticFieldInScope(ctx.cls, name, classes);
     if (sf) return sf.field.type;
+    // static の入れ子のクラスには外側のインスタンスがないので、外側のクラスのインスタンスのフィールドは使えない（本物と同じ文面）
+    for (let k = outerClassOf(ctx.cls, classes); k; k = outerClassOf(k, classes)) {
+      if (instanceFields(k).some(f => f.name === name)) {
+        throw err(`static の入れ子のクラスの中では、外側のクラス ${k.name} のインスタンスのフィールド ${name} は使えません`, loc,
+          `non-static variable ${name} cannot be referenced from a static context`);
+      }
+    }
     // Comparator は、implements で使う組み込みのインターフェースだが、Comparator.comparing(…) では static メソッドの持ち主
     if (classes.has(name) || (BUILTIN_CLASSES.has(name) && !BUILTIN_NAMES.has(name))) return `class:${name}`;
     if (BUILTIN_NAMES.has(name)) { needImport(name, loc); return `builtin:${name}`; }
@@ -1357,9 +1379,20 @@ export function check(ast, classes) {
         return 'boolean';
       case 'clear': return 'void';
       case 'toString': return 'String';
+      case 'iterator': return `Iterator<${E}>`;
       case 'first': case 'last': if (baseType(ot) === 'TreeSet') return E; break;
     }
     throw err(`${baseType(ot)} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+  }
+
+  /** Iterator のメソッドの戻り値の型 */
+  function iteratorCallType(name, ot, loc) {
+    switch (name) {
+      case 'hasNext': return 'boolean';
+      case 'next': return typeArgs(ot)[0] ?? 'Object';
+      case 'remove': return 'void';
+    }
+    throw err(`Iterator に ${name}(…) はありません（使えるのは hasNext()・next()・remove() です）`, loc, 'cannot find symbol');
   }
 
   /** Map.Entry のメソッドの戻り値の型（ADR-009） */
@@ -1394,9 +1427,11 @@ export function check(ast, classes) {
     };
     switch (name) {
       case 'size': case 'indexOf': case 'lastIndexOf': case 'hashCode': return 'int';
-      case 'isEmpty': case 'contains': case 'equals': case 'addAll': return 'boolean';
+      case 'isEmpty': case 'contains': case 'equals': return 'boolean';
+      case 'addAll': if (argTypes.length === 2) indexArg(0); return 'boolean';   // addAll(コレクション)・addAll(位置, コレクション)
       case 'clear': case 'sort': return 'void';
       case 'toString': return 'String';
+      case 'iterator': return `Iterator<${E}>`;
       case 'get': indexArg(0); return E;
       case 'set': indexArg(0); elemArg(1); return E;
       case 'add':
@@ -1459,7 +1494,13 @@ export function check(ast, classes) {
       for (const t of m.throws ?? []) requireHandled(t, n.loc, ctx);
       return inferFromLambdas(n, im, fnTargets) ?? im.returnType;
     };
-    if (c.type === 'Identifier') { markType(n, 'recvType', ctx.cls.name); return userCall(ctx.cls, c.name, { fromStatic: ctx.isStatic, recv: selfType(ctx.cls.name, ctx.cls.typeParams) }); }
+    if (c.type === 'Identifier') {
+      // 自分のクラスになければ、外側のクラスのメソッド（static の入れ子のクラスには外側のインスタンスがないので、static のものだけ）
+      const owner = methodOwnerInScope(ctx.cls, c.name, classes) ?? ctx.cls;
+      const fromOuter = owner !== ctx.cls;
+      markType(n, 'recvType', owner.name);
+      return userCall(owner, c.name, { fromStatic: ctx.isStatic || fromOuter, recv: selfType(owner.name, owner.typeParams) });
+    }
     const name = c.property.name;
     if (c.object.type === 'Super') return ctx.cls.superClass?.builtin ? null : userCall(ctx.cls.superClass, name);
     const ot = pre ? pre.ot : expr(c.object, locals, ctx);
@@ -1471,7 +1512,13 @@ export function check(ast, classes) {
       if ((b === 'Collections' && /^(sort|max|min)$/.test(name)) || (b === 'Arrays' && name === 'sort')) {
         const a0 = argTypes[0];
         const E = !a0 ? null : b === 'Arrays' ? (isArrayType(a0) ? elemTypeOf(a0) : null) : typeArgs(a0)[0] ?? null;
-        if (argTypes.length === 2) fnTargets[1] = E ? `Comparator<${E}>` : 'Comparator';
+        // 比べ方は最後の引数（Arrays.sort(配列, 始め, 終わり, 比べ方) も）
+        if (argTypes.length === 2 || (b === 'Arrays' && argTypes.length === 4)) fnTargets[argTypes.length - 1] = E ? `Comparator<${E}>` : 'Comparator';
+      }
+      // Arrays.sort は 1〜4 個、fill は 2 個か 4 個の引数（ほかの数は当てはまる形がない）
+      if (b === 'Arrays' && ((name === 'sort' && (argTypes.length < 1 || argTypes.length > 4)) || (name === 'fill' && argTypes.length !== 2 && argTypes.length !== 4))) {
+        throw err(`Arrays.${name}(…) に渡す引数の数が合いません（${name === 'sort' ? '(配列)・(配列, 始め, 終わり) など' : '(配列, 値)・(配列, 始め, 終わり, 値)'}）`, n.loc,
+          `no suitable method found for ${name}(${argTypes.join(',')})`);
       }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
@@ -1519,6 +1566,7 @@ export function check(ast, classes) {
       throw err(`${fb} に ${name}(…) はありません（${fb} の値で呼べるのは ${fd.name}(…) です）`, c.loc, 'cannot find symbol');
     }
     if (baseType(ot) === 'Entry') return entryCallType(name, ot, argTypes, c.loc);
+    if (baseType(ot) === 'Iterator' && !classes.has('Iterator')) return iteratorCallType(name, ot, c.loc);
     if (ot === 'StringBuilder') {
       if (!(name in SB_METHODS)) throw err(`StringBuilder に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
       return SB_METHODS[name];
@@ -1751,7 +1799,7 @@ export function check(ast, classes) {
         if (name === 'ArrayList' && !classes.has(name)) {
           const e = typeArgs(n.genericType ?? '')[0];
           if (e) markType(n, 'elemType', e);
-          return n.genericType ?? 'ArrayList';
+          return diamondFromArg(n, argTypes, false) ?? n.genericType ?? 'ArrayList';
         }
         if (name === 'StringBuilder' && !classes.has(name)) return 'StringBuilder';
         // HashMap・HashSet など（ADR-009）。型引数（<> は代入先から決めた印）を、評価器が表示（HashMap<String, Integer>）に使う
@@ -1765,7 +1813,7 @@ export function check(ast, classes) {
           // new TreeMap<>(比べ方)・new TreeSet<>((a, b) -> b - a)（ADR-010）
           const K = ta[0] ?? n.typeArgs?.[0] ?? null;
           checkFnArgs([K ? `Comparator<${K}>` : 'Comparator']);
-          return n.genericType ?? name;
+          return diamondFromArg(n, argTypes, MAP_TYPES.has(name)) ?? n.genericType ?? name;
         }
         const cls = classes.get(name);
         if (cls?.kind === 'enum') throw err(`enum の ${name} は new で作れません（定数を使います）`, n.loc, 'enum classes may not be instantiated');

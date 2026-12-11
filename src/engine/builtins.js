@@ -86,7 +86,7 @@ function boxedName(v) {
   if (isString(v)) return 'java.lang.String';
   // printf("%d", オブジェクト) の例外の文面（本物の getClass().getName()：Main$Point・[I・java.util.ArrayList）
   if (isArray(v)) return arrayName(v.__jelem);
-  if (v && v.__type__ === 'JObject') return v.cls.pkg ? `${v.cls.pkg}.${v.cls.name}` : v.cls.outer ? `${v.cls.outer}$${v.cls.name}` : v.cls.name;
+  if (v && v.__type__ === 'JObject') return v.cls.binaryName;
   if (Array.isArray(v) && v.__jlist === 'ArrayList') return 'java.util.ArrayList';
   if (v && v.__type__ === 'JMap') return `java.util.${v.kind}`;
   if (Array.isArray(v) && v.__jset) return `java.util.${v.__jset}`;
@@ -442,23 +442,41 @@ export function createBuiltins() {
     })],
     ['Arrays', new JBuiltin('Arrays', {
       toString: ([a], ctx) => S(a === null ? 'null' : `[${a.map(x => ctx.str(x)).join(', ')}]`),
-      sort: ([a, c], ctx) => {
-        if (c !== undefined && c !== null) {
-          // Arrays.sort(配列, 比べ方)：安定なソート（ADR-010）
-          const sorted = a.map((x, i) => [x, i]).sort((p, q) => sign(ctx.call(c, [p[0], q[0]], 'compare')) || p[1] - q[1]);
-          sorted.forEach(([x], i) => { a[i] = x; });
-          return undefined;
-        }
-        const cmp = (x, y) => (isString(x) ? (x.s < y.s ? -1 : x.s > y.s ? 1 : 0) : num(x) - num(y));
-        const sorted = [...a].sort(cmp);
-        sorted.forEach((x, i) => { a[i] = x; });
+      // Arrays.sort(配列)・(配列, 比べ方)・(配列, 始め, 終わり)・(配列, 始め, 終わり, 比べ方)。終わりは含まない
+      sort: (args, ctx) => {
+        const [a] = args;
+        const ranged = args.length >= 3;
+        const [from, to] = ranged ? arrayRange(a, args[1], args[2]) : [0, a.length];
+        const c = ranged ? args[3] : args[1];
+        const part = a.slice(from, to);
+        // 比べ方があれば安定なソート（ADR-010）
+        const sorted = c !== undefined && c !== null
+          ? part.map((x, i) => [x, i]).sort((p, q) => sign(ctx.call(c, [p[0], q[0]], 'compare')) || p[1] - q[1]).map(([x]) => x)
+          : part.sort((x, y) => (isString(x) ? (x.s < y.s ? -1 : x.s > y.s ? 1 : 0) : num(x) - num(y)));
+        sorted.forEach((x, i) => { a[from + i] = x; });
         return undefined;
       },
-      fill: ([a, v]) => { a.fill(v); return undefined; },
+      // Arrays.fill(配列, 値)・(配列, 始め, 終わり, 値)
+      fill: (args) => {
+        const [a] = args;
+        if (args.length >= 4) a.fill(args[3], ...arrayRange(a, args[1], args[2]));
+        else a.fill(args[1]);
+        return undefined;
+      },
     }, 'java.util')],
   ]);
 }
 
+
+/** Arrays.sort・fill の範囲（始め・終わり）を調べる。本物の Arrays.rangeCheck と同じ例外と文面 */
+function arrayRange(a, fromV, toV) {
+  const from = num(fromV);
+  const to = num(toV);
+  if (from > to) throw new JavaError('IllegalArgumentException', `fromIndex(${from}) > toIndex(${to})`);
+  if (from < 0) throw new JavaError('ArrayIndexOutOfBoundsException', `Array index out of range: ${from}`);
+  if (to > a.length) throw new JavaError('ArrayIndexOutOfBoundsException', `Array index out of range: ${to}`);
+  return [from, to];
+}
 
 /** 比べた結果（int・long）を JS の数に */
 const sign = (r) => (typeof r === 'bigint' ? Number(r) : num(r));

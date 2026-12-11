@@ -167,6 +167,7 @@ public class TraceStates {
             // ラッパー型（Integer など）は中の値、リスト（ArrayList・List.of）は [要素, …]、StringBuilder は StringBuilder("…")
             if (t.name().contains("$$Lambda")) return "<lambda>";   // ラムダ式・メソッド参照の値（ADR-010）
             if (t.name().startsWith("java.util.stream.")) return "<stream>";   // ストリーム（ADR-011）
+            if (!t.name().equals("java.util.Scanner") && t instanceof ClassType ct && ct.allInterfaces().stream().anyMatch(i -> i.name().equals("java.util.Iterator"))) return "<Iterator>";   // list.iterator() など
             String jdk = jdkRepr(o, t, depth);
             if (jdk != null) return jdk;
             // そのほかの JDK のクラスのオブジェクト（Scanner など）は、内部の状態を書かずに型名だけにする

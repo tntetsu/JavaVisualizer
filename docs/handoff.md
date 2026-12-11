@@ -2,27 +2,29 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-11。ADR-017 インタープリター単体（java-interpreter 0.1.0）の実装。前は ADR-017 の採用 `7e78e7f`）
+## 0. 最新（2026-12-11。ADR-018 エンジンの抜けを直す（コミット済み・push はまだ）。前は ADR-017 の実装 `02fda95`・Release・公開）
 
 ### 今の状態
 
-- **ADR-017 の実装＝ コミット済み・push していない**（田中さん「実装を進めてください」）。PyVisualizer の写し：`src/lib/`（`java-interpreter.js`・`to-json.js`・`version.js` 0.1.0）、`scripts/build-lib.mjs`・`lib-releases.mjs`・`compare-lib-release.mjs`・`lib/unreleased.mjs`、`scripts/run.mjs` を表の層の上に書き直し（既定は英語。`tests/debugger.test.js` は `--lang ja` を渡す）、`lib/example.html`、`tests/library.test.js`（34 件通過。ブラウザも）、`docs/library.md`・`library.en.md`、build.mjs・deploy.yml（公開のときだけ Release の版に置き換える）・doctor・.gitignore（`dist/`）・直下の一覧・わざと壊す確認（mutation）12 通り、README（日英）・sources-of-truth・CLAUDE.md・harness README・development-plan の行
-  - エンジンの変更は欄だけ：`JavaSyntaxError.english`、例外の `javaMessage`・`javaLoc`、`javaClass` を `Main$E` の形に（使うのはライブラリだけ）、`runJava` が `runtime` を返す、`rt.bctx.write` が `rt.recorder` を見る
-  - 実装で ADR-017 を変えた（本文に書いた）：`result` を渡してもハッシュの数は `?`（トレースの値は複製）、`types` はイベントに `env` の名前だけ、ラムダは `name`・ストリームは `class`
-  - 英語の文面は、エラーになる 122 件で画面の英語と同じ（入れ子の例外の名前を除く）
-  - `test:dom`：31 本・2201 件すべて同じ（画面は変わらない）。`mutation:check`：62 通りすべて検出。`coverage:check`：古い登録 9 件を外し、`internal-error` の 2 行のうち 1 行はテストを足し（`Arrays.sort(a, 0, 1)`）、1 行は理由を登録した。流し直して通過（行 99.3%・関わる 12 通りを検出）。ライブラリのテスト 36 件
-- **エンジンの抜けを 4 つ見つけた（Known Limitations に書いた。直すかは田中さんに尋ねる）**：入れ子の例外の名前が画面で `Main.E`（本物は `Main$E`）／入れ子のクラスから外の static フィールドを名前だけで読むとコンパイルエラー／`Arrays.sort(a, from, to)` が internal-error／`Set.iterator()` がない
+- **ADR-017（java-interpreter 0.1.0）は済み**：実装 `02fda95`・push 済み・CI run 48762188517 成功。Release `java-interpreter-v0.1.0`（`02fda95` から）。**公開 run 48768732522 成功**（build・deploy とも）。https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.0.js・`lib/java-interpreter.js`・`lib/example.html` が 200 で開けることを確かめた
+- **ADR-018 エンジンの抜けを直す＝ コミット済み・push はまだ（田中さんの確認待ち）**（田中さん「エンジンの抜け 4 つを直してください」）
+  - 4 つ：入れ子のクラスの名前を `Main$E` に（`JClass.binaryName`。例外の文面・`toString()` の既定・printf）／入れ子のクラスから外の static のフィールド・メソッドを名前だけで（`objects.js` の `findStaticFieldInScope`・`methodOwnerInScope`。外のインスタンスのものは javac と同じコンパイルエラー）／`Arrays.sort`・`fill` の範囲の形（`builtins.js` の `arrayRange`）／`iterator()`（新しい `src/engine/iterators.js`。画面は `Iterator` の 1 語、状態の比較は両側 `<Iterator>`、JSON は `{type:'iterator'}`）
+  - 途中で見つけて直した 4 つ：`list.addAll(位置, …)`（internal-error だった）・`Arrays.fill`／`sort` の引数の数の検査・`to` などモジュールの語を名前に（`parse.js` の `maskModuleWords`）・代入先のない `<>` を引数の型から推論（`check.js` の `diamondFromArg`）
+  - テスト：`tests/cases/` に 7 本・`tests/compile-errors/` に 3 本（どれも本物と同じ）、`tests/adr-examples.test.js` に ADR-018 例 1〜4（直す前の HEAD で 4 つとも失敗することを確かめた）。`messages-en.test.js` の正規表現に `$` を許した。`library.test.js` の internal-error のテストは起こす形がなくなったので外し、その行を `coverage-allowlist.json` に理由つきで登録
+  - 文書：ADR-018 を書き、写し 6 つの印を ADR-018 に上げた（README（日英）に `Iterator`、マニュアル（日英）の「まだ使えないもの」から `Iterator` を外した、計画の Phase 6 の行と 2026-12-11 の段落、CLAUDE.md の「Java で分かったこと」3 行）。`library.md`・`en` の Known Limitations から 4 行を外し、値の JSON に `Iterator` の行を足した。ADR-017 の抜けの節に「直した」と書いた
+  - 文書・ライブラリ・例・英語・ハーネスのテスト 250 件は通過。全テスト（`npm test`）は直す途中で流し、そのあと直した所は個別に通した
+  - 3 つの確認：test:dom は 31 本・2201 件すべて同じ（画面は変わらない）。わざと壊す確認（mutation）は 33 通りすべて検出。coverage:check は理由のない行が 2 行出たので、`iterators.js` の届かない `return undefined;` を消し、`tests/compile-errors/iterator_unknown_method.java`（`it.reset()`。本物と同じ 8 行目の cannot find symbol）を足した。古い登録の `values.js` の `return typeof v;` を外した（internal-error の 2 行は、テストから届かないので数え方のぶれと見て残した）。coverage:check の流し直しは通過（行 99.3%・48 行すべて理由つき）。test:dom の流し直しも 31 本・2201 件すべて同じ。コミットした（番号は git log の先頭。push はしていない）
 
 ### 次にやること
 
-0. push・Release `java-interpreter-v0.1.0`（`node scripts/build-lib.mjs --release` で作り、`gh release create`）・公開（Pages の `lib/` が Release の版になる）は、そのたびに田中さんの確認を取る
-1. エンジンの抜け 4 つを直すかを田中さんに尋ねる。PyVisualizer の multilang-plan.md の 8 節への書き足し（ADR-017 の「あとでやること」）も許可を取ってから
-2. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
+1. push（田中さんの確認を取ってから。`git push origin <コミット>:main`）（ADR-018 の文書とエンジン・テストを 1 つか 2 つのコミットに）。push は田中さんの確認を取る
+2. ライブラリの次の版 0.1.1（トレースの中身が変わるので PATCH）：`src/lib/version.js`・`library.md` の変更の記録・`compare-lib-release.mjs` で違いを見る → Release・公開は、それぞれ田中さんの確認を取る
+3. PyVisualizer の multilang-plan.md の 8 節への書き足し（ADR-017 の「あとでやること」）は許可を取ってから
+4. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること
 
-- push・タグの push・公開（ワークフローの手動の実行）は、その回ごとに利用者の確認を取る
+- push・タグの push・公開（ワークフローの手動の実行）・Release の作成は、その回ごとに利用者の確認を取る
 - 説明では `mutation:check` を「わざと壊す確認（mutation）」と両方書く
 - ハーネスは学期中は CppVisualizer の写し。共有の置き場は学期後に agentic-coding-notes に作る（台帳 XR-009）
 - 共有のリポジトリ（agentic-coding-notes・作業ブランチ）でのコミットは、自分が変えたファイルを名指しして `git add` する
-

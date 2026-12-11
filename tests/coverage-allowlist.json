@@ -178,10 +178,6 @@
       "why": "数でない値を数にする受け皿（画面の色分け用）。数の値にしか使わない（守りの行）"
     },
     {
-      "code": "return typeof v;",
-      "why": "実行時の型の名前の受け皿（守りの行）"
-    },
-    {
       "code": "return v;",
       "why": "int への変換の受け皿。数でない値は静的な検査が先に止める（守りの行）"
     },
@@ -221,6 +217,10 @@
     {
       "code": "return result('internal-error', [], [], { type: null, message: String(e?.message ?? e), line: null, column: null });",
       "why": "構文の読み取り・静的な検査の途中で、エンジン自体が誤った（JS の TypeError などを投げた）とき。Java の誤りはすべて JavaSyntaxError・JavaCompileError になるので、今わかっている形はない（見つけたら直すか、docs/library.md の Known Limitations に書く）"
+    },
+    {
+      "code": "return result('internal-error', trace, logs, { type: null, message: e.message, line: null, column: null }, e.runtime);",
+      "why": "実行の途中で、エンジン自体が誤った（静的な検査は通したが、評価器に形がない）とき。前は Arrays.sort(配列, 始め, 終わり) と list.addAll(位置, コレクション) で起きたが、2026-12-11 に直したので、今わかっている形はない（見つけたら直すか、docs/library.md の Known Limitations に書く）"
     }
   ]
 }

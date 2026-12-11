@@ -35,6 +35,8 @@ export class JClass {
   }
   /** 例外のメッセージなどに使う名前（java.lang.ArithmeticException・Main.Color） */
   get qualifiedName() { return this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer}.${this.name}` : this.name; }
+  /** getClass().getName() と同じ名前（入れ子の型は Main$E。例外の toString()・Object.toString() が使う） */
+  get binaryName() { return this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer.replace(/\./g, '$')}$${this.name}` : this.name; }
   toString() { return `class ${this.name}`; }
 }
 
@@ -90,6 +92,29 @@ export function findStaticField(cls, name) {
     const f = k.fields.find(x => x.static && x.name === name);
     if (f) return { cls: k, field: f };
   }
+  return null;
+}
+
+/** 入れ子の型の、外側の型（classes は単純な名前 → JClass。トップレベルなら null） */
+export function outerClassOf(cls, classes) {
+  return cls.outer ? classes.get(cls.outer.split('.').pop()) ?? null : null;
+}
+
+/**
+ * 名前だけで書いた static フィールド（count）を探す：自分のクラスの階層、なければ外側のクラスへ（本物と同じ。
+ * 入れ子のクラスから外側のクラスの static フィールドを名前だけで読める）。クラスの名前を書いた形（P.count）は findStaticField
+ */
+export function findStaticFieldInScope(cls, name, classes) {
+  for (let k = cls; k; k = outerClassOf(k, classes)) {
+    const f = findStaticField(k, name);
+    if (f) return f;
+  }
+  return null;
+}
+
+/** 名前だけで呼んだメソッド（f(…)）を持つクラス：自分のクラスの階層、なければ外側のクラス */
+export function methodOwnerInScope(cls, name, classes) {
+  for (let k = cls; k; k = outerClassOf(k, classes)) if (findMethods(k, name).length) return k;
   return null;
 }
 
@@ -189,7 +214,7 @@ export function throwableMessage(exc) {
 /** Java が例外の toString() で書く形（java.lang.ArithmeticException: / by zero） */
 export function throwableString(exc) {
   const msg = throwableMessage(exc);
-  return msg === null ? exc.cls.qualifiedName : `${exc.cls.qualifiedName}: ${msg}`;
+  return msg === null ? exc.cls.binaryName : `${exc.cls.binaryName}: ${msg}`;
 }
 
 /** Java の例外を JS の例外として投げるための入れ物 */

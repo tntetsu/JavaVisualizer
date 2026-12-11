@@ -253,6 +253,7 @@ Trace values stay in the engine's internal representation, which is not promised
 | Exceptions | `{"type": "exception", "class": "java.lang.ArithmeticException", "message": "/ by zero", "attrs": {...}}` |
 | Lambdas and method references | `{"type": "lambda", "name": "(p, q) -> p - q"}` (`name` is the page's label and may change between versions) |
 | Streams | `{"type": "stream", "class": "IntStream"}` (the contents are lazy and not written) |
+| `Iterator` | `{"type": "iterator", "class": "Iterator"}` (how far it has gone is not written) |
 | `Collectors.toList()` and so on | `{"type": "collector", "kind": "toList"}` |
 
 Where the same object is referenced from two places (including cycles), the first place gets `"id": n` and later ones are written `{"type": "ref", "id": n}`. **`String` works the same way**: a `String` that is the same by `==` becomes a `ref`, while a `String` that is only `equals` (`new String("hi")`) is written as a separate object, so the difference between `==` and `equals` can be read from the JSON. String literals are shared as in real Java, so the same literal becomes a `ref`. `enum` constants and boxed values never get an id. In `traceToJSON` the numbers are consistent within one event (identity across events is not written).
@@ -277,8 +278,6 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
 | try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError (not supported) |
-| A nested class reading a static field of the outer class by its simple name (`Main.c` works) | `static int c = 5; static class P { int f() { return c; } }` | CompileError (cannot find symbol) |
-| `iterator()` of a `Set` | `java.util.Set<Integer> s = new java.util.HashSet<>(); s.iterator();` | CompileError (cannot find symbol) |
 | `ArrayDeque`, `LinkedList`, `PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError (cannot find symbol) |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError (cannot find symbol) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
@@ -290,8 +289,6 @@ Also missing: multiple files, resolving `package`, reflection, and class literal
 
 Differences from real Java:
 
-- When an uncaught exception is a nested class (`static class E extends RuntimeException`), the class name in the page and in the `'ja'` message is `Main.E` (real Java says `Main$E`; `error.type` and the English message say `Main$E`)
-- `Arrays.sort(array, from, to)` (the range form) is an engine error (`internal-error`)
 - `==` on boxed values: when two variables point to the same box (`Integer y = x; x == y`), the result is `false` if the value is outside -128 to 127 (real Java gives `true`. [ADR-007](adr/ADR-007-collections-and-wrappers.md))
 - The hash numbers in `Object.toString()` and in printed arrays differ from real Java (also in `println` during the run; `repr` shows `?`)
 

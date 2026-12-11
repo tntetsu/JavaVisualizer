@@ -22,7 +22,7 @@ import {
   coerce, defaultValue, isPrimitiveType, isArrayType, elemTypeOf, javaStr, typeName,
 } from './values.js';
 import {
-  JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField,
+  JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
 } from './objects.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner } from './builtins.js';
@@ -38,6 +38,7 @@ import { nativeLambda, createFunctionBuiltins, functionalDefault } from './lambd
 import {
   isStream, isOptional, isCollector, streamOf, callStreamMethod, callOptionalMethod, createStreamBuiltins, arraysStream, optionalString,
 } from './streams.js';
+import { isIterator, makeIterator, callIteratorMethod } from './iterators.js';
 // 駆動役と書き込みの追跡は共通コアのもの（JSInterpreter の ADR-019。台帳 XR-030。前はこのリポジトリに写しを持っていた）
 import { drive, TrackingRecorder, TrackedMap, noteHeapWrite } from 'js-interpreter/core';
 
@@ -120,7 +121,7 @@ function describeNull(node, env, rt) {
       if (localScope(name, env)) return { text: name, quoted: true };
       const ctx = ctxOf(env);
       if (ctx.cls && hasInstanceField(ctx.cls, name)) return { text: `this.${name}`, quoted: true };
-      const sf = ctx.cls && findStaticField(ctx.cls, name);
+      const sf = ctx.cls && findStaticFieldInScope(ctx.cls, name, rt.classes);
       if (sf) return { text: `${sf.cls.name}.${name}`, quoted: true };
       return null;
     }
@@ -364,6 +365,8 @@ export function stringOf(v, rt) {
     if (isOptional(o)) return optionalString(o, rt.bctx);
     // ストリーム（本物は java.util.stream.ReferencePipeline$Head@…）
     if (isStream(o)) return `java.util.stream.${o.kind === 'Stream' ? 'ReferencePipeline' : o.kind.replace('Stream', 'Pipeline')}$Head@${identityHash(o, rt).toString(16)}`;
+    // イテレーター（本物は java.util.ArrayList$Itr@… など。名前はクラスごとに違うので、インターフェースの名前で書く）
+    if (isIterator(o)) return `java.util.Iterator@${identityHash(o, rt).toString(16)}`;
     // ラムダ式の値（本物は Main$$Lambda/0x…@1b6d3586。数は本物と違う。ADR-010）
     if (isLambda(o)) return `${o.__fn.ctx?.cls?.name ?? 'java.util.Comparator'}$$Lambda@${identityHash(o, rt).toString(16)}`;
     if (isStringBuilder(o)) return o.fields.value.s;
@@ -377,7 +380,7 @@ export function stringOf(v, rt) {
       }
       if (isThrowable(o)) return throwableString(o);
       if (isEnumConstant(o)) return o.__enum.name;
-      return `${o.cls.qualifiedName.replace(/\.(?=[^.]*$)/, o.cls.outer ? '$' : '.')}@${identityHash(o, rt).toString(16)}`;
+      return `${o.cls.binaryName}@${identityHash(o, rt).toString(16)}`;
     }
     if (isArray(o)) return `${arrayDescriptor(o.__jelem)}@${identityHash(o, rt).toString(16)}`;
     if (isClass(o)) return `class ${o.name}`;
@@ -503,7 +506,7 @@ function lookupName(name, env, rt, loc) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, loc, `non-static variable ${name} cannot be referenced from a static context`);
       return ctx.thisObj.fields[name];
     }
-    const sf = findStaticField(ctx.cls, name);
+    const sf = findStaticFieldInScope(ctx.cls, name, rt.classes);
     if (sf) { ensureInit(sf.cls, rt); return rt.global.bindings.get(staticKey(sf.cls, name)); }
   }
   if (rt.classes.has(name)) return rt.classes.get(name);
@@ -535,7 +538,7 @@ function* lvalue(node, env, rt, d, callDepth) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, node.loc, `non-static variable ${name} cannot be referenced from a static context`);
       return fieldLvalue(ctx.thisObj, name);
     }
-    const sf = ctx.cls && findStaticField(ctx.cls, name);
+    const sf = ctx.cls && findStaticFieldInScope(ctx.cls, name, rt.classes);
     if (sf) return staticLvalue(sf, rt);
     throw compileError(`「${name}」という変数は宣言されていません`, node.loc, 'cannot find symbol');
   }
@@ -1157,7 +1160,7 @@ function isTypeName(node, env, rt) {
   const name = node.name;
   if (localScope(name, env)) return false;
   const ctx = ctxOf(env);
-  if (ctx.cls && (hasInstanceField(ctx.cls, name) || findStaticField(ctx.cls, name))) return false;
+  if (ctx.cls && (hasInstanceField(ctx.cls, name) || findStaticFieldInScope(ctx.cls, name, rt.classes))) return false;
   return rt.classes.has(name) || rt.builtins.has(name) || BUILTIN_CLASSES.has(name);
 }
 
@@ -1559,7 +1562,9 @@ function* evalCall(node, env, rt, d, callDepth) {
 
   // f(…)：同じクラス（と上のクラス）のメソッド
   if (callee.type === 'Identifier') {
-    const cands = ctx.cls ? findMethods(ctx.cls, callee.name) : [];
+    // 自分のクラスになければ、外側のクラスのメソッド（静的な検査が static のものだけを通す）
+    const owner = ctx.cls && (methodOwnerInScope(ctx.cls, callee.name, rt.classes) ?? ctx.cls);
+    const cands = owner ? findMethods(owner, callee.name) : [];
     if (!cands.length) throw compileError(`メソッド ${callee.name} が見つかりません`, callee.loc, 'cannot find symbol');
     recordCallee(() => methodValue(rt, cands));
     const args = yield* evArgs();
@@ -1687,6 +1692,8 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   let r;
   try {
     if ((isList(obj) || isSet(obj)) && name === 'stream') r = streamOf(obj);   // ADR-011
+    else if ((isList(obj) || isSet(obj)) && name === 'iterator') r = makeIterator(obj);
+    else if (isIterator(obj)) r = callIteratorMethod(obj, name, args, rt.bctx);
     else if (isStream(obj)) r = callStreamMethod(obj, name, args, rt.bctx);
     else if (isOptional(obj)) r = callOptionalMethod(obj, name, args, rt.bctx);
     else if (isList(obj)) r = callListMethod(obj, name, args, rt.bctx, node.argTypes);
@@ -1710,7 +1717,7 @@ const PURE_CLASSES = new Set(['Math', 'Integer', 'Long', 'Double', 'Character', 
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
 const READ_ONLY = new Set(['get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
   'lastIndexOf', 'equals', 'hashCode', 'toString', 'length', 'charAt', 'stream', 'getKey', 'getValue', 'first', 'last',
-  'firstKey', 'lastKey', 'keySet', 'values', 'entrySet', 'subList', 'substring', 'compareTo']);
+  'firstKey', 'lastKey', 'keySet', 'values', 'entrySet', 'subList', 'substring', 'compareTo', 'iterator']);
 
 /**
  * 組み込みのメソッドの呼び出しが、見えている物の中身を書き換えうるか（ADR-014）。迷うものは「書き換えうる」にする
@@ -1722,6 +1729,7 @@ function mayWrite(obj, name) {
   if (isString(obj)) return false;
   if (isBuiltin(obj)) return !PURE_CLASSES.has(obj.name);   // Arrays・Collections・System.out・Scanner など
   if (isList(obj) || isMap(obj) || isSet(obj) || isEntry(obj) || isStringBuilder(obj)) return !READ_ONLY.has(name);
+  if (isIterator(obj)) return name === 'remove';   // remove() は元のコレクションを書き換える（hasNext・next は見えない進み具合だけ）
   return false;   // 自作のクラス・ラムダ式（本体の中で知らせる）・ストリーム・Optional・配列の clone
 }
 

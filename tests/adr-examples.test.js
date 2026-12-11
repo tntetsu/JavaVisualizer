@@ -508,3 +508,80 @@ test('ADR-016 例 2：止まらない再帰は、1 段の処理が多い形で�
     assert.match(err.message, /java\.lang\.StackOverflowError/);
   }
 });
+
+// ── ADR-018：ライブラリの準備で見つけたエンジンの抜けを直す ──
+
+test('ADR-018 例 1：捕まえられなかった入れ子の例外の名前は、本物と同じ Main$BankException（日本語・英語）', async () => {
+  const { localizeJavaError } = await import('../src/lang/java.js');
+  const src = [
+    'public class Main {',
+    '    static class BankException extends RuntimeException {',
+    '        BankException(String m) { super(m); }',
+    '    }',
+    '    public static void main(String[] args) {',
+    '        throw new BankException("not enough money");',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  let e;
+  try { new JavaDebugger(src); } catch (x) { e = x; }
+  assert.equal(localizeJavaError(e.message, 'en'), 'Exception in thread "main" Main$BankException: not enough money (line 6)');
+  assert.match(e.message, /Main\$BankException/);
+  assert.doesNotMatch(e.message, /Main\.BankException/);
+});
+
+test('ADR-018 例 2：入れ子のクラスの中から、外側のクラスの static のフィールド・メソッドを名前だけで使える（インスタンスのフィールドはコンパイルエラー）', () => {
+  const src = [
+    'public class Main {',
+    '    static int count = 5;',
+    '    static int twice(int x) { return x * 2; }',
+    '    static class Counter {',
+    '        int next() { count++; return twice(count); }',
+    '    }',
+    '    public static void main(String[] args) {',
+    '        System.out.println(new Counter().next());',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  assert.deepEqual(output(src), ['12']);
+  const bad = src.replace('    static int count = 5;\n', '    static int count = 5;\n    int size;\n').replace('count++; return', 'size++; return');
+  assert.equal(compileError(bad).javac, 'non-static variable size cannot be referenced from a static context');
+});
+
+test('ADR-018 例 3：Iterator で集合をたどって remove できる。変数のビューで it は Iterator の 1 語', () => {
+  const src = [
+    'import java.util.*;',
+    '',
+    'public class Main {',
+    '    public static void main(String[] args) {',
+    '        Set<Integer> set = new HashSet<>(List.of(5, 2, 8, 1, 4));',
+    '        Iterator<Integer> it = set.iterator();',
+    '        while (it.hasNext()) {',
+    '            int x = it.next();',
+    '            if (x % 2 == 0) it.remove();',
+    '        }',
+    '        System.out.println(set);',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  const dbg = new JavaDebugger(src);
+  assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), ['[1, 5]']);
+  const it = dbg.trace.findLast(e => e.frameEnvs.at(-1)?.it).frameEnvs.at(-1).it;
+  assert.equal(javaValueModel.kind(it), 'string');
+  assert.equal(javaValueModel.literal(it), 'Iterator');
+});
+
+test('ADR-018 例 4：Arrays.sort の範囲の形・addAll(位置, …)・to という名前・<> を引数から決める形が動く', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        int[] a = {5, 4, 3, 2, 1};',
+    '        Arrays.sort(a, 1, 4);',
+    '        List<Integer> l = new ArrayList<>(List.of(1, 2));',
+    '        l.addAll(1, List.of(7, 8));',
+    '        int to = new ArrayList<>(List.of(10, 20)).get(0) + 1;',
+    '        System.out.println(Arrays.toString(a) + " " + l + " " + to);',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['[5, 2, 3, 4, 1] [1, 7, 8, 2] 11']);
+});

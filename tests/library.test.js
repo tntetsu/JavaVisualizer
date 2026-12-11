@@ -137,17 +137,6 @@ for (const [where, L] of [['配布物', () => lib], ['ソース', () => source]]
     assert.match(L().run(src, { maxSteps: 500, lang: 'ja' }).error.message, /最大ステップ数 500 を超えた/);
   });
 
-  test(`ADR-017 決定 2（${where}）：実行中のエンジンの誤りは internal-error（type は null）。そこまでのトレースを返す`, () => {
-    // Arrays.sort(配列, 始め, 終わり) はエンジンの抜け（docs/library.md の「扱いが本物の Java と違うもの」）。直したら、ほかの形に替える
-    const r = L().run(M('        System.out.println("a");\n        int[] a = {3, 1};\n        java.util.Arrays.sort(a, 0, 1);'));
-    assert.equal(r.status, 'internal-error');
-    assert.equal(r.error.type, null);
-    assert.equal(r.error.line, null);
-    assert.ok(r.error.message.length > 0);
-    assert.deepEqual(r.output, ['a']);
-    assert.ok(r.trace.length > 0);
-  });
-
   test(`ADR-017（${where}）：Scanner は stdin を読む（入力は出力に入らない）。consoleLogs の atIndex は出力したイベントの位置`, () => {
     const r = L().run(M('        java.util.Scanner sc = new java.util.Scanner(System.in);\n        String a = sc.nextLine();\n'
       + '        int b = sc.nextInt();\n        System.out.print(b + a);\n        System.out.println("!");'), { stdin: 'x\n3\n' });

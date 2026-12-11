@@ -159,9 +159,18 @@ export function splitGenericClosers(src) {
   });
 }
 
+/**
+ * モジュールの宣言（module-info.java）でだけ意味を持つ語（to・with・uses など。JLS 3.9 の制限付きの識別子）。
+ * @lezer/java はこれらをどこでも予約語として読むので、int to = 3; が構文エラーになる（本物は変数の名前に使える）。
+ * パーサーに渡すときだけ、先頭の文字を大文字にした同じ長さの名前に置き換える（To）。名前・リテラルの値は元のソースから
+ * 切り出すので、利用者に見える名前は変わらない。モジュールの宣言は扱わない
+ */
+const MODULE_WORDS = /\b(?:to|with|uses|opens|exports|requires|transitive|provides)\b/g;
+export const maskModuleWords = (src) => src.replace(MODULE_WORDS, (w) => w[0].toUpperCase() + w.slice(1));
+
 export function parse(src) {
   src = splitGenericClosers(src);
-  const tree = parser.parse(src);
+  const tree = parser.parse(maskModuleWords(src));
   const pm = makePosMapper(src);
   let firstErr = null;
   tree.iterate({ enter(n) {

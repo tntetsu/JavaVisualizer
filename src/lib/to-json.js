@@ -15,6 +15,7 @@ import { JDouble, JChar, JString, typeName as engineTypeName, isArray, isList, i
 import { isClass, isJObject, isThrowable, isEnumConstant, throwableMessage, findMethods } from '../engine/objects.js';
 import { isStringBuilder } from '../engine/collections.js';
 import { isStream, isOptional, isCollector } from '../engine/streams.js';
+import { isIterator } from '../engine/iterators.js';
 import { createRecorder, stringOf } from '../engine/interpreter.js';
 
 /** 利用者の toString() を、使い捨ての記録器の上で呼ぶときのステップ数の上限 */
@@ -28,7 +29,7 @@ const NO_HASHES = { has: () => true, get: () => NaN, set: () => {} };
 const hashMarks = (s) => s.replace(/@NaN\b/g, '@?');
 
 /** クラスの名前（入れ子のクラスは Main$Node。本物の getClass().getName() と同じ） */
-const className = (cls) => cls.qualifiedName.replace(/\.(?=[^.]*$)/, cls.outer ? '$' : '.');
+const className = (cls) => cls.binaryName;
 
 /** 利用者の toString() を持つか */
 const hasUserToString = (o) => isJObject(o) && !isStringBuilder(o)
@@ -74,7 +75,7 @@ export function repr(value, result) {
 export function typeName(value) {
   if (value === undefined) return 'null';
   if (isList(value)) return value.__jlistElem ? `${value.__jlist}<${value.__jlistElem}>` : value.__jlist;   // List.of は List
-  if (isOptional(value) || isStream(value)) return value.kind;
+  if (isOptional(value) || isStream(value) || isIterator(value)) return value.kind;
   if (isCollector(value)) return 'Collector';
   return engineTypeName(value);
 }
@@ -148,6 +149,7 @@ export function createEncoder(roots) {
     if (isJObject(v)) return { type: 'object', class: className(v.cls), attrs: Object.fromEntries(Object.entries(v.fields).map(([k, x]) => [k, encode(x)])) };
     if (isLambda(v)) return { type: 'lambda', name: v.name };
     if (isStream(v)) return { type: 'stream', class: v.kind };
+    if (isIterator(v)) return { type: 'iterator', class: v.kind };
     if (isCollector(v)) return { type: 'collector', kind: v.kind };
     if (isClass(v)) return { type: 'class', name: v.name };
     return { type: typeof v === 'object' ? 'unknown' : typeof v, repr: plainRepr(v) };

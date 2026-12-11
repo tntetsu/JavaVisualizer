@@ -253,6 +253,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | 例外 | `{"type": "exception", "class": "java.lang.ArithmeticException", "message": "/ by zero", "attrs": {...}}` |
 | ラムダ式・メソッド参照 | `{"type": "lambda", "name": "(p, q) -> p - q"}`（`name` は画面の表示。版で変わりうる） |
 | ストリーム | `{"type": "stream", "class": "IntStream"}`（中身は遅延評価なので書かない） |
+| `Iterator` | `{"type": "iterator", "class": "Iterator"}`（どこまで進んだかは書かない。[ADR-018](adr/ADR-018-engine-gaps.md)） |
 | `Collectors.toList()` など | `{"type": "collector", "kind": "toList"}` |
 
 同じ物を 2 か所から指す所（循環を含む）は、初めの所に `"id": n` を付け、2 回目からは `{"type": "ref", "id": n}` と書く。**`String` も同じ**で、`==` で同じ `String` は `ref` になり、`equals` だけ同じ `String`（`new String("hi")`）は別の物として書く（`==` と `equals` の違いを JSON から読める）。文字列のリテラルは本物と同じく共有されるので、同じリテラルは `ref` になる。`enum` の定数・包みの型には付けない。`traceToJSON` では、1 つのイベントの中で番号をそろえる（イベントをまたいだ同じ物は書かない）。
@@ -277,8 +278,6 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
 | try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError（not supported） |
-| 入れ子のクラスから外のクラスの static フィールドを名前だけで読む（`Main.c` と書けば読める） | `static int c = 5; static class P { int f() { return c; } }` | CompileError（cannot find symbol） |
-| `Set` の `iterator()` | `java.util.Set<Integer> s = new java.util.HashSet<>(); s.iterator();` | CompileError（cannot find symbol） |
 | `ArrayDeque`・`LinkedList`・`PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError（cannot find symbol） |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError（cannot find symbol） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
@@ -290,8 +289,6 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 
 扱いが本物の Java と違うもの：
 
-- 捕まえられなかった例外が入れ子のクラス（`static class E extends RuntimeException`）のとき、画面と `'ja'` の文面のクラスの名前が `Main.E` になる（本物は `Main$E`。`error.type` と英語の文面は `Main$E`）
-- `Arrays.sort(配列, 始め, 終わり)`（範囲を指定する形）は、エンジンの誤り（`internal-error`）になる
 - 包みの型の `==`：同じ箱を 2 つの変数で指すとき（`Integer y = x; x == y`）、値が -128〜127 の外だと `false` になる（本物は `true`。[ADR-007](adr/ADR-007-collections-and-wrappers.md)）
 - `Object.toString()`・配列の表示のハッシュの数は、本物と違う（実行中の `println` の数も本物とは違う。`repr` では `?`）
 

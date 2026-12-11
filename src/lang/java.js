@@ -59,7 +59,7 @@ export const javaValueModel = {
     if (v.__type__ === 'JSFunction') return 'function';   // 呼び出し先のメソッド（ADR-003 追記）
     if (v.__type__ === 'JLambda') return 'function';      // ラムダ式・メソッド参照（ƒ x -> x * 2。ADR-010）
     // ストリーム・Collector は中身を見せず、型の名前を 1 語で書く（enum の定数と同じ扱い）。Optional は中の値を持つ箱（ADR-011）
-    if (v.__type__ === 'JStream' || v.__type__ === 'JCollector') return 'string';
+    if (v.__type__ === 'JStream' || v.__type__ === 'JCollector' || v.__type__ === 'JIterator') return 'string';
     if (v.__type__ === 'JOptional') return 'object';
     if (isClass(v) || isBuiltin(v)) return 'other';
     if (isSeq(v)) return 'sequence';   // ArrayList・HashSet も配列のビューで見せる（ADR-007・ADR-009）
@@ -72,7 +72,7 @@ export const javaValueModel = {
   literal(v) {
     if (v === undefined) return 'void';
     if (isObject(v) && v.__enum) return `${v.cls.name}.${v.__enum.name}`;
-    if (v?.__type__ === 'JStream') return v.kind;
+    if (v?.__type__ === 'JStream' || v?.__type__ === 'JIterator') return v.kind;
     if (v?.__type__ === 'JCollector') return 'Collector';
     if (isClass(v) || isBuiltin(v)) return v.name;
     return literalOf(v);

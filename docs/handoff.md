@@ -25,8 +25,8 @@
 
 ### 次にやること
 
-1. 引継ぎの文書だけのコミット（公開の結果を書いたもの）は push していない（文書だけなので、次の作業のコミットと一緒に出す）
-2. PyVisualizer の multilang-plan.md の 8 節に書き足し、向こうでコミットした（`10d9b6d`。multilang-plan.md だけを名指し。push はしていない。田中さんの指示）。PyVisualizer の `compare-lib-release.mjs` にも、大きいトレースで落ちる書き方がある（直すのは PyVisualizer のセッション）。こちらの ADR-017・引継ぎの書き足しはコミットしていない
+1. 文書だけのコミット `7c5f2f9`・`fd524ff` も push 済み（`1eee842..fd524ff`、田中さんの指示。文書だけなので CI は走らない）
+2. PyVisualizer の multilang-plan.md の 8 節に書き足し、向こうでコミットした（`10d9b6d`。multilang-plan.md だけを名指し。push はしていない。田中さんの指示）。PyVisualizer の `compare-lib-release.mjs` にも、大きいトレースで落ちる書き方がある（直すのは PyVisualizer のセッション）。こちらの ADR-017・引継ぎの書き足しは `fd524ff`
 3. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

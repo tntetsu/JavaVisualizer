@@ -16,19 +16,18 @@
   - 3 つの確認：test:dom は 31 本・2201 件すべて同じ（画面は変わらない）。わざと壊す確認（mutation）は 33 通りすべて検出。coverage:check は理由のない行が 2 行出たので、`iterators.js` の届かない `return undefined;` を消し、`tests/compile-errors/iterator_unknown_method.java`（`it.reset()`。本物と同じ 8 行目の cannot find symbol）を足した。古い登録の `values.js` の `return typeof v;` を外した（internal-error の 2 行は、テストから届かないので数え方のぶれと見て残した）。coverage:check の流し直しは通過（行 99.3%・48 行すべて理由つき）。test:dom の流し直しも 31 本・2201 件すべて同じ。コミットした
 
 - **CI run 48773870610（`896febd`）成功**（build 成功、deploy は push なので走らない）
-- **0.1.1 の Release の準備（田中さん「0.1.1 の Release を作ってください」）＝ コミット済み・push はまだ**
+- **0.1.1 ＝ コミット `1eee842`・push 済み（`896febd..1eee842`、田中さんの指示）・CI run 48777548478 成功。公開 run 48797490797 成功（lib/java-interpreter-0.1.1.js が 200 で開ける）。Release `java-interpreter-v0.1.1` を作った（タグは `1eee842`、配布物 2 つ）**（田中さん「push して Release を作ってください」） https://github.com/tntetsu/JavaVisualizer/releases/tag/java-interpreter-v0.1.1
   - `compare-lib-release.mjs` で 0.1.0 と比べたら、全部のトレースが違った。原因は 0.1.0 の値の JSON の抜け：組み込みのメソッドの値に JS のソース（配布物とソースで文字列が違う）、自作のメソッド・`Scanner`・`break`／`yield` の文の印が `unknown`。`to-json.js` で `{type:'method', name}`・`{type:'builtin', name}`、文の印は `value` を書かない（`java-interpreter.js`。`isSignal` を export）に直した。`tests/library.test.js` に「題材に unknown が出ない」テスト
   - 比べる道具が大きいトレースで落ちた（JSON の文字列の上限）→ イベントごとにハッシュへ足す形に直した
   - 3 つの形をそろえて比べると、81 本中 75 本は同じ。違う 6 本は ADR-018 で新しく動くようになったテストのプログラムだけ
   - `version.js` を 0.1.1 に、`library.md`・`en` の変更の記録・値の JSON の表・使い方の例の版（README も）を 0.1.1 に
-  - 3 つの確認：test:dom 31 本・2201 件すべて同じ、わざと壊す確認（mutation）21 通りすべて検出、coverage:check は `println(Scanner)` のテスト（`value-model.test.js`）と `String(o)` の登録を足して通過。コミットした（push はまだ。田中さんの確認待ち）
+  - 3 つの確認：test:dom 31 本・2201 件すべて同じ、わざと壊す確認（mutation）21 通りすべて検出、coverage:check は `println(Scanner)` のテスト（`value-model.test.js`）と `String(o)` の登録を足して通過。コミットした
 
 ### 次にやること
 
-1. push（Release のタグを GitHub がそのコミットに作るので、push が要る。田中さんの確認を取る）→ `node scripts/build-lib.mjs --release` → `gh release create java-interpreter-v0.1.1`（田中さんの指示済み）（ADR-018 の文書とエンジン・テストを 1 つか 2 つのコミットに）。push は田中さんの確認を取る
-2. 0.1.1 の公開（ワークフローの手動の実行）は、田中さんの確認を取ってから
-3. PyVisualizer の multilang-plan.md の 8 節への書き足し（ADR-017 の「あとでやること」）は許可を取ってから
-4. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
+1. 引継ぎの文書だけのコミット（公開の結果を書いたもの）は push していない（文書だけなので、次の作業のコミットと一緒に出す）
+2. PyVisualizer の multilang-plan.md の 8 節への書き足し（ADR-017 の「あとでやること」）は許可を取ってから
+3. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること
 

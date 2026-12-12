@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { cpus } from 'node:os';
 import { JavaDebugger } from '../src/engine/java-debugger.js';
 import { stateChanges } from './tools/state-changes.js';
-import { cachedReal, contentOf } from './tools/real-cache.js';
+import { JAVA_OPTS, cachedReal, contentOf } from './tools/real-cache.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const files = [
@@ -39,7 +39,7 @@ function realChanges(file) {
 
 function realChangesNow(file) {
   return new Promise((resolve, reject) => {
-    execFile('java', [join(ROOT, 'tests/tools/TraceStates.java'), join(ROOT, file), ...(existsSync(stdinFile(file)) ? [stdinFile(file)] : [])], { maxBuffer: 1 << 26, timeout: 120000 }, (err, stdout, stderr) => {
+    execFile('java', [...JAVA_OPTS, join(ROOT, 'tests/tools/TraceStates.java'), join(ROOT, file), ...(existsSync(stdinFile(file)) ? [stdinFile(file)] : [])], { maxBuffer: 1 << 26, timeout: 120000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr || err.message)); else resolve(JSON.parse(stdout));
     });
   });

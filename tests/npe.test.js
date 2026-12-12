@@ -14,7 +14,7 @@ import { tmpdir, cpus } from 'node:os';
 import { join } from 'node:path';
 import { runOurs } from './tools/java-oracle.js';
 import { runJava } from '../src/engine/java-debugger.js';
-import { cachedReal, contentOf } from './tools/real-cache.js';
+import { JAVA_OPTS, cachedReal, contentOf } from './tools/real-cache.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const program = (body) => `public class Main {
@@ -80,7 +80,7 @@ const realOf = (name) => cachedReal('npe', [contentOf(join(ROOT, 'tests/tools/Ru
 const realOfNow = (name) => new Promise((resolve) => {
   const f = join(dir, `${name}.java`);
   writeFileSync(f, program(CASES[name]));
-  execFile('java', [join(ROOT, 'tests/tools/RunWithDebugInfo.java'), f], { timeout: 60000 }, (err, stdout, stderr) => {
+  execFile('java', [...JAVA_OPTS, join(ROOT, 'tests/tools/RunWithDebugInfo.java'), f], { timeout: 60000 }, (err, stdout, stderr) => {
     resolve(stderr.match(/^Exception in thread "main" (.*)$/m)?.[1] ?? `<<${stderr.trim().split('\n')[0]}>>`);
   });
 });

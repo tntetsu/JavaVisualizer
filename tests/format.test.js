@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { doubleToString, makeDouble } from '../src/engine/values.js';
 import { javaFormat } from '../src/engine/builtins.js';
+import { JAVA_OPTS } from './tools/real-cache.js';
 
 /** 再現できる乱数（xorshift） */
 function rng(seed) {
@@ -49,7 +50,7 @@ test('Double.toString・%f・%e が本物の Java と一致する', () => {
   const lines = [];
   for (const v of vs) for (const f of FORMATS) lines.push([f, v]);
   const input = lines.map(([f, v]) => `${f}\t${bits(v)}`).join('\n') + '\n';
-  const out = execFileSync('java', ['tests/tools/FormatEcho.java'], { input, maxBuffer: 1 << 26 }).toString().split('\n');
+  const out = execFileSync('java', [...JAVA_OPTS, 'tests/tools/FormatEcho.java'], { input, maxBuffer: 1 << 26 }).toString().split('\n');
   const ctx = { str: String };
   const diffs = [];
   lines.forEach(([f, v], i) => {

@@ -11,7 +11,7 @@
 import { execFile } from 'node:child_process';
 import { joinConsoleLines } from 'js-interpreter/core';
 import { runJava } from '../../src/engine/java-debugger.js';
-import { cachedReal, contentOf } from './real-cache.js';
+import { JAVA_OPTS, cachedReal, contentOf } from './real-cache.js';
 
 /**
  * 例外の 1 行を比べられる形にする。NullPointerException の詳しいメッセージ（JEP 358）は、変数名の情報（-g）の
@@ -30,7 +30,7 @@ export function runReal(file, { timeout = 20000, stdin = '' } = {}) {
 
 function runRealNow(file, { timeout, stdin }) {
   return new Promise((resolve) => {
-    const child = execFile('java', [file], { timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
+    const child = execFile('java', [...JAVA_OPTS, file], { timeout, maxBuffer: 1 << 24 }, (error, stdout, stderr) => {
       let exception = null, compileError = null;
       const m = stderr.match(/^Exception in thread "main" (.*)$/m);
       if (m) exception = normalizeException(m[1]);

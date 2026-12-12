@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { constructMap, mapPut, mapRemove } from '../src/engine/maps.js';
 import { makeString, isString } from '../src/engine/values.js';
-import { cachedReal, contentOf } from './tools/real-cache.js';
+import { JAVA_OPTS, cachedReal, contentOf } from './tools/real-cache.js';
 
 const TOOL = 'tests/tools/ChmEcho.java';
 const WORDS = 'banana apple cherry date elderberry fig grape kiwi lemon mango nectarine orange papaya quince raspberry strawberry tangerine ugli vanilla watermelon xigua yam zucchini apricot blueberry cantaloupe durian guava honeydew jackfruit kumquat lime lychee mulberry olive peach pear persimmon pineapple plum pomegranate'.split(' ');
@@ -71,7 +71,7 @@ function ours(line) {
 test('ConcurrentHashMap を繰り返す順が、作り方・キー・put・remove のいろいろな組で本物と一致する（ADR-023 段階 2・★10）', async () => {
   const lines = cases();
   const input = lines.join('\n') + '\n';
-  const real = await cachedReal('chm', [contentOf(TOOL), input], async () => execFileSync('java', [TOOL], { input, maxBuffer: 1 << 26 }).toString().split('\n'));
+  const real = await cachedReal('chm', [contentOf(TOOL), input], async () => execFileSync('java', [...JAVA_OPTS, TOOL], { input, maxBuffer: 1 << 26 }).toString().split('\n'));
   const diffs = [];
   lines.forEach((l, i) => { const o = ours(l); if (o !== real[i]) diffs.push(`${l}\n  java=${real[i]}\n  ours=${o}`); });
   assert.equal(diffs.length, 0, `${diffs.length} / ${lines.length} 件が違う：\n${diffs.slice(0, 5).join('\n')}`);

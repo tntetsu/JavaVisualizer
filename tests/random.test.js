@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRandom } from '../src/engine/builtins.js';
 import { doubleToString } from '../src/engine/values.js';
-import { cachedReal, contentOf } from './tools/real-cache.js';
+import { JAVA_OPTS, cachedReal, contentOf } from './tools/real-cache.js';
 
 const TOOL = 'tests/tools/RandomEcho.java';
 const SEEDS = ['0', '1', '-1', '42', '7', '2026', '123456789', '-987654321', '9223372036854775807', '-9223372036854775808', '281474976710655', '25214903917'];
@@ -55,7 +55,7 @@ function ours(line) {
 test('Random の nextInt・nextInt(上限)・nextInt(下限, 上限)・nextLong・nextDouble・nextBoolean・nextGaussian と shuffle の並びが本物と一致する', async () => {
   const lines = cases();
   const input = lines.join('\n') + '\n';
-  const real = await cachedReal('random', [contentOf(TOOL), input], async () => execFileSync('java', [TOOL], { input, maxBuffer: 1 << 26 }).toString().split('\n'));
+  const real = await cachedReal('random', [contentOf(TOOL), input], async () => execFileSync('java', [...JAVA_OPTS, TOOL], { input, maxBuffer: 1 << 26 }).toString().split('\n'));
   const diffs = [];
   lines.forEach((l, i) => { const o = ours(l); if (o !== real[i]) diffs.push(`${l}\n  java=${real[i]}\n  ours=${o}`); });
   assert.deepEqual(diffs.slice(0, 5), [], `${diffs.length} 件の違い（全 ${lines.length} 件）`);

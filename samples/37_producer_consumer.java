@@ -51,6 +51,7 @@ public class Main {
             }
         }, "consumer");
         producer.start();
+        Thread.sleep(50);                  // 生産者が棚を満たして待つまで、消費者を動かさない
         consumer.start();
         producer.join();
         consumer.join();

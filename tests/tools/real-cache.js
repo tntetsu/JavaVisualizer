@@ -47,3 +47,9 @@ export async function cachedReal(kind, parts, compute, keep = () => true) {
 
 /** ファイルの中身（ないときは空） */
 export const contentOf = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
+
+/**
+ * 本物の java に渡す VM の設定。-XX:-UsePerfData：性能の記録のファイル（/tmp/hsperfdata_*）を使わない。
+ * CI の機械で、同時に動く java とファイルがぶつかると、警告を標準出力に混ぜた（2026-12-13、run 49033852360 の streams_flatmap）
+ */
+export const JAVA_OPTS = ['-XX:-UsePerfData'];

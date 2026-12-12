@@ -261,6 +261,21 @@ const STRING_METHODS = {
   toString: 'String', intern: 'String', formatted: 'String',
 };
 
+/**
+ * List.of・Set.of・Stream.of・Arrays.asList(要素…) の要素の型。みな同じ型（int と Integer は同じに数える）ならその型。
+ * 空の List.of() などの Object の型引数は、代入先から決まるので、ほかの要素の型に合わせる（List.of(List.of(1, 2), List.of()) は
+ * List<Integer> の要素。ADR-011 追記）。ほかは Object
+ */
+function ofElemType(args) {
+  if (!args.length || args.some(a => !a)) return 'Object';
+  const ts = [...new Set(args.map(boxType))];
+  if (ts.length === 1) return ts[0];
+  const base = baseType(ts[0]);
+  const typed = ts.filter(t => !(typeArgs(t).length && typeArgs(t).every(x => x === 'Object')));
+  if (ts.every(t => baseType(t) === base) && new Set(typed).size === 1) return typed[0];
+  return 'Object';
+}
+
 const STATIC_RETURNS = {
   Math: {
     sqrt: 'double', pow: 'double', cbrt: 'double', floor: 'double', ceil: 'double', sin: 'double', cos: 'double',
@@ -286,12 +301,12 @@ const STATIC_RETURNS = {
     asList: (args) => {
       if (args.length === 0) return null;   // Arrays.asList() の T は代入先から決まる（分からない型として通す）
       if (args.length === 1 && args[0] && isArrayType(args[0])) return isPrimitiveType(elemTypeOf(args[0])) ? `List<${args[0]}>` : `List<${elemTypeOf(args[0])}>`;
-      return `List<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>`;
+      return `List<${ofElemType(args)}>`;
     },
     stream: (args) => (args[0] === 'int[]' ? 'IntStream' : args[0] === 'double[]' ? 'DoubleStream' : args[0] && isArrayType(args[0]) ? `Stream<${elemTypeOf(args[0])}>` : 'Stream'),
   },
-  List: { of: (args) => `List<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>` },
-  Set: { of: (args) => `Set<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>` },
+  List: { of: (args) => `List<${ofElemType(args)}>` },
+  Set: { of: (args) => `Set<${ofElemType(args)}>` },
   Map: {
     of: (args) => {
       const same = (k) => { const ts = args.filter((_, i) => i % 2 === k); return ts.length && ts.every(a => a === ts[0]) && ts[0] ? boxType(ts[0]) : 'Object'; };
@@ -300,7 +315,7 @@ const STATIC_RETURNS = {
     entry: (args) => `Entry<${args[0] ? boxType(args[0]) : 'Object'},${args[1] ? boxType(args[1]) : 'Object'}>`,
   },
   Stream: {
-    of: (args) => `Stream<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>`,
+    of: (args) => `Stream<${ofElemType(args)}>`,
     iterate: (args) => (args[0] ? `Stream<${boxType(args[0])}>` : 'Stream'), empty: 'Stream',
   },
   Optional: { of: (args) => (args[0] ? `Optional<${boxType(args[0])}>` : 'Optional'), ofNullable: (args) => (args[0] && args[0] !== 'null' ? `Optional<${boxType(args[0])}>` : 'Optional'), empty: 'Optional' },
@@ -1118,6 +1133,14 @@ export function check(ast, classes) {
       body(n.name === 'valueOf' ? 'String' : STRING_METHODS[n.name]);
       return;
     }
+    // List::stream・Collection::stream・List::size など（受け手は引数の 1 つ目。flatMap(List::stream) で使う。ADR-011 追記）
+    if (COLL_SUPER[o.name] && n.name !== 'new' && !STATIC_RETURNS[o.name]?.[n.name]) {
+      const E = fd?.params?.[0] ? typeArgs(fd.params[0])[0] ?? null : null;
+      const R = { stream: E ? `Stream<${E}>` : 'Stream', size: 'int', isEmpty: 'boolean' }[n.name];
+      if (R === undefined) throw invalid();
+      body(R);
+      return;
+    }
     if (STATIC_RETURNS[o.name] || BOXES[o.name]) {
       if (!(STATIC_RETURNS[o.name]?.[n.name]) && !(n.name in WRAPPER_METHODS)) throw invalid();
       body(STATIC_RETURNS[o.name]?.[n.name] ?? WRAPPER_METHODS[n.name]);
@@ -1442,6 +1465,20 @@ export function check(ast, classes) {
         if (prim) { fnTargets[0] = `${P}UnaryOperator`; return ot; }
         fnTargets[0] = `Function<${TB},_>`;
         return fromBody(r => `Stream<${r}>`);
+      // flatMap：ラムダ式の本体の型（Stream<R>・IntStream）から結果の型を決める。ストリームでなければ javac と同じエラー（ADR-011 追記）
+      case 'flatMap':
+        if (b === 'DoubleStream') break;
+        fnTargets[0] = prim ? 'IntFunction<_>' : `Function<${TB},_>`;
+        return () => {
+          const r = bodyTypeOf(n.arguments[0]);
+          if (!r || r === 'null') return prim ? b : 'Stream';
+          const want = prim ? 'IntStream' : 'Stream';
+          if (baseType(r) !== want) {
+            throw err(`flatMap(…) のラムダ式は、ストリーム（${want}）を返します（${r} を返しています。1 つの値に変えるなら map を使います）`, n.loc,
+              prim ? 'method flatMap in interface IntStream cannot be applied to given types;' : 'incompatible types: cannot infer type-variable(s) R');
+          }
+          return prim ? 'IntStream' : (typeArgs(r)[0] ? `Stream<${typeArgs(r)[0]}>` : 'Stream');
+        };
       case 'mapToInt': if (prim) break; fnTargets[0] = `ToIntFunction<${TB}>`; return 'IntStream';
       case 'mapToDouble': if (prim) break; fnTargets[0] = `ToDoubleFunction<${TB}>`; return 'DoubleStream';
       case 'mapToObj': if (b !== 'IntStream') break; fnTargets[0] = 'IntFunction<_>'; return fromBody(r => `Stream<${r}>`);

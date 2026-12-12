@@ -114,6 +114,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-12**：`new Scanner("10 20 30")` は、入力欄でなく、その文字列を Scanner ごとの位置で読むようにした（前は引数を見ずに入力欄を読んでいた）。`new Scanner()`・`new Scanner(5)` はコンパイルエラー（[ADR-005](adr/ADR-005-scanner-input.md) の追記）
 
+**2026-12-12**：ストリームの `flatMap` を足した（本物と同じく要素ごとに進む）。あわせて `List.of(List.of(1, 2), List.of())` の型と `List::stream` のメソッド参照を直した（[ADR-011](adr/ADR-011-streams.md) の追記）
+
 ## 5. MVP の対象範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`public class Main { public static void main(String[] args) { … } }` と、同じファイルの中のほかのクラス。`import java.util.*;`（`Scanner` など）は読み飛ばす（使えるクラスは用意したものだけ）

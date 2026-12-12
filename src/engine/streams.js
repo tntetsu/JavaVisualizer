@@ -100,6 +100,13 @@ export function callStreamMethod(s, name, args, ctx) {
     case 'map': nn(a0); return next(K, function* (it) { for (const x of it) yield asKind(K, ctx.call(a0, [x], K === 'Stream' ? 'apply' : 'applyAsInt')); });
     case 'mapToInt': nn(a0); return next('IntStream', function* (it) { for (const x of it) yield asKind('IntStream', ctx.call(a0, [x], 'applyAsInt')); });
     case 'mapToDouble': nn(a0); return next('DoubleStream', function* (it) { for (const x of it) yield asKind('DoubleStream', ctx.call(a0, [x], 'applyAsDouble')); });
+    // flatMap：外の要素 1 つごとにラムダ式を呼び、返ったストリームの要素を流し終えてから次へ（本物と同じ順。null は空。ADR-011 追記）
+    case 'flatMap': nn(a0); return next(K, function* (it) {
+      for (const x of it) {
+        const inner = ctx.call(a0, [x], 'apply');
+        if (inner !== null) yield* take(inner)();
+      }
+    });
     case 'mapToObj': nn(a0); return next('Stream', function* (it) { for (const x of it) yield ctx.call(a0, [x], 'apply'); });
     case 'boxed': return next('Stream', function* (it) { yield* it; });
     case 'asDoubleStream': return next('DoubleStream', function* (it) { for (const x of it) yield makeDouble(num(x)); });

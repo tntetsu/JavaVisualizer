@@ -74,6 +74,8 @@ const MUTATIONS = [
     from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
   { name: 'Random：nextInt(上限) で、偏りの出る値を捨てて取り直さない（本物と列が変わる。ADR-022）', file: 'src/engine/builtins.js',
     from: '        for (let u = r; ((u - (r = u % a) + m) | 0) < 0; u = next(31));', to: '        r %= a;', test: 'tests/random.test.js' },
+  { name: 'flatMap：中のストリームを流し終える前に、次の外の要素へ進む（順序が本物と変わる。ADR-011 追記）', file: 'src/engine/streams.js',
+    from: "        if (inner !== null) yield* take(inner)();", to: "        if (inner !== null) { const xs = [...take(inner)()]; yield* xs.reverse(); }", test: 'tests/adr-examples.test.js' },
   { name: 'Scanner：new Scanner(文字列) が、その文字列でなく入力欄を読む（ADR-005 追記）', file: 'src/engine/interpreter.js',
     from: "        if (isString(args[0])) return createScanner({ text: args[0].s.replace(/\\r\\n?/g, '\\n'), pos: 0 });", to: "", test: 'tests/oracle.test.js' },
   { name: 'Arrays.asList：配列のビューでなく写しにする（リストの set が配列に見えない。ADR-024）', file: 'src/engine/builtins.js',

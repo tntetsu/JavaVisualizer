@@ -925,3 +925,34 @@ test('ADR-005 追記 例 4：new Scanner()・new Scanner(5) は javac と同じ�
   assert.equal(compileError('import java.util.*;\n' + main('        Scanner sc = new Scanner();'))?.javac, 'no suitable constructor found for Scanner(no arguments)');
   assert.equal(compileError('import java.util.*;\n' + main('        Scanner sc = new Scanner(5);'))?.javac, 'no suitable constructor found for Scanner(int)');
 });
+
+// ── ADR-011 追記：flatMap ──
+
+test('ADR-011 追記 例 1：flatMap で入れ子のリストを平らにする。空の List.of() を混ぜた List.of(…) も List<List<Integer>> に入る', () => {
+  const src = 'import java.util.*;\nimport java.util.stream.*;\n' + main([
+    '        List<List<Integer>> nested = List.of(List.of(1, 2), List.of(3), List.of());',
+    '        System.out.println(nested.stream().flatMap(xs -> xs.stream()).collect(Collectors.toList()));',
+    '        System.out.println(Stream.of(List.of(1, 2), List.of(3)).flatMap(List::stream).mapToInt(Integer::intValue).sum());',
+    '        System.out.println(IntStream.range(1, 3).flatMap(i -> IntStream.range(0, i)).boxed().toList());',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['[1, 2, 3]', '6', '[0, 0, 1]']);
+});
+
+test('ADR-011 追記 例 2：flatMap は外の要素 1 つごとに、中の要素を流し終えてから次へ進む（本物と同じ順）。ラムダ式の呼び出しごとに「人」のステップが止まる', () => {
+  const src = 'import java.util.*;\nimport java.util.stream.*;\n' + main([
+    '        Stream.of(1, 2)',
+    '            .flatMap(x -> Stream.of(x, x * 10))',
+    '            .filter(y -> y > 1)',
+    '            .forEach(y -> System.out.println("got " + y));',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['got 10', 'got 2', 'got 20']);
+  // flatMap のラムダ式（6 行目）→ 中の要素ごとに filter（7 行目。1 は落ちる）→ 通れば forEach（8 行目）→ 次の外の要素（6 行目）…
+  // （続けて同じ行に止まるのは 1 つにまとめる）
+  const lines = stops(src).map(x => x.line).filter(l => l >= 6 && l <= 8);
+  assert.deepEqual(lines.filter((l, i) => l !== lines[i - 1]), [6, 7, 8, 6, 7, 8, 7, 8]);
+});
+
+test('ADR-011 追記 例 3：flatMap のラムダ式がストリームでない値を返すと、javac と同じコンパイルエラー', () => {
+  const e = compileError('import java.util.stream.*;\n' + main('        System.out.println(Stream.of(1, 2).flatMap(x -> x + 1).toList());'));
+  assert.equal(e?.javac, 'incompatible types: cannot infer type-variable(s) R');
+});

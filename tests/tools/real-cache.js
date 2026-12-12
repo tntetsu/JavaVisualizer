@@ -8,10 +8,13 @@
  *
  * キーに入れるもの：種類・道具のファイル（TraceStates.java など）の中身・プログラムの中身・入力・java の版。
  * どれかが変われば、本物を実行し直す。消すときは rm -rf tests/.cache（.gitignore に入っている）。
+ *
+ * CI では、actions/cache でこの置き場を次の実行に引き継ぐ（.github/workflows/deploy.yml。2026-12-13、テストの段階が 5〜8 分かかっていた）。
+ * 使った結果は更新の時刻を今にするので、CI はテストの後、この実行で使わなかった古い結果を消してから残す（置き場が太り続けない）。
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -37,7 +40,11 @@ export async function cachedReal(kind, parts, compute, keep = () => true) {
   const h = createHash('sha256').update(kind).update('\0').update(javaVersionText());
   for (const p of parts) h.update('\0').update(p);
   const file = join(CACHE, `${kind}-${h.digest('hex').slice(0, 32)}.json`);
-  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  if (existsSync(file)) {
+    const now = new Date();
+    utimesSync(file, now, now);   // 使った印（CI が使わなかった結果を消すため）
+    return JSON.parse(readFileSync(file, 'utf8'));
+  }
   const result = await compute();
   if (!keep(result)) return result;
   mkdirSync(CACHE, { recursive: true });

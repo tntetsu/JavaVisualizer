@@ -82,10 +82,27 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
+      # 本物の Java の結果（tests/.cache/。tests/tools/real-cache.js）を、前の実行から引き継ぐ。
+      # 鍵は題材・テスト・道具の中身。違えば前の残しを取り込み、変わった所だけ本物を流し直す（中の結果は、プログラム・入力・道具・JDK の版で探す）。
+      # 残すのはジョブが成功したときだけ（actions/cache の既定）なので、本物の順が揺れて落ちた回の結果は残らない
+      - name: Restore real Java results
+        uses: actions/cache@v4
+        with:
+          path: tests/.cache
+          key: real-java-${{ hashFiles('tests/cases/**', 'tests/compile-errors/**', 'samples/**', 'tests/tools/**', 'tests/*.test.js') }}
+          restore-keys: real-java-
+
+      - name: Mark the start of the tests
+        run: mkdir -p tests/.cache && touch "$RUNNER_TEMP/tests-start"
+
       # npm test と同じテストを、カバレッジを測りながら流す。テストが通っていない行のうち、理由
       # （tests/coverage-allowlist.json）のないものがあれば失敗する（CLAUDE.md の「カバレッジの抜けの確認」）
       - name: Run tests (with coverage check)
         run: npm run coverage:check
+
+      # この実行で使わなかった本物の結果（更新の時刻がテストの始まりより古いもの）を消してから残す
+      - name: Prune unused real Java results
+        run: find tests/.cache -type f ! -newer "$RUNNER_TEMP/tests-start" -delete -print | wc -l
 
       - name: Build
         run: node scripts/build.mjs

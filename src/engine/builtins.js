@@ -87,7 +87,7 @@ function boxedName(v) {
   // printf("%d", オブジェクト) の例外の文面（本物の getClass().getName()：Main$Point・[I・java.util.ArrayList）
   if (isArray(v)) return arrayName(v.__jelem);
   if (v && v.__type__ === 'JObject') return v.cls.binaryName;
-  if (Array.isArray(v) && v.__jlist === 'ArrayList') return 'java.util.ArrayList';
+  if (Array.isArray(v) && /^(ArrayList|LinkedList|Stack|ArrayDeque|PriorityQueue)$/.test(v.__jlist ?? '')) return `java.util.${v.__jlist}`;
   if (v && v.__type__ === 'JMap') return `java.util.${v.kind}`;
   if (Array.isArray(v) && v.__jset) return `java.util.${v.__jset}`;
   return 'java.lang.Object';

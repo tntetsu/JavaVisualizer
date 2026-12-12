@@ -243,6 +243,7 @@ Trace values stay in the engine's internal representation, which is not promised
 | Boxed types such as `Integer`, `Long`, `Double` | The same form as the primitive inside (`1000`). The declared type is in `types` |
 | Arrays | `{"type": "array", "elemType": "int", "items": [...]}` (2-D arrays are arrays of arrays with `elemType` `"int[]"`) |
 | `ArrayList`, `List.of` | `{"type": "list", "class": "ArrayList", "items": [...]}` (`List.of` has `"class": "List"`) |
+| `LinkedList`, `Stack`, `ArrayDeque`, `PriorityQueue` | `{"type": "list", "class": "ArrayDeque", "items": [...]}` (`class` is the class that was created. Items are in iteration order, the same as the real `println`: a `Stack` from the bottom, a `PriorityQueue` in the order of its heap array. [ADR-019](adr/ADR-019-queues-and-stacks.md)) |
 | `HashSet`, `TreeSet` and so on | `{"type": "set", "class": "HashSet", "items": [...]}` (in iteration order, the same as real Java) |
 | `HashMap`, `TreeMap` and so on | `{"type": "map", "class": "HashMap", "entries": [[key, value], ...]}` (in iteration order) |
 | `Map.Entry` | `{"type": "entry", "key": ..., "value": ...}` |
@@ -282,7 +283,6 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
 | try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError (not supported) |
-| `ArrayDeque`, `LinkedList`, `PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError (cannot find symbol) |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError (cannot find symbol) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |

@@ -585,3 +585,58 @@ test('ADR-018 例 4：Arrays.sort の範囲の形・addAll(位置, …)・to と
   ].join('\n'));
   assert.deepEqual(output(src), ['[5, 2, 3, 4, 1] [1, 7, 8, 2] 11']);
 });
+
+// ── ADR-019：キュー・スタック・優先度つきキュー ──
+
+test('ADR-019 例 1：並びは本物の println と同じ（ArrayDeque の push は左が先頭、Stack は右が上、PriorityQueue はヒープの配列の順）', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Deque<Integer> stack = new ArrayDeque<>();',
+    '        stack.push(1); stack.push(2); stack.push(3);',
+    '        System.out.println(stack);',
+    '        Queue<Integer> q = new LinkedList<>();',
+    '        q.offer(1); q.offer(2); q.offer(3); q.poll();',
+    '        System.out.println(q);',
+    '        Stack<Integer> s = new Stack<>();',
+    '        s.push(1); s.push(2); s.push(3);',
+    '        System.out.println(s);',
+    '        PriorityQueue<Integer> pq = new PriorityQueue<>();',
+    '        for (int x : new int[]{5, 1, 4, 2, 3}) pq.add(x);',
+    '        System.out.println(pq);',
+    '        System.out.println(pq.poll());',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['[3, 2, 1]', '[2, 3]', '[1, 2, 3]', '[1, 2, 4, 5, 3]', '1']);
+});
+
+test('ADR-019 例 2：メモリのビューで stack は ArrayDeque<Integer>(3)、中身は [3, 2, 1] の並び', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Deque<Integer> stack = new ArrayDeque<>();',
+    '        stack.push(1); stack.push(2); stack.push(3);',
+    '        int n = stack.size();',
+  ].join('\n'));
+  const vars = stops(src).at(-1).vars;
+  assert.equal(javaValueModel.kind(vars.stack), 'sequence');
+  assert.equal(javaValueModel.label(vars.stack), 'ArrayDeque<Integer>(3)');
+  assert.deepEqual([...vars.stack], [3, 2, 1]);
+});
+
+test('ADR-019 例 3：空の Stack の pop は EmptyStackException、空の ArrayDeque の pop は NoSuchElementException、poll は null', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        System.out.println(new ArrayDeque<Integer>().poll());',
+    '        try { new Stack<Integer>().pop(); } catch (RuntimeException e) { System.out.println(e); }',
+    '        try { new ArrayDeque<Integer>().push(null); } catch (RuntimeException e) { System.out.println(e); }',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['null', 'java.util.EmptyStackException', 'java.lang.NullPointerException']);
+  const e = compileError('import java.util.*;\n' + main('        new ArrayDeque<Integer>().pop();'));
+  assert.equal(e?.name, 'ExecutionError');
+  assert.match(e.message, /java\.util\.NoSuchElementException/);
+});
+
+test('ADR-019 例 4：Queue の変数に push はコンパイルエラー（javac と同じ cannot find symbol）', () => {
+  const e = compileError('import java.util.*;\n' + main([
+    '        Queue<Integer> q = new LinkedList<>();',
+    '        q.push(1);',
+  ].join('\n')));
+  assert.ok(e);
+  assert.equal(e.line, 5);
+  assert.equal(e.javac, 'cannot find symbol');
+});

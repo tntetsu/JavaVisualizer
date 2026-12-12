@@ -243,6 +243,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `Integer`・`Long`・`Double` などの包み | 中のプリミティブと同じ形（`1000`）。宣言の型は `types` で分かる |
 | 配列 | `{"type": "array", "elemType": "int", "items": [...]}`（2 次元は配列の配列。`elemType` は `"int[]"`） |
 | `ArrayList`・`List.of` | `{"type": "list", "class": "ArrayList", "items": [...]}`（`List.of` は `"class": "List"`） |
+| `LinkedList`・`Stack`・`ArrayDeque`・`PriorityQueue` | `{"type": "list", "class": "ArrayDeque", "items": [...]}`（`class` は作ったクラスの名前。並びは繰り返しの順＝本物の `println` と同じ。`Stack` は下から、`PriorityQueue` はヒープの配列の順。[ADR-019](adr/ADR-019-queues-and-stacks.md)） |
 | `HashSet`・`TreeSet` など | `{"type": "set", "class": "HashSet", "items": [...]}`（並びは繰り返しの順＝本物と同じ） |
 | `HashMap`・`TreeMap` など | `{"type": "map", "class": "HashMap", "entries": [[key, value], ...]}`（並びは繰り返しの順） |
 | `Map.Entry` | `{"type": "entry", "key": ..., "value": ...}` |
@@ -282,7 +283,6 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
 | try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError（not supported） |
-| `ArrayDeque`・`LinkedList`・`PriorityQueue` | `java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<>();` | CompileError（cannot find symbol） |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError（cannot find symbol） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |

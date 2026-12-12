@@ -189,6 +189,7 @@ export const BUILTIN_CLASSES = new Map([
   Runnable,
   new JClass('InputMismatchException', NoSuchElementException, { builtin: true, pkg: 'java.util' }),
   new JClass('ConcurrentModificationException', RuntimeException, { builtin: true, pkg: 'java.util' }),
+  new JClass('EmptyStackException', RuntimeException, { builtin: true, pkg: 'java.util' }),   // Stack の pop・peek（ADR-019）
   // printf の書式の誤り（%q・%d に文字列）。本物と同じく IllegalFormatException の下
   IllegalFormatException,
   new JClass('UnknownFormatConversionException', IllegalFormatException, { builtin: true, pkg: 'java.util' }),

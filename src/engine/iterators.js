@@ -14,16 +14,23 @@
  * - リストは今の中身をたどる（ArrayList の Itr と同じく、位置 cursor と最後に返した位置 lastRet）。リストは変更の回数を
  *   持たないので、外で長さが変わったことで ConcurrentModificationException にする
  * - remove()：next() の前・2 回続けては IllegalStateException、List.of・Set.of は UnsupportedOperationException
+ * - LinkedList・Stack・ArrayDeque・PriorityQueue は queues.js の queueIterator（本物の各クラスのイテレーター。ADR-019）
  */
 import { JavaError, isList, isSet } from './values.js';
 import { sourceMap, mapRemove, VOID } from './maps.js';
 import { callListMethod } from './collections.js';
+import { isQueueKind, queueIterator } from './queues.js';
 
 export const isIterator = (v) => v !== null && typeof v === 'object' && v.__type__ === 'JIterator';
 
 /** coll.iterator() */
-export function makeIterator(coll) {
+export function makeIterator(coll, ctx) {
   const it = { __type__: 'JIterator', kind: 'Iterator' };
+  // LinkedList・Stack・ArrayDeque・PriorityQueue は、本物のイテレーターの進み方を queues.js が再現する（ADR-019）
+  if (isQueueKind(coll)) {
+    Object.defineProperty(it, '__it', { value: { queue: queueIterator(coll, ctx) }, enumerable: false });
+    return it;
+  }
   const src = isList(coll) && !coll.__jview ? null : sourceMap(coll);
   const state = src
     ? { coll, src, entries: [...src.entries], items: [...coll], pos: 0, last: -1, mod0: src.__t.modCount }
@@ -40,6 +47,14 @@ const immutable = (c) => (isSet(c) ? c.__jsetMap && c.__jset === 'Set' : c.__jli
 /** hasNext・next・remove（ほかの名前は静的な検査が先に止める。undefined を返す） */
 export function callIteratorMethod(it, name, args, ctx) {
   const s = it.__it;
+  if (s.queue) {
+    switch (name) {
+      case 'hasNext': return s.queue.hasNext();
+      case 'next': return s.queue.next();
+      case 'remove': s.queue.remove(); return VOID;
+    }
+    return undefined;
+  }
   const changed = () => (s.src ? s.src.__t.modCount !== s.mod0 : s.coll.length !== s.size0);
   const size = () => (s.src ? s.items.length : s.coll.length);
   switch (name) {

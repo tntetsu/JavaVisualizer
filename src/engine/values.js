@@ -125,7 +125,8 @@ export function typeName(v) {
   if (isChar(v)) return 'char';
   if (isBool(v)) return 'boolean';
   if (isString(v)) return 'String';
-  if (isList(v)) return v.__jlistElem ? `ArrayList<${v.__jlistElem}>` : 'ArrayList';
+  // List.of・toList() の値も ArrayList と書いてきた（ADR-007）。LinkedList などは種類の名前（ADR-019）
+  if (isList(v)) { const k = /^(List|Collection)$/.test(v.__jlist) ? 'ArrayList' : v.__jlist; return v.__jlistElem ? `${k}<${v.__jlistElem}>` : k; }
   if (isSet(v)) return v.__jsetElem ? `${v.__jset}<${v.__jsetElem}>` : v.__jset;
   if (isMap(v)) return v.keyType ? `${v.kind}<${v.keyType},${v.valType}>` : v.kind;
   if (isEntry(v)) return 'Entry';

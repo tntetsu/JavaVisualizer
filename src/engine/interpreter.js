@@ -39,6 +39,7 @@ import {
   isStream, isOptional, isCollector, streamOf, callStreamMethod, callOptionalMethod, createStreamBuiltins, arraysStream, optionalString,
 } from './streams.js';
 import { isIterator, makeIterator, callIteratorMethod } from './iterators.js';
+import { QUEUE_KINDS, NON_LIST_KINDS, isQueueKind, callQueueMethod, constructQueue, queueIterator } from './queues.js';
 // 駆動役と書き込みの追跡は共通コアのもの（JSInterpreter の ADR-019。台帳 XR-030。前はこのリポジトリに写しを持っていた）
 import { drive, TrackingRecorder, TrackedMap, noteHeapWrite } from 'js-interpreter/core';
 
@@ -392,6 +393,7 @@ export function stringOf(v, rt) {
 export function javaEquals(a, b, rt) {
   if (a === null || b === null) return a === b;
   if (isString(a)) return isString(b) && a.s === b.s;
+  if (isList(a) && NON_LIST_KINDS.has(a.__jlist)) return a === b;   // ArrayDeque・PriorityQueue は Object の equals（ADR-019）
   if (isList(a)) return callListMethod(a, 'equals', [b], rt.bctx) === true;
   if (isMap(a)) return callMapMethod(a, 'equals', [b], rt.bctx) === true;
   if (isSet(a)) return callSetMethod(a, 'equals', [b], rt.bctx) === true;
@@ -435,6 +437,7 @@ export function javaHashCode(v, rt) {
     buf.setFloat64(0, Number.isNaN(v.v) ? NaN : v.v);
     return (buf.getInt32(0) ^ buf.getInt32(4)) | 0;
   }
+  if (isList(v) && NON_LIST_KINDS.has(v.__jlist)) return identityHash(v, rt);
   if (isList(v)) return callListMethod(v, 'hashCode', [], rt.bctx);
   if (isMap(v)) return mapHashCode(v, rt.bctx);
   if (isSet(v)) return setHashCode(v, rt.bctx);
@@ -691,10 +694,10 @@ function argDistance(v, t) {
   if (isArrayType(t)) return isArray(v) ? 0 : -1;
   // ラッパー型（Integer は int の値を包む）・リスト
   if (BOXES[t]) { const d = argDistance(v, BOXES[t]); return d === 0 ? 1 : -1; }
-  if (/^(ArrayList|List)$/.test(baseType(t))) return isList(v) ? 0 : -1;
+  if (/^(ArrayList|List|LinkedList|Stack|ArrayDeque|PriorityQueue|Queue|Deque)$/.test(baseType(t))) return instanceOf(v, t) ? 0 : -1;
   if (/^(Map|HashMap|TreeMap|LinkedHashMap)$/.test(baseType(t))) return isMap(v) ? 0 : -1;
   if (/^(Set|HashSet|TreeSet|LinkedHashSet)$/.test(baseType(t))) return isSet(v) ? 0 : -1;
-  if (baseType(t) === 'Collection') return isList(v) || isSet(v) ? 1 : -1;
+  if (baseType(t) === 'Collection') return isList(v) || isSet(v) ? 1 : -1;   // ArrayDeque・PriorityQueue も（印は __jlist。ADR-019）
   if (baseType(t) === 'Entry') return isEntry(v) ? 0 : -1;
   if (isJObject(v)) {
     let dist = 0;
@@ -778,10 +781,11 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
   const o = node.object;
   // ArrayList::new・HashMap::new・StringBuilder::new（組み込みのクラスのコンストラクタ）
   const lib = o.type === 'Identifier' && node.name === 'new' && !localScope(o.name, env) && !rt.classes.has(o.name) ? o.name : null;
-  if (lib && (lib === 'ArrayList' || lib === 'StringBuilder' || MAP_KINDS.has(lib) || SET_KINDS.has(lib))) {
+  if (lib && (lib === 'ArrayList' || lib === 'StringBuilder' || MAP_KINDS.has(lib) || SET_KINDS.has(lib) || QUEUE_KINDS.has(lib))) {
     const f = { __type__: 'JLambda', name: node.text };
     const make = (args) => (lib === 'ArrayList' ? makeList(Array.isArray(args[0]) ? args[0] : [])
       : lib === 'StringBuilder' ? makeStringBuilder(args, rt.bctx)
+        : QUEUE_KINDS.has(lib) ? constructQueue(lib, args, null, rt.bctx)
         : MAP_KINDS.has(lib) ? constructMap(lib, args, {}, rt.bctx) : constructSet(lib, args, null, rt.bctx));
     Object.defineProperty(f, '__fn', { value: { native: make }, enumerable: false });
     return f;
@@ -1050,7 +1054,12 @@ function instanceOf(v, t) {
   if (v === null) return false;
   t = baseType(t);
   if (t === 'Object') return true;
-  if (t === 'ArrayList' || t === 'List') return isList(v);
+  // リストの印 __jlist の種類（ADR-007・ADR-019）。ArrayList は List.of・toList() の値も含めてきた（ADR-007）
+  if (t === 'ArrayList') return isList(v) && !QUEUE_KINDS.has(v.__jlist);
+  if (t === 'List') return isList(v) && !NON_LIST_KINDS.has(v.__jlist);
+  if (QUEUE_KINDS.has(t)) return isList(v) && v.__jlist === t;
+  if (t === 'Queue') return isList(v) && /^(LinkedList|ArrayDeque|PriorityQueue)$/.test(v.__jlist);
+  if (t === 'Deque') return isList(v) && /^(LinkedList|ArrayDeque)$/.test(v.__jlist);
   if (t === 'Map' || t === 'Set' || t === 'Collection' || t === 'Entry') {
     return t === 'Map' ? isMap(v) : t === 'Set' ? isSet(v) : t === 'Entry' ? isEntry(v) : isList(v) || isSet(v);
   }
@@ -1269,10 +1278,15 @@ function* _eval(node, env, rt, depth, callDepth) {
       // 集合・マップの keySet などは、はじめの中身を順にたどる。途中で元のマップが変わったら、次の要素へ進むときに
       // ConcurrentModificationException（本物の HashMap の繰り返しと同じ。最後の要素のあとは何も起きない。ADR-009）
       const src = sourceMap(coll);
-      const items = src ? [...coll] : coll;
+      // LinkedList・Stack・ArrayDeque・PriorityQueue は、本物のイテレーターの進み方で回す（ADR-019）
+      const qit = isQueueKind(coll) ? queueIterator(coll, rt.bctx) : null;
+      const items = src ? [...coll] : qit ? [] : coll;
       const mod0 = src?.__t.modCount;
-      for (let i = 0; i < items.length; i++) {
+      for (let i = 0; qit ? qit.hasNext() : i < items.length; i++) {
         if (src && i > 0 && src.__t.modCount !== mod0) throw new JavaError('ConcurrentModificationException', null, node.right.loc);
+        if (qit) {
+          try { items[i] = qit.next(); } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = node.right.loc; throw e; }
+        }
         const ienv = new JScope(env, 'block');
         const t = node.varType === 'var' ? (coll.__jelem ?? coll.__jlistElem ?? coll.__jsetElem ?? undefined) : node.varType;
         rt.recorder.record(binding, ienv, d, callDepth, () => {
@@ -1472,6 +1486,16 @@ function* _eval(node, env, rt, depth, callDepth) {
         // new ArrayList<>()・new ArrayList<>(容量)・new ArrayList<>(別のリスト)。要素の型は静的な検査が付けた印（ADR-007）
         if (args[0] === null) throw new JavaError('NullPointerException', null, node.loc);
         return makeList(Array.isArray(args[0]) ? args[0] : [], { elemType: node.elemType ?? null });
+      }
+      // LinkedList・Stack・ArrayDeque・PriorityQueue。要素の型は静的な検査が付けた印（ADR-019）
+      if (QUEUE_KINDS.has(name) && !rt.classes.has(name)) {
+        const args = yield* evAll(node.arguments);
+        try {
+          return constructQueue(name, args, node.elemType ?? null, rt.bctx);
+        } catch (e) {
+          if (e instanceof JavaError && !e.loc) e.loc = node.loc;
+          throw e;
+        }
       }
       // HashMap・TreeMap・LinkedHashMap・HashSet・TreeSet・LinkedHashSet。型引数は静的な検査が付けた印（ADR-009）
       if ((MAP_KINDS.has(name) || SET_KINDS.has(name)) && name !== 'Map' && name !== 'Set' && !rt.classes.has(name)) {
@@ -1692,10 +1716,11 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   let r;
   try {
     if ((isList(obj) || isSet(obj)) && name === 'stream') r = streamOf(obj);   // ADR-011
-    else if ((isList(obj) || isSet(obj)) && name === 'iterator') r = makeIterator(obj);
+    else if ((isList(obj) || isSet(obj)) && name === 'iterator') r = makeIterator(obj, rt.bctx);
     else if (isIterator(obj)) r = callIteratorMethod(obj, name, args, rt.bctx);
     else if (isStream(obj)) r = callStreamMethod(obj, name, args, rt.bctx);
     else if (isOptional(obj)) r = callOptionalMethod(obj, name, args, rt.bctx);
+    else if (isQueueKind(obj)) r = callQueueMethod(obj, name, args, rt.bctx, node.argTypes);   // ADR-019
     else if (isList(obj)) r = callListMethod(obj, name, args, rt.bctx, node.argTypes);
     else if (isMap(obj)) r = callMapMethod(obj, name, args, rt.bctx, makeList);
     else if (isSet(obj)) r = callSetMethod(obj, name, args, rt.bctx);
@@ -1716,6 +1741,7 @@ const PURE_CLASSES = new Set(['Math', 'Integer', 'Long', 'Double', 'Character', 
   'Stream', 'IntStream', 'Optional', 'Collectors']);
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
 const READ_ONLY = new Set(['get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
+  'peek', 'element', 'getFirst', 'getLast', 'peekFirst', 'peekLast', 'empty', 'search',
   'lastIndexOf', 'equals', 'hashCode', 'toString', 'length', 'charAt', 'stream', 'getKey', 'getValue', 'first', 'last',
   'firstKey', 'lastKey', 'keySet', 'values', 'entrySet', 'subList', 'substring', 'compareTo', 'iterator']);
 

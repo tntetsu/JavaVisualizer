@@ -54,6 +54,10 @@ export const listString = (list, ctx) => `[${list.map(x => (x === list ? '(this 
 // ── ArrayList・List.of ────────────────────────────────────────────────────────
 
 const INDEX_TYPES = new Set(['int', 'short', 'byte', 'char']);
+/** List でない種類（ArrayDeque・PriorityQueue。List.equals の相手にならない。ADR-019） */
+const NON_LIST = new Set(['ArrayDeque', 'PriorityQueue']);
+/** 変えられないリスト（List.of・toList()・マップの values()） */
+const FIXED = new Set(['List', 'Collection']);
 
 /** void のメソッドの戻り値の印（undefined は「メソッドが見つからない」に使う。評価器が undefined に直す） */
 export const VOID_LIST = Symbol.for('java.void');
@@ -67,7 +71,7 @@ export function cmpWith(c, a, b, ctx) {
 }
 
 export function callListMethod(list, name, args, ctx, argTypes = []) {
-  const mutable = list.__jlist === 'ArrayList';
+  const mutable = !FIXED.has(list.__jlist);   // List.of・values() は変えられない（LinkedList・Stack は変えられる。ADR-019）
   const need = () => { if (!mutable) throw unsupported(); };
   const checkIndex = (i) => { if (i < 0 || i >= list.length) throw oob(i, list.length); };
   const indexOf = (o) => list.findIndex(x => ctx.equals(o, x));
@@ -119,7 +123,7 @@ export function callListMethod(list, name, args, ctx, argTypes = []) {
     }
     case 'replaceAll': { need(); nn(a0); for (let i = 0; i < list.length; i++) list[i] = ctx.call(a0, [list[i]], 'apply'); return VOID_LIST; }
     case 'toString': return S(listString(list, ctx));
-    case 'equals': return isList(a0) && a0.length === list.length && list.every((x, i) => ctx.equals(x, a0[i]));
+    case 'equals': return isList(a0) && !NON_LIST.has(a0.__jlist) && a0.length === list.length && list.every((x, i) => ctx.equals(x, a0[i]));
     case 'hashCode': return list.reduce((h, x) => (Math.imul(31, h) + ctx.hashCode(x)) | 0, 1);
   }
   return undefined;
@@ -135,8 +139,8 @@ export function createCollectionBuiltins() {
       },
     }, 'java.util')],
     ['Collections', new JBuiltin('Collections', {
-      sort: ([list, c], ctx) => { if (list.__jlist !== 'ArrayList') throw unsupported(); sortInPlace(list, (x, y) => cmpWith(c, x, y, ctx)); return undefined; },
-      reverse: ([list]) => { if (list.__jlist !== 'ArrayList') throw unsupported(); list.reverse(); return undefined; },
+      sort: ([list, c], ctx) => { if (FIXED.has(list.__jlist)) throw unsupported(); sortInPlace(list, (x, y) => cmpWith(c, x, y, ctx)); return undefined; },
+      reverse: ([list]) => { if (FIXED.has(list.__jlist)) throw unsupported(); list.reverse(); return undefined; },
       swap: ([list, i, j]) => {
         if (i < 0 || i >= list.length) throw oob(i, list.length);
         if (j < 0 || j >= list.length) throw oob(j, list.length);

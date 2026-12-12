@@ -87,6 +87,10 @@
         [
           "19_linked_list",
           "Linked List"
+        ],
+        [
+          "35_queue_bfs",
+          "Queue / Stack (BFS)"
         ]
       ]
     },

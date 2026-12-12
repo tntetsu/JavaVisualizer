@@ -196,6 +196,33 @@ public class TraceStates {
                 ArrayReference data = (ArrayReference) o.getValue(t.fieldByName("elementData"));
                 return listRepr(data == null ? List.of() : data.getValues(0, size), depth);
             }
+            // キュー・スタック（ADR-019）：どれも本物の繰り返しの順（println と同じ）に書く
+            case "java.util.LinkedList" -> {
+                List<Value> vs = new ArrayList<>();
+                for (Value nd = o.getValue(t.fieldByName("first")); nd instanceof ObjectReference r; ) {
+                    ReferenceType nt = r.referenceType();
+                    vs.add(r.getValue(nt.fieldByName("item")));
+                    nd = r.getValue(nt.fieldByName("next"));
+                }
+                return listRepr(vs, depth);
+            }
+            case "java.util.Stack" -> {
+                int size = ((IntegerValue) o.getValue(fieldOf(t, "elementCount"))).value();
+                return listRepr(((ArrayReference) o.getValue(fieldOf(t, "elementData"))).getValues(0, size), depth);
+            }
+            case "java.util.PriorityQueue" -> {
+                int size = ((IntegerValue) o.getValue(t.fieldByName("size"))).value();
+                return listRepr(((ArrayReference) o.getValue(t.fieldByName("queue"))).getValues(0, size), depth);
+            }
+            case "java.util.ArrayDeque" -> {
+                ArrayReference es = (ArrayReference) o.getValue(t.fieldByName("elements"));
+                int head = ((IntegerValue) o.getValue(t.fieldByName("head"))).value();
+                int tail = ((IntegerValue) o.getValue(t.fieldByName("tail"))).value();
+                int cap = es.length();
+                List<Value> vs = new ArrayList<>();
+                for (int i = head, k = (tail - head + cap) % cap; k > 0; i = (i + 1) % cap, k--) vs.add(es.getValue(i));
+                return listRepr(vs, depth);
+            }
             case "java.util.ImmutableCollections$ListN" -> {
                 ArrayReference data = (ArrayReference) o.getValue(t.fieldByName("elements"));
                 return listRepr(data.getValues(), depth);

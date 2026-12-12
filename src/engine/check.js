@@ -62,8 +62,15 @@ const COLL_SUPER = {
   ArrayList: ['List', 'Collection'], List: ['Collection'], Collection: [],
   HashSet: ['Set', 'Collection'], LinkedHashSet: ['HashSet', 'Set', 'Collection'], TreeSet: ['Set', 'Collection'], Set: ['Collection'],
   HashMap: ['Map'], LinkedHashMap: ['HashMap', 'Map'], TreeMap: ['Map'], Map: [], Entry: [], Iterator: [],
+  // キュー・スタック（ADR-019）
+  LinkedList: ['List', 'Deque', 'Queue', 'Collection'], Stack: ['List', 'Collection'],
+  ArrayDeque: ['Deque', 'Queue', 'Collection'], PriorityQueue: ['Queue', 'Collection'], Deque: ['Queue', 'Collection'], Queue: ['Collection'],
 };
-const LIST_TYPES = new Set(['ArrayList', 'List']);
+const LIST_TYPES = new Set(['ArrayList', 'List', 'LinkedList', 'Stack']);
+/** List でないキュー（ADR-019）。LinkedList・Stack はリストの型として調べ、キュー・スタックのメソッドは queueCallType で */
+const QUEUE_TYPES = new Set(['Queue', 'Deque', 'ArrayDeque', 'PriorityQueue']);
+/** new できるキュー・スタック（ADR-019） */
+const QUEUE_CLASSES = new Set(['LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 const SET_TYPES = new Set(['HashSet', 'LinkedHashSet', 'TreeSet', 'Set', 'Collection']);
 const MAP_TYPES = new Set(['HashMap', 'LinkedHashMap', 'TreeMap', 'Map']);
 /** 拡張 for で繰り返せるコレクション（リスト・集合・values() の Collection） */
@@ -130,8 +137,8 @@ const STREAM_TYPES = new Set(['Stream', 'IntStream', 'DoubleStream', 'Optional',
 const isFn = (n) => n && (n.type === 'LambdaExpression' || n.type === 'MethodReference');
 
 /** javac のメッセージの、メソッドの持ち主の書き方（interface Map<K,V>・class HashSet<E>） */
-const ownerText = (base) => `${/^(Map|Set|Collection|List)$/.test(base) ? 'interface' : 'class'} ${base}<${MAP_TYPES.has(base) ? 'K,V' : 'E'}>`;
-const isIterableType = (t) => t !== null && (LIST_TYPES.has(baseType(t)) || SET_TYPES.has(baseType(t)));
+const ownerText = (base) => `${/^(Map|Set|Collection|List|Queue|Deque)$/.test(base) ? 'interface' : 'class'} ${base}<${MAP_TYPES.has(base) ? 'K,V' : 'E'}>`;
+const isIterableType = (t) => t !== null && (LIST_TYPES.has(baseType(t)) || SET_TYPES.has(baseType(t)) || QUEUE_TYPES.has(baseType(t)));
 
 function assignable(from, to, classes, node) {
   if (from === '<lambda>') return to === null || fiDescriptor(to, classes) !== null;   // ラムダ式は関数型インターフェースに入る
@@ -298,7 +305,8 @@ const SCANNER_METHODS = {
 
 /** java.util のクラス（import が要る） */
 const JAVA_UTIL = new Set(['Scanner', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
-  'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator']);
+  'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator',
+  'Queue', 'Deque', 'LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 
 /** java.util.stream のクラス（import が要る。ADR-011） */
 const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']);
@@ -1305,7 +1313,7 @@ export function check(ast, classes) {
     const b = baseType(ot);
     const [A = null, B = null] = typeArgs(ot);
     const one = (t) => { fnTargets[argTypes.length - 1] = t; };
-    if (LIST_TYPES.has(b) || SET_TYPES.has(b)) {
+    if (LIST_TYPES.has(b) || SET_TYPES.has(b) || QUEUE_TYPES.has(b)) {
       switch (name) {
         case 'stream': return A ? `Stream<${A}>` : 'Stream';   // ADR-011
         case 'forEach': one(A ? `Consumer<${A}>` : 'Consumer'); return 'void';
@@ -1340,6 +1348,32 @@ export function check(ast, classes) {
     if (!ok) throw err(`${name} を作るときに渡せるのは、${isMapCls ? 'マップ' : 'コレクション'}${name.startsWith('Tree') ? '' : 'か容量（int）'}だけです`, n.loc, `no suitable constructor found for ${name}(${argTypes.join(',')})`);
   }
 
+  /**
+   * new LinkedList<>(…)・new Stack<>()・new ArrayDeque<>(…)・new PriorityQueue<>(…) の引数（ADR-019）。
+   * LinkedList：なし・コレクション、Stack：なし、ArrayDeque：なし・容量・コレクション、
+   * PriorityQueue：なし・容量・比べ方・(容量, 比べ方)・コレクション
+   */
+  function checkQueueCtor(n, name, argTypes) {
+    const [a, b2] = argTypes;
+    const isInt = (t) => t === null || widens(unboxType(t), 'int');
+    const isCmp = (t) => t === null || t === '<lambda>' || baseType(t) === 'Comparator';
+    const isColl = (t) => t === null || isIterableType(t);
+    let ok;
+    switch (argTypes.length) {
+      case 0: ok = true; break;
+      case 1: ok = name === 'LinkedList' ? isColl(a)
+        : name === 'ArrayDeque' ? isInt(a) || isColl(a)
+          : name === 'PriorityQueue' ? isInt(a) || isCmp(a) || isColl(a) : false;
+        break;
+      case 2: ok = name === 'PriorityQueue' && isInt(a) && isCmp(b2); break;
+      default: ok = false;
+    }
+    if (!ok) {
+      const forms = { LinkedList: '()・(コレクション)', Stack: '()', ArrayDeque: '()・(容量)・(コレクション)', PriorityQueue: '()・(容量)・(比べ方)・(容量, 比べ方)・(コレクション)' }[name];
+      throw err(`${name} を作るときに渡せる引数の形は ${forms} です`, n.loc, n.genericType?.endsWith('<>') ? `cannot infer type arguments for ${name}<>` : `no suitable constructor found for ${name}(${argTypes.join(',')})`);
+    }
+  }
+
   /** Map のメソッドの戻り値の型（キー・値の型も確かめる。ADR-009） */
   function mapCallType(n, name, ot, argTypes, loc) {
     const [K = 'Object', V = 'Object'] = typeArgs(ot);
@@ -1371,7 +1405,9 @@ export function check(ast, classes) {
     const E = typeArgs(ot)[0] ?? 'Object';
     switch (name) {
       case 'size': case 'hashCode': return 'int';
-      case 'isEmpty': case 'contains': case 'remove': case 'equals': case 'containsAll': case 'addAll': case 'removeAll': case 'retainAll': return 'boolean';
+      // remove は Collection.remove(Object)：受け手が ArrayList・LinkedList でも、値で除く（ADR-019）
+      case 'remove': markType(n, 'argTypes', ['Object']); return 'boolean';
+      case 'isEmpty': case 'contains': case 'equals': case 'containsAll': case 'addAll': case 'removeAll': case 'retainAll': return 'boolean';
       case 'add':
         if (!assignable(argTypes[0], E, classes)) {
           throw err(`${E} の集合に ${argTypes[0]} の値は入れられません`, n.loc, `method add in ${ownerText(baseType(ot))} cannot be applied to given types;`);
@@ -1406,6 +1442,59 @@ export function check(ast, classes) {
       case 'hashCode': return 'int';
     }
     throw err(`Map.Entry に ${name}(…) はありません`, loc, 'cannot find symbol');
+  }
+
+  /**
+   * Queue・Deque・ArrayDeque・PriorityQueue のメソッドと、LinkedList・Stack のキュー・スタックのメソッドの戻り値の型（ADR-019）。
+   * LinkedList・Stack の List のメソッドは undefined を返し、listCallType に任せる
+   */
+  function queueCallType(n, name, ot, argTypes, loc) {
+    const b = baseType(ot);
+    const E = typeArgs(ot)[0] ?? 'Object';
+    const elemArg = () => {
+      inferDiamond(n.arguments[0], E);
+      if (argTypes.length !== 1 || !assignable(argTypes[0], E, classes)) {
+        throw err(`${E} の${b === 'Stack' ? 'スタック' : 'キュー'}に ${argTypes[0] ?? '（なし）'} の値は入れられません`, n.loc, `method ${name} in ${ownerText(b)} cannot be applied to given types;`);
+      }
+      markUnbox(n.arguments[0], argTypes[0], E);
+    };
+    const isQueue = b !== 'Stack';   // Queue のメソッドを持つ（LinkedList・ArrayDeque・PriorityQueue・Queue・Deque）
+    const isDeque = /^(Deque|ArrayDeque|LinkedList)$/.test(b);
+    if (b === 'Stack') {
+      switch (name) {
+        case 'push': elemArg(); return E;
+        case 'pop': case 'peek': return E;
+        case 'empty': return 'boolean';
+        case 'search': return 'int';
+      }
+      return undefined;
+    }
+    if (isQueue) {
+      switch (name) {
+        case 'offer': elemArg(); return 'boolean';
+        case 'poll': case 'element': case 'peek': return E;
+        case 'remove': if (argTypes.length === 0) return E; break;
+        case 'add': if (!LIST_TYPES.has(b)) { elemArg(); return 'boolean'; } break;
+      }
+    }
+    if (isDeque) {
+      switch (name) {
+        case 'push': case 'addFirst': case 'addLast': elemArg(); return 'void';
+        case 'offerFirst': case 'offerLast': elemArg(); return 'boolean';
+        case 'pop': case 'removeFirst': case 'removeLast': case 'pollFirst': case 'pollLast':
+        case 'getFirst': case 'getLast': case 'peekFirst': case 'peekLast': return E;
+      }
+    }
+    if (LIST_TYPES.has(b)) return undefined;
+    switch (name) {
+      case 'size': case 'hashCode': return 'int';
+      case 'remove': markType(n, 'argTypes', ['Object']); return 'boolean';   // Collection.remove(Object)
+      case 'isEmpty': case 'contains': case 'equals': case 'addAll': return 'boolean';
+      case 'clear': return 'void';
+      case 'toString': return 'String';
+      case 'iterator': return `Iterator<${E}>`;
+    }
+    throw err(`${b} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
   }
 
   /** ArrayList・List のメソッドの戻り値の型（引数の型も確かめる。ADR-007） */
@@ -1520,6 +1609,10 @@ export function check(ast, classes) {
         throw err(`Arrays.${name}(…) に渡す引数の数が合いません（${name === 'sort' ? '(配列)・(配列, 始め, 終わり) など' : '(配列, 値)・(配列, 始め, 終わり, 値)'}）`, n.loc,
           `no suitable method found for ${name}(${argTypes.join(',')})`);
       }
+      // Collections.sort・reverse・swap は List だけ（ArrayDeque・PriorityQueue は List ではない。ADR-019）
+      if (b === 'Collections' && /^(sort|reverse|swap)$/.test(name) && argTypes[0] && COLL_SUPER[baseType(argTypes[0])] && !LIST_TYPES.has(baseType(argTypes[0]))) {
+        throw err(`Collections.${name}(…) に渡せるのはリスト（List）だけです（${baseType(argTypes[0])} は List ではありません）`, n.loc, `no suitable method found for ${name}(${argTypes.join(',')})`);
+      }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
       const r = STATIC_RETURNS[b]?.[name];
@@ -1544,6 +1637,10 @@ export function check(ast, classes) {
     // コレクションの、ラムダ式を受け取るメソッド（ADR-010）
     const lam = lambdaMethodType(n, ot, name, argTypes, fnTargets);
     if (lam !== undefined) return lam;
+    if (QUEUE_TYPES.has(baseType(ot)) || QUEUE_CLASSES.has(baseType(ot))) {
+      const q = queueCallType(n, name, ot, argTypes, c.loc);
+      if (q !== undefined) return q;
+    }
     if (LIST_TYPES.has(baseType(ot))) return listCallType(n, name, ot, argTypes, c.loc);
     if (SET_TYPES.has(baseType(ot))) return setCallType(n, name, ot, argTypes, c.loc);
     if (MAP_TYPES.has(baseType(ot))) return mapCallType(n, name, ot, argTypes, c.loc);
@@ -1802,6 +1899,18 @@ export function check(ast, classes) {
           return diamondFromArg(n, argTypes, false) ?? n.genericType ?? 'ArrayList';
         }
         if (name === 'StringBuilder' && !classes.has(name)) return 'StringBuilder';
+        // Queue・Deque（new できない）と LinkedList・Stack・ArrayDeque・PriorityQueue（ADR-019）
+        if ((name === 'Queue' || name === 'Deque') && !classes.has(name)) {
+          throw err(`インターフェース ${name} は new で作れません（${name === 'Queue' ? 'LinkedList・ArrayDeque・PriorityQueue' : 'ArrayDeque・LinkedList'} などを new します）`, n.loc, `${name} is abstract; cannot be instantiated`);
+        }
+        if (QUEUE_CLASSES.has(name) && !classes.has(name)) {
+          const ta = typeArgs(n.genericType ?? '');
+          if (ta[0]) markType(n, 'elemType', ta[0]);
+          checkQueueCtor(n, name, argTypes);
+          const E = ta[0] ?? n.typeArgs?.[0] ?? null;
+          checkFnArgs([E ? `Comparator<${E}>` : 'Comparator', E ? `Comparator<${E}>` : 'Comparator']);
+          return diamondFromArg(n, argTypes, false) ?? n.genericType ?? name;
+        }
         // HashMap・HashSet など（ADR-009）。型引数（<> は代入先から決めた印）を、評価器が表示（HashMap<String, Integer>）に使う
         if ((MAP_TYPES.has(name) || SET_TYPES.has(name)) && !classes.has(name)) {
           if (name === 'Map' || name === 'Set' || name === 'Collection') {

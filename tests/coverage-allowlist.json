@@ -226,5 +226,20 @@
       "code": "return result('internal-error', trace, logs, { type: null, message: e.message, line: null, column: null }, e.runtime);",
       "why": "実行の途中で、エンジン自体が誤った（静的な検査は通したが、評価器に形がない）とき。前は Arrays.sort(配列, 始め, 終わり) と list.addAll(位置, コレクション) で起きたが、2026-12-11 に直したので、今わかっている形はない（見つけたら直すか、docs/library.md の Known Limitations に書く）"
     }
+  ],
+  "src/engine/queues.js": [
+    {
+      "code": "return undefined;",
+      "why": "メソッドが見つからないとき undefined を返す受け皿（ArrayDeque・PriorityQueue）。Queue・Deque・Collection の型で使えないメソッドは、静的な検査が先にコンパイルエラーにする"
+    },
+    {
+      "code": "return undefined;",
+      "nth": 1,
+      "why": "メソッドが見つからないとき undefined を返す受け皿（ArrayDeque・PriorityQueue）。Queue・Deque・Collection の型で使えないメソッドは、静的な検査が先にコンパイルエラーにする（PriorityQueue の側。同じ中身の 2 番目）"
+    },
+    {
+      "code": "throw new Error(`constructQueue: ${kind}`);",
+      "why": "constructQueue は QUEUE_KINDS の 4 つの名前でしか呼ばない（interpreter.js）ので、ここには来ない（守りの行）"
+    }
   ]
 }

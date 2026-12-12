@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- 反映済み: ADR-018 -->
+<!-- 反映済み: ADR-019 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -177,7 +177,7 @@
       <p>When you first open the app, it contains a sample program (the Fibonacci sequence).</p>
 
       <h3>Choosing a sample</h3>
-      <p>In edit mode, you can choose from 31 sample programs with the <strong>sample selector</strong> (drop-down) at the top.</p>
+      <p>In edit mode, you can choose from 32 sample programs with the <strong>sample selector</strong> (drop-down) at the top.</p>
       <figure>
         <img src="manual/en/screen-edit.png" alt="Edit mode: Edit and Run buttons and the sample selector at the top, bubble sort code on the left" width="1280" height="800" loading="lazy" />
         <figcaption>Edit mode (with the “Bubble Sort” sample selected)</figcaption>
@@ -190,7 +190,7 @@
           <tr><td>Sort (advanced)</td><td>Quick Sort, Merge Sort</td></tr>
           <tr><td>Sort (objects)</td><td>Sort objects by a numeric key, by a string key</td></tr>
           <tr><td>Math / Algorithms</td><td>Euclid GCD (loop / recursive), Factorial, Fibonacci (recursive / DP)</td></tr>
-          <tr><td>Data Structures</td><td>Binary Tree, Linked List</td></tr>
+          <tr><td>Data Structures</td><td>Binary Tree, Linked List, Queue &amp; Stack (breadth-first search, matching brackets)</td></tr>
           <tr><td>Classes</td><td><code>static</code> and instance fields, Class &amp; Inheritance, Interfaces &amp; polymorphism</td></tr>
           <tr><td>Java</td><td>Types &amp; references (integer division, <code>int</code> overflow, casts, <code>==</code> vs <code>equals</code>), Exceptions (<code>try</code>/<code>catch</code>), Input (<code>Scanner</code>), <code>enum</code> &amp; <code>switch</code> expressions, <code>ArrayList</code> &amp; <code>StringBuilder</code>, <code>HashMap</code> &amp; <code>HashSet</code>, Lambda expressions, Streams</td></tr>
           <tr><td>Study Tasks</td><td>Practice tasks (finding a bug, counting calls, tracing an intermediate state, etc.)</td></tr>
@@ -213,7 +213,7 @@
           <tr><td>Expressions</td><td>Arithmetic (integer division and overflow behave as in real Java), comparisons, <code>&amp;&amp;</code>/<code>||</code>/<code>!</code>, bitwise operators and shifts, the conditional operator <code>? :</code>, casts, <code>instanceof</code> (including the <code>o instanceof String s</code> form), string concatenation</td></tr>
           <tr><td>Methods</td><td><code>static</code> methods, instance methods, recursion, overloading, lambda expressions (<code>x -&gt; x * 2</code>, <code>(a, b) -&gt; { … }</code>) and method references (<code>Integer::sum</code>, <code>String::length</code>, <code>System.out::println</code>)</td></tr>
           <tr><td>Classes</td><td>Fields, constructors, <code>this</code>, <code>static</code> fields, constants (<code>static final</code>), inheritance with <code>super</code> and overriding, abstract classes, interfaces (with <code>default</code> methods), <code>Comparable</code>, <code>enum</code>, <code>static</code> nested classes, your own exceptions (<code>extends Exception</code>, etc.)</td></tr>
-          <tr><td>Standard library</td><td><code>System.out.println</code>/<code>print</code>/<code>printf</code>, <code>String.format</code>, the main <code>String</code> methods (<code>length</code>, <code>charAt</code>, <code>substring</code>, <code>indexOf</code>, <code>equals</code>, <code>compareTo</code>, <code>split</code>, etc.), <code>Math</code>, <code>Integer.parseInt</code>, <code>Integer.MAX_VALUE</code>, <code>Double.parseDouble</code>, the main <code>Character</code> methods, <code>Arrays.toString</code>, <code>Arrays.sort</code>, <code>Scanner</code>, <code>ArrayList</code>, <code>List.of</code>, <code>Collections</code>, <code>HashMap</code>, <code>TreeMap</code>, <code>LinkedHashMap</code>, <code>Map.of</code>, <code>HashSet</code>, <code>TreeSet</code>, <code>LinkedHashSet</code>, <code>Set.of</code>, <code>Iterator</code> (<code>hasNext</code>, <code>next</code>, <code>remove</code>), <code>StringBuilder</code>, methods that take lambdas (<code>forEach</code>, <code>removeIf</code>, <code>sort</code>, <code>merge</code>, <code>computeIfAbsent</code>, etc.), <code>Comparator</code>, <code>java.util.function</code> (<code>Function</code>, <code>Predicate</code>, <code>Consumer</code>, <code>Supplier</code>, etc.), streams (<code>stream()</code>, <code>filter</code>, <code>map</code>, <code>sorted</code>, <code>collect</code>, <code>Collectors</code>, <code>IntStream.range</code>, etc.) and <code>Optional</code></td></tr>
+          <tr><td>Standard library</td><td><code>System.out.println</code>/<code>print</code>/<code>printf</code>, <code>String.format</code>, the main <code>String</code> methods (<code>length</code>, <code>charAt</code>, <code>substring</code>, <code>indexOf</code>, <code>equals</code>, <code>compareTo</code>, <code>split</code>, etc.), <code>Math</code>, <code>Integer.parseInt</code>, <code>Integer.MAX_VALUE</code>, <code>Double.parseDouble</code>, the main <code>Character</code> methods, <code>Arrays.toString</code>, <code>Arrays.sort</code>, <code>Scanner</code>, <code>ArrayList</code>, <code>List.of</code>, <code>Collections</code>, <code>HashMap</code>, <code>TreeMap</code>, <code>LinkedHashMap</code>, <code>Map.of</code>, <code>HashSet</code>, <code>TreeSet</code>, <code>LinkedHashSet</code>, <code>Set.of</code>, <code>Iterator</code> (<code>hasNext</code>, <code>next</code>, <code>remove</code>), <code>ArrayDeque</code>, <code>LinkedList</code>, <code>Stack</code>, <code>PriorityQueue</code> (and the <code>Queue</code> and <code>Deque</code> types), <code>StringBuilder</code>, methods that take lambdas (<code>forEach</code>, <code>removeIf</code>, <code>sort</code>, <code>merge</code>, <code>computeIfAbsent</code>, etc.), <code>Comparator</code>, <code>java.util.function</code> (<code>Function</code>, <code>Predicate</code>, <code>Consumer</code>, <code>Supplier</code>, etc.), streams (<code>stream()</code>, <code>filter</code>, <code>map</code>, <code>sorted</code>, <code>collect</code>, <code>Collectors</code>, <code>IntStream.range</code>, etc.) and <code>Optional</code></td></tr>
           <tr><td>Not yet supported</td><td><code>float</code>, <code>record</code>, some stream operations (<code>flatMap</code>, <code>parallelStream</code>, etc.), generic interfaces, wildcards (<code>?</code>), extending a generic class, non-<code>static</code> inner classes, reading and writing files. Using them gives an error saying they are not supported yet</td></tr>
         </tbody>
       </table>
@@ -226,6 +226,7 @@
         <li>The body of a lambda expression is shown as a call to a method named <code>lambda</code> (in real Java it is a method named like <code>lambda$main$0</code>). How many times, and in what order, <code>sort</code> calls a comparator lambda differs from real Java (the sorted result is the same)</li>
         <li>As in real Java, a stream processes each element through <code>filter</code> → <code>map</code> → <code>forEach</code> before moving to the next one (stepping stops at the lambdas in that order)</li>
         <li>The views show the contents of a <code>HashMap</code> as <code>"the": 2</code> (unlike <code>the=2</code> printed by <code>println</code>)</li>
+        <li>Queues and stacks are shown in the same order as <code>println</code>: for <code>ArrayDeque</code> and <code>LinkedList</code> the head is on the left (what you <code>push</code> goes on the left), for <code>Stack</code> the top is on the right, and a <code>PriorityQueue</code> is in the order of its heap array, not in sorted order (the order changes with each <code>poll</code>)</li>
       </ul>
       <p>Method calls stop with a <code>StackOverflowError</code> when nested deeper than 2,000 levels, including <code>main</code> (real Java allows thousands or more).</p>
 

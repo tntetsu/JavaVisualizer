@@ -22,8 +22,8 @@
 
 1. **スレッドの段階 1 はコミット済み・push 済み（`76db90f`。公開済み：手動の実行 run 48968731607 は build・deploy とも成功。公開版にサンプル 36_threads があることを確かめた）**。3 つの確認：coverage:check 通過（理由のない行なし。古い登録 9 件は測り方のぶれのこともあるので残した）、test:dom は 32 本・2272 件が変更前と同じ（新しいサンプル `36_threads` は比べる相手なし）、わざと壊す確認（mutation）は変わった 9 通りすべて検出。台帳の一覧は Go のセッションの `8c5a183` で作り直し済みだった（台帳へのコミットなし）。途中で Thread に `equals` を呼ぶと誤ってコンパイルエラーにしていたのを直した（check.js、`threads_extends.java` に足した）
 2. push・公開は田中さんに尋ねてから
-3. **画面の差し替え（★6）は口の名前を `messages` に改めた（java.js・ADR・development-plan・引継ぎを直した。3 つの確認を流していて、通ったらコミット。push しない）**（2026-12-12、agentic-coding-notes のセッションから田中さんの依頼：RsVisualizer の写しが同じ口 `setMessages`・プロファイルの `messages` を P9-006 で作っている。台帳 XR-053 は `6ec5cd6` で書き足し済み）。作業ブランチ（`../JSVisualizer-multilang`）の `i18n.js` に `setMessages`、`lang/index.js` の `setLanguage` で `profile.messages` を渡す形を、RsVisualizer の `vendor/js-visualizer/` と同じに足し、新しいタグを付ける。地図の作業ブランチの例外により、このセッションから行ってよい。**このセッションで変えるか別に頼むか、と push・タグの push は田中さんに確かめる**。JS・Python・Go の画面は変わらないこと
-4. **スレッドの段階 2 の設計の案を ADR-023 の追記に書いた（コミット済み・push していない）**。本物で確かめた（プールの名前 `pool-1-thread-1`、`shutdown()` を忘れると本物は終わらない、`notify` は待ち始めた順、`notifyAll` 後は w0・w3・w2・w1、`ConcurrentHashMap` の順は `HashMap` と違う）。**★8（shutdown 忘れ：案 a エラーで止める）・★9（notifyAll 後の順：案 a 先入れ先出し）・★10（ConcurrentHashMap の順：案 a 本物の表を写す）を田中さんに尋ねている**。決まったら実装
+3. **画面の差し替え（★6）：作業ブランチ（`../JSVisualizer-multilang`）に `dfecb39` をコミットし、タグ `multilang-2026.12.12` を手元で付けた（どちらも push していない）**。こちらは `59d1590`（`messages` に改めた）と、deploy.yml の VISUALIZER_REF・CLAUDE.md のタグを `.12.12` に上げたコミット（どちらも push していない）。比べた結果：JS 3976 件・Python 29 本・C・C++・Go が同じ、Java は `36_threads` の文言（ゴルーチン → スレッド）だけ。田中さんの許可で CppVisualizer の `check-siblings.mjs --all --accept java=…` を流し、印を書いた。**CppVisualizer の `scripts/siblings-accepted.json` は、道具が比べる相手 `.12.11` 用に一覧を丸ごと書き直した（32 行足し 1531 行消し。前の `.12.05` 用の登録が消えた）。CppVisualizer にはコミットしていない**（扱いは田中さんに伝えた）。**push の順：作業ブランチのコミットとタグ → こちら（先にこちらを push すると CI がタグを取れずに落ちる）。どちらも田中さんに確かめる**
+4. **スレッドの段階 2：田中さんが ★8〜★10 を案 a で決めた（2026-12-12）**。ADR-023 の追記に設計と本物で確かめたこと。画面の `messages` の後に実装する（扱う書き方・例は ADR）
 5. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

@@ -24,7 +24,9 @@ import {
 import {
   JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
+  ThreadClass, AtomicIntegerClass,
 } from './objects.js';
+import { Threads } from './threads.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
@@ -41,7 +43,7 @@ import {
 import { isIterator, makeIterator, callIteratorMethod } from './iterators.js';
 import { QUEUE_KINDS, NON_LIST_KINDS, isQueueKind, callQueueMethod, constructQueue, queueIterator } from './queues.js';
 // 駆動役と書き込みの追跡は共通コアのもの（JSInterpreter の ADR-019。台帳 XR-030。前はこのリポジトリに写しを持っていた）
-import { drive, TrackingRecorder, TrackedMap, noteHeapWrite } from 'js-interpreter/core';
+import { drive, FlowRecorder, TrackedMap, noteHeapWrite } from 'js-interpreter/core';
 
 // 呼び出しの深さの上限（main を含むフレームの数）。記録の時間が深さの 2 乗で増えるので、時間で決めた（sum(1000) が 6 秒ほど。ADR-013）。
 // 本物の Java はもっと深くまで動くので、超えたときの説明は「このツールの上限」と書く（java-debugger.js）
@@ -54,8 +56,24 @@ export const cloneValue = createCloner(javaCloneHook);
  * 記録。書き込みを数えて、書き込みのない外側のフレームは写さずに前のイベントの写しを使う（ADR-014、共通コアの TrackingRecorder）。
  * trackWrites: false は、追跡しないときと同じトレースになることを比べるテストに使う
  */
+/**
+ * Java の記録器（ADR-023）：スレッドを流れとして記録する（共通コアの FlowRecorder。スレッドを使わないプログラムのトレースは今までと同じ）。
+ * 止まっているスレッドのフレームの変数も写す（flowStacks。★4）。データ競合の候補（race.js）は、次のイベントの races に入れる
+ */
+class JavaRecorder extends FlowRecorder {
+  #races = null;
+  noteRace(r) { (this.#races ??= []).push(Object.freeze(r)); }
+  eventExtras() {
+    const extras = super.eventExtras();
+    if (!extras.flows) return extras;
+    const races = this.#races;
+    this.#races = null;
+    return races ? { ...extras, races } : extras;
+  }
+}
+
 export function createRecorder(maxSteps = 0, { trackWrites = true } = {}) {
-  return new TrackingRecorder(maxSteps, { clone: cloneValue, trackWrites });
+  return new JavaRecorder(maxSteps, { clone: cloneValue, trackWrites, flowStacks: true });
 }
 
 /** Java のスコープ。types に宣言した変数の型、ctx（メソッドのスコープだけ）に実行中のクラスと this を持つ */
@@ -359,6 +377,16 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
     hashes: new WeakMap(),
     nextHash: 0x1b6d3586,
   };
+  // スレッド（ADR-023 段階 1）。スレッドの中で捕まえられなかった例外は、本物と同じく標準エラーに 1 行を書き、そのスレッドだけを終える
+  rt.threads = new Threads(rt, {
+    uncaught: (th, e) => {
+      if (e instanceof JavaCompileError) return false;
+      const exc = toJavaException(e);
+      if (!exc) return false;
+      rt.recorder.write(`Exception in thread "${th.name}" ${throwableString(exc)}\n`, 'error');
+      return true;
+    },
+  });
   rt.intern = (s) => {
     if (!rt.interned.has(s)) rt.interned.set(s, makeString(s));
     return rt.interned.get(s);
@@ -429,6 +457,9 @@ export function stringOf(v, rt) {
       }
       if (isThrowable(o)) return throwableString(o);
       if (isEnumConstant(o)) return o.__enum.name;
+      if (o.cls === AtomicIntegerClass) return String(o.fields.value);   // ADR-023
+      // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。ADR-023）
+      if (o.__thread) return `Thread[#${o.__thread.id || '?'},${o.__thread.name},5,main]`;
       // record の toString（Point[x=1, y=2]。ADR-020）
       if (o.cls.record) return `${o.cls.name}[${o.cls.record.map(c => `${c.name}=${stringOf(o.fields[c.name], rt)}`).join(', ')}]`;
       return `${o.cls.binaryName}@${identityHash(o, rt).toString(16)}`;
@@ -568,10 +599,16 @@ function lookupName(name, env, rt, loc) {
   if (ctx.cls) {
     if (hasInstanceField(ctx.cls, name)) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, loc, `non-static variable ${name} cannot be referenced from a static context`);
+      rt.threads.access(ctx.thisObj, name, false, loc, `${ctx.thisObj.cls.name}.${name}`);
       return ctx.thisObj.fields[name];
     }
     const sf = findStaticFieldInScope(ctx.cls, name, rt.classes);
-    if (sf) { ensureInit(sf.cls, rt); return rt.global.bindings.get(staticKey(sf.cls, name)); }
+    if (sf) {
+      ensureInit(sf.cls, rt);
+      const key = staticKey(sf.cls, name);
+      rt.threads.access(rt.global, key, false, loc, key);
+      return rt.global.bindings.get(key);
+    }
   }
   if (rt.classes.has(name)) return rt.classes.get(name);
   if (rt.builtins.has(name)) return rt.builtins.get(name);
@@ -600,10 +637,10 @@ function* lvalue(node, env, rt, d, callDepth) {
     const ctx = ctxOf(env);
     if (ctx.cls && hasInstanceField(ctx.cls, name)) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, node.loc, `non-static variable ${name} cannot be referenced from a static context`);
-      return fieldLvalue(ctx.thisObj, name);
+      return fieldLvalue(ctx.thisObj, name, node.loc, rt);
     }
     const sf = ctx.cls && findStaticFieldInScope(ctx.cls, name, rt.classes);
-    if (sf) return staticLvalue(sf, rt);
+    if (sf) return staticLvalue(sf, rt, node.loc);
     throw compileError(`「${name}」という変数は宣言されていません`, node.loc, 'cannot find symbol');
   }
   if (node.type === 'MemberExpression' && node.computed) {
@@ -621,13 +658,13 @@ function* lvalue(node, env, rt, d, callDepth) {
       const ctx = ctxOf(env);
       if (!ctx.thisObj) throw compileError('static メソッドの中では this は使えません', node.loc, 'non-static variable this cannot be referenced from a static context');
       if (node.object.type === 'ThisExpression') yield ev(node.object);
-      return fieldLvalue(ctx.thisObj, name, node.loc);
+      return fieldLvalue(ctx.thisObj, name, node.loc, rt);
     }
     const obj = yield ev(node.object);
     if (isClass(obj)) {
       const sf = findStaticField(obj, name);
       if (!sf) throw compileError(`クラス ${obj.name} に static フィールド ${name} はありません`, node.loc, 'cannot find symbol');
-      return staticLvalue(sf, rt);
+      return staticLvalue(sf, rt, node.loc);
     }
     if (obj === null) {
       // 代入（=）なら「代入」、複合代入・++ なら先に読むので「読む」の NullPointerException
@@ -639,21 +676,31 @@ function* lvalue(node, env, rt, d, callDepth) {
     }
     if (isArray(obj) && name === 'length') throw compileError('配列の length には代入できません', node.loc, 'cannot assign a value to final variable length');
     if (!isJObject(obj)) throw compileError(`${typeName(obj)} にフィールド ${name} はありません`, node.loc, 'cannot find symbol');
-    return fieldLvalue(obj, name, node.loc);
+    return fieldLvalue(obj, name, node.loc, rt);
   }
   throw compileError('ここには代入できません', node.loc, 'unexpected type');
 }
 
-function fieldLvalue(obj, name, loc) {
+// 読み書きは、データ競合の候補を探すためにスケジューラーに知らせる（ADR-023。スレッドが 1 つのうちは何もしない）
+function fieldLvalue(obj, name, loc, rt) {
   const f = instanceFields(obj.cls).find(x => x.name === name);
   if (!f) throw compileError(`クラス ${obj.cls.name} にフィールド ${name} はありません`, loc, 'cannot find symbol');
-  return { type: f.type, get: () => obj.fields[name], set: (v) => { noteHeapWrite(); obj.fields[name] = v; } };
+  const label = `${obj.cls.name}.${name}`;
+  return {
+    type: f.type,
+    get: () => { rt.threads.access(obj, name, false, loc, label); return obj.fields[name]; },
+    set: (v) => { rt.threads.access(obj, name, true, loc, label); noteHeapWrite(); obj.fields[name] = v; },
+  };
 }
 
-function staticLvalue({ cls, field }, rt) {
+function staticLvalue({ cls, field }, rt, loc) {
   ensureInit(cls, rt);
   const key = staticKey(cls, field.name);
-  return { type: field.type, get: () => rt.global.bindings.get(key), set: (v) => rt.global.bindings.set(key, v) };
+  return {
+    type: field.type,
+    get: () => { rt.threads.access(rt.global, key, false, loc, key); return rt.global.bindings.get(key); },
+    set: (v) => { rt.threads.access(rt.global, key, true, loc, key); rt.global.bindings.set(key, v); },
+  };
 }
 
 // ── クラスの初期化・オブジェクトの生成 ──────────────────────────────────────
@@ -706,6 +753,11 @@ function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
 /** new クラス名(引数) */
 function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
   if (cls.builtin) {
+    if (cls === ThreadClass || cls === AtomicIntegerClass) {
+      const obj = makeObject(cls);
+      yield construct(cls, obj, args, rt, depth, callDepth, loc);
+      return obj;
+    }
     if (isSubclassOf(cls, ObjectClass) && cls !== ObjectClass) return makeThrowable(cls, isString(args[0]) ? args[0].s : null);
     return makeObject(cls);
   }
@@ -720,6 +772,11 @@ function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
 
 /** コンストラクタを実行する（なければ既定のコンストラクタ：上のクラスの引数なしのコンストラクタとフィールドの初期化） */
 function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
+  if (cls === ThreadClass) return initThread(obj, args, rt);
+  if (cls === AtomicIntegerClass) {
+    obj.fields.value = args.length ? args[0] : 0;
+    return;
+  }
   if (cls.builtin) {
     if (cls !== ObjectClass && isString(args[0])) obj.fields.message = args[0];
     return;
@@ -903,6 +960,91 @@ function* callFunctional(f, args, rt, depth, callDepth, loc, name) {
   return yield callLambda(fn, args, rt, depth, callDepth, loc);
 }
 
+// ── スレッド（ADR-023 段階 1。スケジューラーは threads.js） ─────────────────────
+
+/** new Thread(…)・extends Thread のオブジェクトに、スケジューラーのスレッドの情報を付ける。引数は ()・(Runnable)・(Runnable, String)・(String) */
+function initThread(obj, args, rt) {
+  let target = null, name = null;
+  for (const a of args) {
+    if (isString(a)) name = a.s;
+    else if (a !== null) target = a;
+  }
+  const th = rt.threads.create(obj, { target, name, body: (t) => threadBody(obj, t, rt) });
+  Object.defineProperty(obj, '__thread', { value: th, enumerable: false });
+}
+
+/** スレッドの本体：自分の run()（extends Thread）か、渡された Runnable の run()。フレームの呼んだ所は start() の位置 */
+function* threadBody(obj, th, rt) {
+  return yield runOfThread(obj, th, rt, 0, 0, th.createdAt);
+}
+
+/** Thread の run()（start() の本体と、t.run() と直接呼んだとき） */
+function* runOfThread(obj, th, rt, depth, callDepth, loc) {
+  const own = findMethods(obj.cls, 'run').filter(m => !m.static && m.body && m.params.length === 0);
+  if (own.length) return yield callMethod(dispatch(obj, own[0]), obj, [], rt, depth, callDepth, loc);
+  if (th.target === null) return undefined;
+  return yield callFunctional(th.target, [], rt, depth, callDepth, loc, 'run');
+}
+
+/** 鍵の名前（待ちの説明に出す）：オブジェクトは Counter@1b6d3586、static synchronized はクラス（Counter.class） */
+function lockName(key, rt) {
+  if (isClass(key)) return `${key.name}.class`;
+  return `${typeName(key)}@${identityHash(key, rt).toString(16)}`;
+}
+
+/** 今のスレッドのオブジェクト（Thread.currentThread()）。main は初めて聞かれたときに作る */
+function currentThreadObject(rt) {
+  const th = rt.threads.cur;
+  if (!th.obj) {
+    th.obj = makeObject(ThreadClass);
+    Object.defineProperty(th.obj, '__thread', { value: th, enumerable: false });
+  }
+  return th.obj;
+}
+
+/** Thread のメソッド（start・join・getName・setName・isAlive・run）。当てはまらなければ undefined */
+function* threadMethod(obj, name, args, node, rt, d, callDepth) {
+  const th = obj.__thread;
+  switch (name) {
+    case 'start': rt.threads.start(th, node.loc); return VOID;
+    case 'join': yield* rt.threads.join(th, args.length ? Number(asLong(args[0])) : null, node.loc); return VOID;
+    case 'getName': return makeString(th.name);
+    case 'setName': {
+      if (args[0] === null) throw new JavaError('NullPointerException', 'name cannot be null', node.loc);
+      th.name = args[0].s;
+      if (rt.threads.flowsOn) rt.recorder.updateFlow();
+      return VOID;
+    }
+    case 'isAlive': return th.state !== 'new' && th.state !== 'done';
+    case 'run': yield runOfThread(obj, th, rt, d, callDepth, node.loc); return VOID;
+  }
+  return undefined;
+}
+
+/** AtomicInteger のメソッド。操作は同期として扱う（データ競合の候補にしない）。当てはまらなければ undefined */
+function atomicMethod(obj, name, args, rt) {
+  const f = obj.fields;
+  const old = f.value;
+  const set = (v) => { noteHeapWrite(); f.value = v | 0; };
+  let r;
+  switch (name) {
+    case 'get': case 'intValue': r = old; break;
+    case 'toString': r = makeString(String(old)); break;
+    case 'set': set(args[0]); r = VOID; break;
+    case 'incrementAndGet': set(old + 1); r = f.value; break;
+    case 'getAndIncrement': set(old + 1); r = old; break;
+    case 'decrementAndGet': set(old - 1); r = f.value; break;
+    case 'getAndDecrement': set(old - 1); r = old; break;
+    case 'addAndGet': set(old + args[0]); r = f.value; break;
+    case 'getAndAdd': set(old + args[0]); r = old; break;
+    case 'getAndSet': set(args[0]); r = old; break;
+    case 'compareAndSet': r = old === args[0]; if (r) set(args[1]); break;
+    default: return undefined;
+  }
+  rt.threads.atomic(obj);
+  return r;
+}
+
 /** ラムダ式の本体を、新しいフレーム（名前は lambda）で実行する。とらえた変数は、フレームのローカル変数になる */
 function* callLambda(fn, args, rt, depth, callDepth, loc) {
   if (callDepth + 1 > MAX_CALL_DEPTH) throw new JavaError('StackOverflowError', null, loc);
@@ -975,6 +1117,9 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
   const vals = args.map((a, i) => assignConvert(a, m.paramTypes[i]));
   m.params.forEach((p, i) => declare(fenv, p, m.paramTypes[i], vals[i]));
   const recorder = rt.recorder;
+  // synchronized のメソッド：フレームを積む前に鍵（this、static はクラス）を取る。取れなければ、呼んだ所で待つ（ADR-023）
+  const lockKey = m.node?.modifiers?.includes('synchronized') ? (m.static ? m.cls : target) : null;
+  if (lockKey) yield* rt.threads.lock(lockKey, lockName(lockKey, rt), loc);
   rt.callCount += 1;
   frame.args = vals.map(a => cloneValue(a));
   frame.callId = rt.callCount;
@@ -998,6 +1143,7 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
     }
   } finally {
     recorder.popFrame();
+    if (lockKey) rt.threads.unlock(lockKey);
   }
   if (result instanceof ReturnSignal) return m.returnType ? assignConvert(result.value, m.returnType) : undefined;
   return undefined;
@@ -1391,6 +1537,17 @@ function* _eval(node, env, rt, depth, callDepth) {
       return undefined;
     }
     case 'EmptyStatement': return undefined;
+    case 'SynchronizedStatement': {
+      // synchronized (式) { … }：式のオブジェクトの鍵を取ってから本体を実行し、抜けるとき（例外でも）に手放す（ADR-023）
+      const o = yield ev(node.object);
+      if (o === null) throw npeAt(node.loc, 'Cannot enter synchronized block', node.object, env, rt);
+      yield* rt.threads.lock(o, lockName(o, rt), node.loc);
+      try {
+        return yield ev(node.body);
+      } finally {
+        rt.threads.unlock(o);
+      }
+    }
     case 'ExpressionStatement': return yield ev(node.expression);
 
     case 'VariableDeclaration': {
@@ -1650,8 +1807,8 @@ function* _eval(node, env, rt, depth, callDepth) {
         if (!(name in obj.members)) throw compileError(`${obj.name}.${name} はありません`, node.loc, 'cannot find symbol');
         return obj.members[name];
       }
-      if (isClass(obj)) return staticLvalue(findStaticField(obj, name) ?? (() => { throw compileError(`クラス ${obj.name} に static フィールド ${name} はありません`, node.loc, 'cannot find symbol'); })(), rt).get();
-      if (isJObject(obj)) return fieldLvalue(obj, name, node.loc).get();
+      if (isClass(obj)) return staticLvalue(findStaticField(obj, name) ?? (() => { throw compileError(`クラス ${obj.name} に static フィールド ${name} はありません`, node.loc, 'cannot find symbol'); })(), rt, node.loc).get();
+      if (isJObject(obj)) return fieldLvalue(obj, name, node.loc, rt).get();
       throw compileError(`${typeName(obj)} にフィールド ${name} はありません`, node.loc, 'cannot find symbol');
     }
 
@@ -1786,6 +1943,13 @@ function* evalCall(node, env, rt, d, callDepth) {
     // 自分のクラスになければ、外側のクラスのメソッド（静的な検査が static のものだけを通す）
     const owner = ctx.cls && (methodOwnerInScope(ctx.cls, callee.name, rt.classes) ?? ctx.cls);
     const cands = owner ? findMethods(owner, callee.name) : [];
+    // extends Thread のクラスの中の getName()・sleep(…) など：Thread のメソッド（ADR-023）
+    if (!cands.length && ctx.cls && isSubclassOf(ctx.cls, ThreadClass)) {
+      recordCallee(() => nativeValue(rt, callee.name));
+      const args = yield* evArgs();
+      const recv = callee.name === 'sleep' || callee.name === 'currentThread' ? ThreadClass : ctx.thisObj;
+      return yield invokeOn(recv, callee.name, args, node, env, rt, d, callDepth);
+    }
     if (!cands.length) throw compileError(`メソッド ${callee.name} が見つかりません`, callee.loc, 'cannot find symbol');
     recordCallee(() => methodValue(rt, cands));
     const args = yield* evArgs();
@@ -1850,6 +2014,11 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       throw e;
     }
   }
+  if (isClass(obj) && isSubclassOf(obj, ThreadClass) && !findMethods(obj, name).some(x => x.static)) {
+    // Thread.sleep(ミリ秒)・Thread.currentThread()（ADR-023）
+    if (name === 'sleep') { yield* rt.threads.sleep(Number(asLong(args[0])), node.loc); return VOID; }
+    if (name === 'currentThread') return currentThreadObject(rt);
+  }
   if (isClass(obj)) {
     ensureInit(obj, rt);
     // enum の values()・valueOf(String)（ADR-008）
@@ -1892,6 +2061,9 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       const m = dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature));
       return yield callMethod(m, obj, args, rt, d, callDepth, node.loc, callInfo(node, env));
     }
+    // Thread・AtomicInteger のメソッド（ADR-023）
+    if (obj.__thread) { const r = yield* threadMethod(obj, name, args, node, rt, d, callDepth); if (r !== undefined) return r === VOID ? undefined : r; }
+    if (obj.cls === AtomicIntegerClass) { const r = atomicMethod(obj, name, args, rt); if (r !== undefined) return r === VOID ? undefined : r; }
     // enum の定数のメソッド（ADR-008）
     if (isEnumConstant(obj)) {
       switch (name) {

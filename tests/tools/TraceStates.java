@@ -29,6 +29,11 @@ import java.util.regex.Pattern;
  * char は 'a'、String は "abc"、null、配列は [1, 2]、オブジェクトは ClassName{a=1, b=2}（フィールドは名前の順、
  * 深さ 3 まで）、例外は <ArithmeticException>、enum の定数は Color.GREEN、JDK のクラスのオブジェクト（Scanner など）は <Scanner>。
  * 出力：{ "changes": [...], "error": null または例外のクラス名, "output": 標準出力 }
+ *
+ * スレッド（ADR-023）：スレッドごとに行単位のステップをし、main 以外のスレッドの変化は「スレッド名|メソッド名:変数名=値」と書く。
+ * スレッドの切り替わる順は本物では実行ごとに変わるので、比べる側（tests/line-state.test.js）はスレッドごとの列を比べる。
+ * error は main で捕まえられなかった例外だけ（ほかのスレッドの例外は、そのスレッドが終わるだけ）。Thread のオブジェクトは <Thread>、
+ * AtomicInteger は AtomicInteger(5)。extends Thread のクラスのオブジェクトは、自分で書いたフィールドだけを書く
  */
 public class TraceStates {
     static final String[] EXCLUDES = {"java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*"};
@@ -75,9 +80,9 @@ public class TraceStates {
         }
 
         List<String> changes = new ArrayList<>();
-        // フレームの深さ → そのフレームの前回のスナップショット
-        Map<Integer, Map<String, String>> prev = new HashMap<>();
-        boolean stepping = false;
+        // スレッドとフレームの深さ → そのフレームの前回のスナップショット
+        Map<String, Map<String, String>> prev = new HashMap<>();
+        Set<Long> stepping = new HashSet<>();   // 行単位のステップを始めたスレッド
         String error = null;
         StringBuilder output = new StringBuilder();
         InputStream out = vm.process().getInputStream();
@@ -90,21 +95,20 @@ public class TraceStates {
                 if (e instanceof VMDeathEvent || e instanceof VMDisconnectEvent) break outer;
                 if (e instanceof MethodEntryEvent me) {
                     ThreadReference t = me.thread();
-                    prev.put(t.frameCount(), new HashMap<>());   // 新しい呼び出し
+                    prev.put(frameKey(t), new HashMap<>());   // 新しい呼び出し
                     record(t, changes, prev);                     // 引数
-                    if (!stepping) {
+                    if (stepping.add(t.uniqueID())) {
                         StepRequest sr = erm.createStepRequest(t, StepRequest.STEP_LINE, StepRequest.STEP_INTO);
                         for (String ex : EXCLUDES) sr.addClassExclusionFilter(ex);
                         sr.setSuspendPolicy(EventRequest.SUSPEND_ALL);
                         sr.enable();
-                        stepping = true;
                     }
                 } else if (e instanceof StepEvent se) {
                     record(se.thread(), changes, prev);
                 } else if (e instanceof MethodExitEvent mx) {
                     record(mx.thread(), changes, prev);
                 } else if (e instanceof ExceptionEvent ee) {
-                    error = ee.exception().referenceType().name();
+                    if (ee.thread().name().equals("main")) error = ee.exception().referenceType().name();
                 }
             }
             set.resume();
@@ -116,8 +120,13 @@ public class TraceStates {
         System.out.println(sb);
     }
 
+    /** スレッドとフレームの深さ（前回のスナップショットの鍵） */
+    static String frameKey(ThreadReference t) throws IncompatibleThreadStateException {
+        return t.uniqueID() + ":" + t.frameCount();
+    }
+
     /** いまのフレームのローカル変数を読み、前回から変わったものを記録する */
-    static void record(ThreadReference t, List<String> changes, Map<Integer, Map<String, String>> prev) {
+    static void record(ThreadReference t, List<String> changes, Map<String, Map<String, String>> prev) {
         try {
             StackFrame f = t.frame(0);
             // JDK のクラスと、ラムダ式の裏で作られるクラス（Main$$Lambda）のフレームは記録しない（後者から JDK の中に止まることがある）
@@ -137,11 +146,12 @@ public class TraceStates {
             List<LocalVariable> vars = f.visibleVariables();
             vars.sort(Comparator.comparing(LocalVariable::name));
             for (LocalVariable v : vars) cur.put(v.name(), repr(f.getValue(v), 0));
-            Map<String, String> old = prev.computeIfAbsent(t.frameCount(), k -> new HashMap<>());
+            Map<String, String> old = prev.computeIfAbsent(frameKey(t), k -> new HashMap<>());
+            String who = t.name().equals("main") ? "" : t.name() + "|";
             for (Map.Entry<String, String> en : cur.entrySet()) {   // 同じ時点で変わった変数は名前の順
-                if (!en.getValue().equals(old.get(en.getKey()))) changes.add(method + ":" + en.getKey() + "=" + en.getValue());
+                if (!en.getValue().equals(old.get(en.getKey()))) changes.add(who + method + ":" + en.getKey() + "=" + en.getValue());
             }
-            prev.put(t.frameCount(), cur);
+            prev.put(frameKey(t), cur);
         } catch (AbsentInformationException | IncompatibleThreadStateException | InvalidStackFrameException ex) {
             // 変数の情報がない（-g なしのクラス）・フレームが変わった場合は飛ばす
         }
@@ -186,7 +196,8 @@ public class TraceStates {
             if (t.name().matches("^(java|javax|jdk|sun)\\..*")) return "<" + t.name().replaceFirst("^.*\\.", "") + ">";
             if (depth >= 3) return t.name() + "{…}";
             List<Field> fs = new ArrayList<>();
-            for (Field f : t.allFields()) if (!f.isStatic()) fs.add(f);
+            // extends Thread のクラスは、Thread の中のフィールドを除く（自分で書いたフィールドだけ。ADR-023）
+            for (Field f : t.allFields()) if (!f.isStatic() && !f.declaringType().name().matches("^(java|javax|jdk|sun)\\..*")) fs.add(f);
             fs.sort(Comparator.comparing(Field::name));
             StringBuilder sb = new StringBuilder(t.name()).append("{");
             for (int i = 0; i < fs.size(); i++) sb.append(i > 0 ? ", " : "").append(fs.get(i).name()).append("=").append(repr(o.getValue(fs.get(i)), depth + 1));
@@ -202,6 +213,9 @@ public class TraceStates {
             case "java.lang.Integer", "java.lang.Long", "java.lang.Short", "java.lang.Byte", "java.lang.Double",
                  "java.lang.Float", "java.lang.Character", "java.lang.Boolean" -> {
                 return repr(o.getValue(t.fieldByName("value")), depth);
+            }
+            case "java.util.concurrent.atomic.AtomicInteger" -> {   // ADR-023
+                return "AtomicInteger(" + repr(o.getValue(t.fieldByName("value")), depth) + ")";
             }
             case "java.util.ArrayList" -> {
                 int size = ((IntegerValue) o.getValue(t.fieldByName("size"))).value();

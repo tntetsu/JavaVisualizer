@@ -195,6 +195,14 @@ export function javaCloneHook(v, clone, seen) {
     for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
     return c;
   }
+  // スレッドのオブジェクトは、その時点のスレッドの名前（列挙されない __threadName）を持たせる（画面の見出し。ADR-023）
+  if (v && v.__type__ === 'JObject' && v.__thread !== undefined) {
+    const c = { __type__: 'JObject', cls: v.cls, fields: {} };
+    seen.set(v, c);
+    Object.defineProperty(c, '__threadName', { value: v.__thread.name, enumerable: false });
+    for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
+    return c;
+  }
   if (!Array.isArray(v) || (v.__jelem === undefined && v.__jlist === undefined && v.__jset === undefined)) return undefined;
   const c = [];
   seen.set(v, c);

@@ -92,6 +92,12 @@ const MUTATIONS = [
     to: "  if (isCap(to)) return from === 'null';", test: 'tests/adr-examples.test.js' },
   { name: 'ワイルドカード：? extends Number に List<String> も入る（境界を見ない。ADR-026）', file: 'src/engine/check.js',
     from: "  if (!w.kind) return true;", to: "  return true;", test: 'tests/oracle.test.js' },
+  { name: 'スレッド：動ける列を先入れ先出しでなく後ろから取る（ADR-023 ★1）', file: 'src/engine/threads.js',
+    from: 'let next = this.queue.shift();', to: 'let next = this.queue.pop();', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：synchronized のメソッドで鍵を取らない（ADR-023）', file: 'src/engine/interpreter.js',
+    from: 'if (lockKey) yield* rt.threads.lock(', to: 'if (false) yield* rt.threads.lock(', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：static フィールドへの書き込みを競合の候補として見ない（ADR-023 ★2）', file: 'src/engine/interpreter.js',
+    from: 'set: (v) => { rt.threads.access(rt.global, key, true, loc, key); ', to: 'set: (v) => { ', test: 'tests/adr-examples.test.js' },
   { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
     from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
 
@@ -185,7 +191,7 @@ const MUTATIONS = [
   { name: '記録：配列の要素への代入を、書き込みとして知らせない', file: 'src/engine/interpreter.js',
     from: 'set: (v) => { check(true); noteHeapWrite(); arr[idx] = v; }', to: 'set: (v) => { check(true); arr[idx] = v; }', test: 'tests/write-tracking.test.js' },
   { name: '記録：フィールドへの代入を、書き込みとして知らせない', file: 'src/engine/interpreter.js',
-    from: 'set: (v) => { noteHeapWrite(); obj.fields[name] = v; }', to: 'set: (v) => { obj.fields[name] = v; }', test: 'tests/write-tracking.test.js' },
+    from: 'rt.threads.access(obj, name, true, loc, label); noteHeapWrite(); obj.fields[name] = v;', to: 'rt.threads.access(obj, name, true, loc, label); obj.fields[name] = v;', test: 'tests/write-tracking.test.js' },
   { name: '記録：組み込みのメソッドがラムダ式を呼ぶ合間の書き換え（replaceAll）を知らせない', file: 'src/engine/interpreter.js',
     from: '      // 組み込みのメソッド（replaceAll など）は、ラムダ式を呼ぶ合間にも中身を書き換えるので、呼ぶ前に知らせる（ADR-014）\n      noteHeapWrite();\n', to: '', test: 'tests/write-tracking.test.js' },
   // 「スコープの変数への書き込みを覚えない」は入れない：Java では外側のフレームのローカル変数を内側から書き換えられず、差が出ない（ADR-014）

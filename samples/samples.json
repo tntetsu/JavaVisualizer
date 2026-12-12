@@ -147,6 +147,10 @@
           "Generics (your own)"
         ],
         [
+          "36_threads",
+          "Threads & synchronized"
+        ],
+        [
           "28_hash_map",
           "HashMap & HashSet"
         ]

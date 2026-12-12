@@ -169,6 +169,11 @@ Comparator.abstract = true;
 const Runnable = new JClass('Runnable', null, { builtin: true, pkg: 'java.lang' });
 Runnable.kind = 'interface';
 Runnable.abstract = true;
+/** java.lang.Thread（ADR-023）。implements Runnable。start・join などは評価器（threads.js）が受け持つ */
+export const ThreadClass = new JClass('Thread', ObjectClass, { builtin: true, pkg: 'java.lang' });
+ThreadClass.interfaces = [Runnable];
+/** java.util.concurrent.atomic.AtomicInteger（ADR-023）。値はフィールド value に持つ（メソッドは評価器が受け持つ） */
+export const AtomicIntegerClass = new JClass('AtomicInteger', ObjectClass, { builtin: true, pkg: 'java.util.concurrent.atomic' });
 /** 組み込みのインターフェース AutoCloseable・Closeable（try (資源) で使う。ADR-020） */
 const AutoCloseable = new JClass('AutoCloseable', null, { builtin: true, pkg: 'java.lang' });
 AutoCloseable.kind = 'interface';
@@ -202,6 +207,10 @@ export const BUILTIN_CLASSES = new Map([
   Comparable,
   Comparator,
   Runnable,
+  ThreadClass,
+  AtomicIntegerClass,
+  lang('IllegalThreadStateException', IllegalArgumentException),   // 2 回目の start()（ADR-023）
+  lang('InterruptedException', Exception),   // Thread.sleep・join が投げうる検査例外（ADR-023。interrupt は扱わないので、実際には投げない）
   AutoCloseable,
   Closeable,
   Iterable,

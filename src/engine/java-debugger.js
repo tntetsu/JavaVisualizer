@@ -5,7 +5,7 @@
  * （stepIn/Over/Out/Back・humanStep・continue）は TraceDebugger のものを使う。humanStep の停止点は
  * JAVA_NODE_CATEGORIES で決まる。
  */
-import { TraceDebugger, ExecutionError, finalizePartialTrace, drive } from 'js-interpreter/core';
+import { TraceDebugger, ExecutionError, finalizePartialTrace } from 'js-interpreter/core';
 import { parse } from './parse.js';
 import { check } from './check.js';
 import { evaluate, createRecorder, createRuntime, buildClasses, MAX_CALL_DEPTH } from './interpreter.js';
@@ -13,6 +13,7 @@ import { JavaError, JavaCompileError } from './values.js';
 import { toJavaException, throwableString, throwableMessage } from './objects.js';
 import { resetRandom } from './builtins.js';
 import { registerEnglish } from './messages-en.js';
+import { DeadlockError } from './threads.js';
 
 /**
  * Java のノード型の役割（共通コアの NodeCategories）。ADR-003
@@ -73,9 +74,17 @@ export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = 
   const recorder = createRecorder(maxSteps, { trackWrites });   // trackWrites: false は比べるテスト用（ADR-014）
   const rt = createRuntime(recorder, classes, { stdin });
   try {
-    drive(evaluate(ast, rt.global, rt, 0, 0));   // 評価器はジェネレーター（駆動役で回す。ADR-013）
+    // 評価器はジェネレーター（駆動役で回す。ADR-013）。スレッドごとに駆動役を持ち、止まる所で切り替える（ADR-023）
+    rt.threads.run(evaluate(ast, rt.global, rt, 0, 0));
   } catch (e) {
     let err = e;
+    if (e instanceof DeadlockError) {
+      // 本物は止まったまま返らない。どのスレッドが何を待っているかを書いて終える（ADR-023 追記の例 5）
+      const ja = e.waiting.map(t => `${t.name} は ${t.why?.ja ?? '何か'}`).join('、');
+      const en = e.waiting.map(t => `${t.name} waits for ${t.why?.en ?? 'something'}`).join('; ');
+      err = new Error(`どのスレッドも進めません（デッドロック）。${ja}を待っています`);
+      registerEnglish(err.message, `deadlock: no thread can proceed (${en})`);
+    }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       err = new JavaError('StackOverflowError', null, recorder.trace[recorder.trace.length - 1]?.loc);
       // JS のスタックがあふれるのは、組み込みのメソッドから呼び戻す所（入れ子の駆動役）が深く入れ子になったときだけ

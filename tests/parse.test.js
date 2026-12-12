@@ -68,7 +68,7 @@ for (const [body, line, text] of SYNTAX) {
 
 const UNSUPPORTED = [
   ['        Object o = new Object() { };', '匿名クラス'],
-  ['        synchronized (args) { }', '文「synchronized (args) 」'],   // 文の受け皿（知らない種類の文）   // ラムダ式は Phase 5 で対応した（ADR-010）
+  // 文の受け皿（知らない種類の文）の例だった synchronized は、ADR-023 で対応した。ラムダ式は Phase 5 で対応した（ADR-010）
   ['        float f = 1;', null],   // float は検査（check.js）で「まだ対応していません」
 ];
 

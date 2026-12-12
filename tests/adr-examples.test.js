@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { joinConsoleLines } from 'js-interpreter/core';
 import { JavaDebugger } from '../src/engine/java-debugger.js';
-import { javaValueModel } from '../src/lang/java.js';
+import { javaValueModel, localizeJavaError } from '../src/lang/java.js';
 
 const main = (body, extra = '') => `public class Main {\n    public static void main(String[] args) {\n${body}\n    }\n}\n${extra}`;
 const output = (src) => joinConsoleLines(new JavaDebugger(src).consoleLogs).map(l => l.text);
@@ -1109,4 +1109,138 @@ test('ADR-026 例 3：List<Number> に ArrayList<Integer> は入らない。java
   assert.equal(e.javac, 'incompatible types: ArrayList<Integer> cannot be converted to List<Number>');
   assert.match(e.message, /ArrayList<Integer> は List<Number> に入れられません（型引数が違う総称の型は、親子の関係になりません）。読むだけなら List<\? extends Number> と書きます/);
   assert.match(localizeJavaError(e.message, 'en'), /incompatible types: ArrayList<Integer> cannot be converted to List<Number>$/);
+});
+
+// ── ADR-023 スレッド（段階 1） ──
+
+const threadMain = (body, extra = '') => `public class Main {\n${extra}    public static void main(String[] args) throws InterruptedException {\n${body}\n    }\n}\n`;
+
+test('ADR-023 例 1：start() では切り替えず、main が join で止まったら、待っていたスレッドが start() した順に動く', () => {
+  const src = threadMain([
+    '        Thread a = new Thread(() -> System.out.println("A"));',
+    '        Thread b = new Thread(() -> System.out.println("B"));',
+    '        a.start(); b.start();',
+    '        System.out.println("main waits");',
+    '        a.join(); b.join();',
+    '        System.out.println("done");',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['main waits', 'A', 'B', 'done']);
+});
+
+test('ADR-023 例 2：スレッドは本物の名前で並び、止まっているスレッドには getState() の名前と待っているものを出す。止まっているスレッドの変数も描く', () => {
+  const src = threadMain([
+    '        Thread a = new Thread(() -> {',
+    '            try { Thread.sleep(100); } catch (InterruptedException e) { }',
+    '        });',
+    '        Thread b = new Thread(() -> { synchronized (LOCK) { n = 1; } });',
+    '        synchronized (LOCK) {',
+    '            a.start();',
+    '            b.start();',
+    '            int x = 5;',
+    '            a.join();',
+    '        }',
+    '        b.join();',
+  ].join('\n'), '    static final Object LOCK = new Object();\n    static int n = 0;\n');
+  const { trace } = new JavaDebugger(src);
+  const waits = new Set();
+  for (const e of trace) for (const f of e.flows ?? []) if (f.wait) waits.add(`${f.name}: ${f.wait.replace(/@[0-9a-f]+/, '@…')}`);
+  assert.deepEqual([...waits].sort(), [
+    'Thread-0: TIMED_WAITING (sleep 100 ms)',
+    'Thread-1: BLOCKED (lock Object@… held by main)',
+    'main: WAITING (join Thread-0)',
+    'main: WAITING (join Thread-1)',
+  ]);
+  assert.deepEqual([...new Set(trace.flatMap(e => (e.flows ?? []).map(f => f.name)))], ['main', 'Thread-0', 'Thread-1']);
+  // 止まっている main の変数（x）も、ほかのスレッドが動いている間に描く（flowFrames。流れの番号 1 が main）
+  const ev = trace.find(e => e.flow !== 1 && e.flowFrames?.[1]?.some(fr => fr && 'x' in fr));
+  assert.ok(ev, '止まっている main の変数の写しがない');
+  // メモリのビューの箱の見出しは、型の名前にスレッドの名前を添える
+  assert.equal(javaValueModel.label(trace.findLast(e => e.frameEnvs?.at(-1)?.a).frameEnvs.at(-1).a), 'Thread[Thread-0]');
+});
+
+test('ADR-023 例 3：count++（同期なし）と inc()（synchronized）はどちらも 6。count には競合の候補の印が付き、safe には付かない', () => {
+  const src = threadMain([
+    '        Runnable task = () -> {',
+    '            for (int i = 0; i < 3; i++) {',
+    '                count++;',
+    '                inc();',
+    '            }',
+    '        };',
+    '        Thread t1 = new Thread(task);',
+    '        Thread t2 = new Thread(task);',
+    '        t1.start(); t2.start();',
+    '        t1.join(); t2.join();',
+    '        System.out.println(count + " " + safe);',
+  ].join('\n'), '    static int count = 0;\n    static int safe = 0;\n    static synchronized void inc() { safe++; }\n');
+  const dbg = new JavaDebugger(src);
+  assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), ['6 6']);
+  const races = dbg.trace.flatMap(e => e.races ?? []);
+  assert.deepEqual(races.map(r => r.name), ['Main.count']);
+  // ぶつかった 2 つの行（どちらも count++ の行）と、別々のスレッド
+  assert.equal(races[0].line, 8);
+  assert.equal(races[0].prev.line, 8);
+  assert.notEqual(races[0].flow, races[0].prev.flow);
+});
+
+test('ADR-023 例 4：スレッドの中の捕まえない例外は、本物と同じ 1 行を出し、そのスレッドだけが終わる', () => {
+  const src = threadMain([
+    '        Thread t = new Thread(() -> { throw new RuntimeException("boom"); });',
+    '        t.start();',
+    '        t.join();',
+    '        System.out.println("main goes on");',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['Exception in thread "Thread-0" java.lang.RuntimeException: boom', 'main goes on']);
+});
+
+test('ADR-023 例 5：2 つの鍵を逆の順で取り合うとデッドロック。どのスレッドが何を待っているかを書いて終える', () => {
+  const src = threadMain([
+    '        Thread t0 = new Thread(() -> {',
+    '            synchronized (A) {',
+    '                try { Thread.sleep(10); } catch (InterruptedException e) { }',
+    '                synchronized (B) { System.out.println("t0"); }',
+    '            }',
+    '        });',
+    '        Thread t1 = new Thread(() -> {',
+    '            synchronized (B) {',
+    '                try { Thread.sleep(10); } catch (InterruptedException e) { }',
+    '                synchronized (A) { System.out.println("t1"); }',
+    '            }',
+    '        });',
+    '        t0.start(); t1.start();',
+  ].join('\n'), '    static final Object A = new Object(), B = new Object();\n');
+  const e = compileError(src);
+  assert.ok(e, 'デッドロックで止まらない');
+  assert.match(e.message, /どのスレッドも進めません（デッドロック）。Thread-0 は Object@[0-9a-f]+ の鍵、Thread-1 は Object@[0-9a-f]+ の鍵を待っています/);
+  assert.match(localizeJavaError(e.message, 'en'), /deadlock: no thread can proceed \(Thread-0 waits for the lock of Object@[0-9a-f]+; Thread-1 waits for the lock of Object@[0-9a-f]+\)/);
+});
+
+test('ADR-023 例 6：main が先に終わっても、ほかのスレッドが終わるまで動かしてから終わる', () => {
+  const src = threadMain([
+    '        new Thread(() -> System.out.println("late")).start();',
+    '        System.out.println("main ends");',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['main ends', 'late']);
+});
+
+test('ADR-023 例 7：組み込みのメソッドが呼ぶラムダ式の中では、まだ終わっていないスレッドを待てない（Thread::start は動く）', () => {
+  const src = 'import java.util.*;\n' + threadMain([
+    '        List<Thread> ts = new ArrayList<>();',
+    '        for (int i = 0; i < 2; i++) ts.add(new Thread(() -> System.out.println("t")));',
+    '        ts.forEach(Thread::start);',
+    '        ts.forEach(t -> { try { t.join(); } catch (InterruptedException e) { } });',
+  ].join('\n'));
+  const e = compileError(src);
+  assert.ok(e);
+  assert.match(e.message, /組み込みのメソッド（forEach・ストリームなど）が呼ぶラムダ式の中では、まだスレッドを止められません（for 文で書き直します）/);
+  assert.equal(e.line, 7);
+  // 待たずに済む join（もう終わったスレッド）は動く
+  const ok = 'import java.util.*;\n' + threadMain([
+    '        List<Thread> ts = new ArrayList<>();',
+    '        for (int i = 0; i < 2; i++) ts.add(new Thread(() -> System.out.println("t")));',
+    '        ts.forEach(Thread::start);',
+    '        for (Thread t : ts) t.join();',
+    '        ts.forEach(t -> { try { t.join(); } catch (InterruptedException e) { } });',
+    '        System.out.println("done");',
+  ].join('\n'));
+  assert.deepEqual(output(ok), ['t', 't', 'done']);
 });

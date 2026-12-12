@@ -5,7 +5,7 @@
  */
 import { isArray, isList, isSet, isMap, isEntry, isLambda, isObject, isString, isChar, isDouble, doubleToString, quoteString } from '../../src/engine/values.js';
 import { isStringBuilder } from '../../src/engine/collections.js';
-import { isThrowable } from '../../src/engine/objects.js';
+import { isThrowable, AtomicIntegerClass, ThreadClass } from '../../src/engine/objects.js';
 import { isBuiltin } from '../../src/engine/builtins.js';
 
 /** Java の Collections.sort と同じ並べ方（UTF-16 の符号の順） */
@@ -42,6 +42,9 @@ export function srepr(v, depth = 0) {
     // 入れ子のクラスは、JDI と同じく Main$Point と書く（例外も Main$BankException）
     const cn = v.cls.outer ? v.cls.qualifiedName.replace(/\./g, '$') : v.cls.name;
     if (isThrowable(v)) return `<${cn}>`;
+    // Thread は <Thread>、AtomicInteger は AtomicInteger(5)（TraceStates.java と同じ。ADR-023）
+    if (v.cls === ThreadClass) return '<Thread>';
+    if (v.cls === AtomicIntegerClass) return `AtomicInteger(${srepr(v.fields.value, depth)})`;
     if (v.__enum) return `${v.cls.name}.${v.__enum.name}`;
     if (depth >= 3) return `${cn}{…}`;
     const keys = Object.keys(v.fields).sort();
@@ -50,8 +53,23 @@ export function srepr(v, depth = 0) {
   return String(v);
 }
 
-/** JavaDebugger のトレースから、変数の状態の変化の列を作る */
+/**
+ * JavaDebugger のトレースから、変数の状態の変化の列を作る。
+ * スレッド（ADR-023）：前後のイベントは同じスレッドのもので見る。main 以外のスレッドの変化は「スレッド名|…」と書く（TraceStates.java と同じ）
+ */
 export function stateChanges(trace) {
+  // 同じスレッド（流れ）の次のイベント・前のイベント。スレッドを使わないトレースは、隣のイベント
+  const flowOf = (ev) => ev.flow ?? 0;
+  const nextSame = new Array(trace.length).fill(undefined);
+  const prevSame = new Array(trace.length).fill(undefined);
+  {
+    const last = new Map();
+    for (let i = 0; i < trace.length; i++) {
+      const f = flowOf(trace[i]);
+      if (last.has(f)) { nextSame[last.get(f)] = trace[i]; prevSame[i] = trace[last.get(f)]; }
+      last.set(f, i);
+    }
+  }
   const changes = [];
   const prev = new Map();      // callId → 前回のスナップショット
   const lastLine = new Map();  // callId → 直前のイベントの行
@@ -63,7 +81,7 @@ export function stateChanges(trace) {
     if (ev.callDepth === 0) continue;   // メソッドの外（static フィールドの初期化）
     if (ev.callStack[ev.callStack.length - 1].name === 'lambda') continue;   // ラムダ式の本体は比べない（TraceStates.java と同じ。ADR-010）
     const key = ev.callStack[ev.callStack.length - 1].callId;
-    const next = trace[i + 1];
+    const next = nextSame[i];
     const first = !prev.has(key);
     // フレームを出る時点（JDI の MethodExit）。例外で抜けるとき（最後のイベントがメソッドの本体の終わりでない）は、
     // 本物の道具も抜ける時点の状態を取らない（行が変わらないまま抜けるので、1 行に書いたメソッドの途中の変数は見えない）
@@ -75,7 +93,7 @@ export function stateChanges(trace) {
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);
     // 呼んだ先（ラムダ式など）から戻った最初のイベント：JDI も、戻った所（行の途中）で止まる。
     // ただし forEach などの組み込みのメソッドの中（LambdaCall）に戻ったときは、本物は JDK の中なので止まらない
-    if (i > 0 && trace[i - 1].callDepth > ev.callDepth) returnedTo.add(key);
+    if (prevSame[i] && prevSame[i].callDepth > ev.callDepth) returnedTo.add(key);
     const returned = returnedTo.has(key) && ev.nodeType !== 'LambdaCall';
     if (returned) returnedTo.delete(key);
     if (ev.phase === 'exit' && ev.nodeType === 'ReturnStatement') returnVars.set(key, ev.frameEnvs[ev.frameEnvs.length - 1]);
@@ -87,7 +105,9 @@ export function stateChanges(trace) {
     const old = prev.get(key) ?? {};
     // 総称メソッド・総称クラスのフレームの名前（<Integer>max・Box<String>）は、JDI と同じくメソッドの名前だけ（ADR-015）
     const fname = ev.callStack[ev.callStack.length - 1].name.replace(/^<.*?>(?=\w)/, '').replace(/<.*>$/, '');
-    for (const k of Object.keys(cur).sort()) if (old[k] !== cur[k]) changes.push(`${fname}:${k}=${cur[k]}`);
+    const tname = ev.flows?.find(f => f.id === ev.flow)?.name;
+    const who = tname && tname !== 'main' ? `${tname}|` : '';
+    for (const k of Object.keys(cur).sort()) if (old[k] !== cur[k]) changes.push(`${who}${fname}:${k}=${cur[k]}`);
     prev.set(key, cur);
   }
   return changes;

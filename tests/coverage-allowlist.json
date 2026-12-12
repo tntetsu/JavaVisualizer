@@ -153,6 +153,10 @@
   ],
   "src/engine/parse.js": [
     {
+      "code": "return unsupported(`文「${text(n).slice(0, 20)}」`, n);",
+      "why": "文の書き方の受け皿。synchronized の文を読めるようにして（ADR-023）、@lezer/java の文の種類は上ですべて扱うようになり、届く書き方が見つかっていない"
+    },
+    {
       "code": "return unsupported(`型「${text(n)}」`, n);",
       "why": "型の書き方の受け皿。入門の範囲の型の書き方は上ですべて扱っていて、届く書き方が見つかっていない"
     },

@@ -111,7 +111,7 @@ const STATEMENT_TYPES = new Set([
   'Program', 'YieldStatement', 'ClassDeclaration', 'FieldDeclaration', 'MethodDefinition', 'BlockStatement', 'VariableDeclaration',
   'ExpressionStatement', 'IfStatement', 'WhileStatement', 'DoWhileStatement', 'ForStatement', 'ForOfStatement',
   'SwitchStatement', 'SwitchCase', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement',
-  'TryStatement', 'CatchClause', 'EmptyStatement',
+  'TryStatement', 'CatchClause', 'EmptyStatement', 'SynchronizedStatement',
 ]);
 
 const ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', s: ' ', '"': '"', "'": "'", '\\': '\\' };
@@ -616,6 +616,11 @@ export function parse(src) {
           ...(resources ? { resources } : {}),
           block: block(child(n, 'Block')), handlers, finalizer: fin ? block(child(fin, 'Block')) : null,
         });
+      }
+      // synchronized (式) { … }（ADR-023）。head は式までの範囲（「人」のステップの見出し）
+      case 'SynchronizedStatement': {
+        const p = child(n, 'ParenthesizedExpression');
+        return mk('SynchronizedStatement', n, { object: expr(kids(p).find(c => c.name !== '(' && c.name !== ')')), body: block(child(n, 'Block')) });
       }
       case 'LabeledStatement': return unsupported('ラベル付きの文', n);
       case 'AssertStatement': return unsupported('assert 文', n);

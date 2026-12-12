@@ -285,7 +285,7 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |
-| Threads | `Thread t = new Thread(() -> { });` | CompileError (cannot find symbol) |
+| Thread pools (stage 2) | `java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(2);` | CompileError (cannot find symbol) |
 | Regular expressions | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError (cannot find symbol) |
 
 Also missing: multiple files, resolving `package`, reflection, and class literals (`String.class`). The full supported range is the same as [Supported Java in the README](../README.en.md#supported-java).
@@ -294,6 +294,7 @@ Differences from real Java:
 
 - `==` on boxed values: when two variables point to the same box (`Integer y = x; x == y`), the result is `false` if the value is outside -128 to 127 (real Java gives `true`. [ADR-007](adr/ADR-007-collections-and-wrappers.md))
 - The hash numbers in `Object.toString()` and in printed arrays differ from real Java (also in `println` during the run; `repr` shows `?`)
+- Threads (`Thread`, `synchronized`, `AtomicInteger`): threads switch only where one stops (`join`, `Thread.sleep`, a lock held by another thread, the end of a thread), so they always run in the same order (in real Java the order may change from run to run). `Thread.sleep` does not really wait. A deadlock ends with an error instead of hanging as in real Java ([ADR-023](adr/ADR-023-threads.md))
 
 ### Execution
 

@@ -29,7 +29,8 @@ const setName = (v) => `${v.__jset}${v.__jsetElem ? `<${v.__jsetElem.replace(/,/
 /** マップの型の名前（HashMap<String, Integer>） */
 const mapName = (v) => `${v.kind}${v.keyType ? `<${v.keyType}, ${v.valType}>` : ''}`;
 /** 自作のクラスのインスタンスの型の名前（総称クラスは作ったときの型引数つき：Box<String>・Pair<String, Integer>。ADR-015） */
-const objName = (v) => (v.jtype ? v.jtype.replace(/,(?! )/g, ', ') : v.cls.name);
+// スレッドのオブジェクトは、型の名前にスレッドの名前を添える（Thread[Thread-0]・Worker[first]。ADR-023）
+const objName = (v) => (v.jtype ? v.jtype.replace(/,(?! )/g, ', ') : v.cls.name) + (v.__threadName !== undefined ? `[${v.__threadName}]` : '');
 /** 集合・リストなどの配列（ビューでは配列と同じく添字と要素で見せる） */
 const isSeq = (v) => isArray(v) || isList(v) || isSet(v);
 /** Arrays.asList のリスト（配列のビュー）。箱は、使っている配列への矢印 1 本で見せる（本物の欄 a と同じ。ADR-024） */
@@ -172,6 +173,22 @@ export const createJavaProfile = (samples, { groups, defaultSample } = {}) => ({
   // 制御フローのビュー：クラスの中のメソッドを描き、switch を case ごとの分岐として描く（JSVisualizer の ADR-055 追記）
   controlFlow: { classMethods: true, switchCases: true },
   valueModel: javaValueModel,
+  // スレッド（ADR-023）：見出しは本物の名前（main・Thread-0）。メモリのビューの STACK をスレッドごとの段にし、止まっているスレッドの変数も描く
+  flowLabel: (f) => f.name,
+  flowStacks: true,
+  // 画面の文言のうち、Go の言葉（ゴルーチン）で書いたものを Java の言葉に差し替える（★6 案 a。画面が uiText を読むのは作業ブランチに足してから。台帳 XR-053）
+  uiText: {
+    ja: {
+      'race-var': 'データ競合の候補：ほかのスレッドが同期なしで読み書きする',
+      'flow-follow-title': 'ステップのボタンで、このスレッドのイベントだけに止まる（ほかのスレッドのイベントは飛ばす）',
+      'memoryview-flow-not-started': '{line} 行目で start() し、まだ動いていない',
+    },
+    en: {
+      'race-var': 'Data race candidate: another thread reads or writes it without synchronization',
+      'flow-follow-title': 'Step buttons stop only at events of this thread; events of other threads are skipped',
+      'memoryview-flow-not-started': 'started at line {line}, not running yet',
+    },
+  },
   // コード表示の色分け。先頭の 2 つは HTML エスケープの前に順に当てる。文字列を先にして、文字列の中の // をコメントにしない
   // （コメントの中の "…" は文字列の色になる。ADR-006）
   syntaxTokens: [

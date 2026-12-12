@@ -367,6 +367,7 @@ const STATIC_RETURNS = {
     max: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
     min: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
   },
+  Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
   Integer: { parseInt: 'int', valueOf: 'Integer', toString: 'String', toBinaryString: 'String', toHexString: 'String', compare: 'int', sum: 'int', max: 'int', min: 'int' },
   Double: { parseDouble: 'double', toString: 'String', isNaN: 'boolean', compare: 'int' },
   Character: {
@@ -435,6 +436,21 @@ const SB_METHODS = {
 const ADDALL_OWNER = {
   HashSet: 'class AbstractCollection<E#1>', LinkedHashSet: 'class AbstractCollection<E#1>', PriorityQueue: 'class AbstractQueue<E#1>', Queue: 'interface Collection<E#1>',
 };
+/** Thread のメソッド：受け取れる引数の形と戻り値の型（ADR-023） */
+const THREAD_METHODS = {
+  start: { params: [[]], ret: 'void' }, run: { params: [[]], ret: 'void' }, join: { params: [[], ['long']], ret: 'void' },
+  getName: { params: [[]], ret: 'String' }, setName: { params: [['String']], ret: 'void' }, isAlive: { params: [[]], ret: 'boolean' },
+};
+/** Thread の static メソッド（ADR-023） */
+const THREAD_STATIC = { sleep: { params: [['long']], ret: 'void' }, currentThread: { params: [[]], ret: 'Thread' } };
+/** AtomicInteger のメソッド（ADR-023） */
+const ATOMIC_METHODS = {
+  get: { params: [[]], ret: 'int' }, intValue: { params: [[]], ret: 'int' }, set: { params: [['int']], ret: 'void' },
+  incrementAndGet: { params: [[]], ret: 'int' }, getAndIncrement: { params: [[]], ret: 'int' },
+  decrementAndGet: { params: [[]], ret: 'int' }, getAndDecrement: { params: [[]], ret: 'int' },
+  addAndGet: { params: [['int']], ret: 'int' }, getAndAdd: { params: [['int']], ret: 'int' }, getAndSet: { params: [['int']], ret: 'int' },
+  compareAndSet: { params: [['int', 'int']], ret: 'boolean' }, toString: { params: [[]], ret: 'String' },
+};
 /** Number に入るラッパー型（ADR-026） */
 const NUMBER_BOXES = new Set(['Integer', 'Long', 'Double', 'Short', 'Byte']);
 /** Number のメソッドの戻り値の型（ADR-026） */
@@ -475,6 +491,8 @@ const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', '
 
 /** java.io のクラス（import が要る。try (資源) の Closeable と、その close() の IOException。ADR-020） */
 const JAVA_IO = new Set(['Closeable', 'IOException']);
+/** java.util.concurrent.atomic のクラス（import が要る。ADR-023） */
+const JAVA_ATOMIC = new Set(['AtomicInteger']);
 
 /** java.util.stream のクラス（import が要る。ADR-011） */
 const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']);
@@ -483,9 +501,9 @@ const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']
 function importedUtil(imports) {
   const out = new Set();
   for (const line of imports ?? []) {
-    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream)\.)?|(io)\.)(\*|\w+)\s*;/);
+    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic)\.)?|(io)\.)(\*|\w+)\s*;/);
     if (!m) continue;
-    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : JAVA_UTIL;
+    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC : JAVA_UTIL;
     if (m[3] === '*') all.forEach(n => out.add(n)); else out.add(m[3]);
   }
   return out;
@@ -540,6 +558,7 @@ function canComplete(s) {
       const last = s.cases[s.cases.length - 1];
       return last.consequent.every(canComplete);
     }
+    case 'SynchronizedStatement': return canComplete(s.body);   // ADR-023
     case 'TryStatement':
       if (s.finalizer && !canComplete(s.finalizer)) return false;
       return canComplete(s.block) || s.handlers.some(h => canComplete(h.body));
@@ -715,6 +734,7 @@ function checkFlow(body, params) {
       }
       case 'ReturnStatement': case 'ThrowStatement': case 'YieldStatement': expr(s.argument, da); return ALL;
       case 'BreakStatement': case 'ContinueStatement': return ALL;
+      case 'SynchronizedStatement': return stmt(s.body, expr(s.object, da));   // ADR-023
     }
     return da;
   }
@@ -1023,7 +1043,8 @@ export function check(ast, classes) {
   }
   const imported = importedUtil(ast.imports);
   const needImport = (name, loc) => {
-    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream' : null;
+    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
+      : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : null;
     if (pkg && !classes.has(name) && !imported.has(name)) {
       throw err(`${name} を使うには、ファイルの先頭に import ${pkg}.${name}; を書きます`, loc, 'cannot find symbol');
     }
@@ -1114,6 +1135,7 @@ export function check(ast, classes) {
     if (base === 'float') throw err('float はまだ対応していません（小数は double を使います）', loc, 'float is not supported yet');
     if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object' || base === 'Number') return;
     if (base === 'Scanner' || base === 'Random' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
+    if (JAVA_ATOMIC.has(base) && !classes.has(base)) { needImport(base, loc); return; }
     if (base === 'StringBuilder') return;
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
@@ -1251,6 +1273,13 @@ export function check(ast, classes) {
       body(findMethods(cls, n.name)[0].returnType);
       return;
     }
+    // Thread::start・Thread::getName など（ADR-023）
+    if (o.name === 'Thread') {
+      const m = THREAD_STATIC[n.name] ?? THREAD_METHODS[n.name];
+      if (!m) throw invalid();
+      body(m.ret);
+      return;
+    }
     if (o.name === 'String') {
       if (n.name !== 'valueOf' && !(n.name in STRING_METHODS)) throw invalid();
       body(n.name === 'valueOf' ? 'String' : STRING_METHODS[n.name]);
@@ -1368,6 +1397,13 @@ export function check(ast, classes) {
         return;
       }
       case 'ThrowStatement': requireHandled(expr(s.argument, locals, ctx), s.loc, ctx); return;
+      // synchronized (式) { … }：鍵にできるのは参照型の値だけ（ADR-023）
+      case 'SynchronizedStatement': {
+        const t = expr(s.object, locals, ctx);
+        if (t !== null && isPrimitiveType(t)) throw err(`synchronized の ( ) に書けるのはオブジェクトだけです（${t} は基本型の値です）`, s.object.loc, 'unexpected type');
+        stmt(s.body, locals, ctx);
+        return;
+      }
       case 'YieldStatement': {
         const t = expr(s.argument, locals, ctx);
         if (!ctx.yields) throw err('yield は switch 式の中で使います', s.loc, 'yield outside of switch expression');
@@ -1701,6 +1737,20 @@ export function check(ast, classes) {
 
   /** new HashMap<>(…)・new HashSet<>(…) の引数（なし・容量の int・同じ種類のコレクション。ADR-009） */
   /** Random のメソッドの呼び出しの型（ADR-022）。引数の数と型を、本物の多重定義と同じく調べる */
+  /** 表（THREAD_METHODS など）にあるメソッドの呼び出しの型。引数の数と型を、本物の多重定義と同じく調べる（ADR-023） */
+  function tableCallType(table, clsName, n, name, argTypes, loc) {
+    const m = table[name];
+    if (!m) throw err(`${clsName} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    const fits = (ps) => ps.length === argTypes.length
+      && ps.every((p, i) => argTypes[i] === null || (isPrimitiveType(p) ? widens(unboxType(argTypes[i]), p) : assignable(argTypes[i], p, classes)));
+    if (!m.params.some(fits)) {
+      const forms = m.params.map(ps => `${name}(${ps.join(', ')})`).join('・');
+      throw err(`${clsName} の ${name} に渡す引数の数か型が合いません（${forms}）`, n.loc,
+        m.params.length > 1 ? `no suitable method found for ${name}(${argTypes.join(',')})` : `method ${name} in class ${clsName} cannot be applied to given types;`);
+    }
+    return m.ret;
+  }
+
   function randomCallType(n, name, argTypes, loc) {
     const m = RANDOM_METHODS[name];
     if (!m) throw err(`Random に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
@@ -2006,6 +2056,23 @@ export function check(ast, classes) {
     if (c.type === 'Identifier') {
       // 自分のクラスになければ、外側のクラスのメソッド（static の入れ子のクラスには外側のインスタンスがないので、static のものだけ）
       const owner = methodOwnerInScope(ctx.cls, c.name, classes) ?? ctx.cls;
+      // extends Thread のクラスの中の getName()・sleep(…) など：Thread のメソッド（ADR-023）
+      if (!findMethods(owner, c.name).length && isSubtypeName(ctx.cls, 'Thread')) {
+        if (THREAD_STATIC[c.name]) {
+          const r = tableCallType(THREAD_STATIC, 'Thread', n, c.name, argTypes, c.loc);
+          if (c.name === 'sleep') requireHandled('InterruptedException', n.loc, ctx);
+          return r;
+        }
+        if (THREAD_METHODS[c.name]) {
+          if (ctx.isStatic) {
+            throw err(`static メソッドの中から、インスタンスのメソッド ${c.name} は呼べません`, n.loc,
+              `non-static method ${c.name}(${THREAD_METHODS[c.name].params[0].join(',')}) cannot be referenced from a static context`);
+          }
+          const r = tableCallType(THREAD_METHODS, 'Thread', n, c.name, argTypes, c.loc);
+          if (c.name === 'join') requireHandled('InterruptedException', n.loc, ctx);
+          return r;
+        }
+      }
       const fromOuter = owner !== ctx.cls;
       markType(n, 'recvType', owner.name);
       return userCall(owner, c.name, { fromStatic: ctx.isStatic || fromOuter, recv: selfType(owner.name, owner.typeParams) });
@@ -2043,6 +2110,12 @@ export function check(ast, classes) {
       // Collections.shuffle(list)・shuffle(list, Random)（ADR-022）
       if (b === 'Collections' && name === 'shuffle' && (argTypes.length < 1 || argTypes.length > 2 || (argTypes.length === 2 && argTypes[1] !== null && argTypes[1] !== 'null' && argTypes[1] !== 'Random'))) {
         throw err('Collections.shuffle(…) に渡せるのは、(リスト) か (リスト, Random) です', n.loc, `no suitable method found for shuffle(${argTypes.join(',')})`);
+      }
+      // Thread.sleep(ミリ秒)・Thread.currentThread()（ADR-023）。sleep は検査例外 InterruptedException を投げうる
+      if (b === 'Thread') {
+        const r = tableCallType(THREAD_STATIC, 'Thread', n, name, argTypes, c.loc);
+        if (name === 'sleep') requireHandled('InterruptedException', n.loc, ctx);
+        return r;
       }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
@@ -2123,6 +2196,14 @@ export function check(ast, classes) {
     const cls = classes.get(baseType(ot));
     if (cls && findMethods(cls, name).length) return userCall(cls, name, { recv: ot });
     if (cls?.kind === 'enum' && ENUM_METHODS[name]) return ENUM_METHODS[name];
+    // Thread と、extends Thread のクラスの start・join など（ADR-023）。join は検査例外 InterruptedException を投げうる
+    // equals・hashCode・toString は Object のもの（下の受け皿へ）
+    if ((ot === 'Thread' && !cls && !['equals', 'hashCode', 'toString'].includes(name)) || (cls && isSubtypeName(cls, 'Thread') && THREAD_METHODS[name])) {
+      const r = tableCallType(THREAD_METHODS, 'Thread', n, name, argTypes, c.loc);
+      if (name === 'join') requireHandled('InterruptedException', n.loc, ctx);
+      return r;
+    }
+    if (ot === 'AtomicInteger' && !cls) return tableCallType(ATOMIC_METHODS, 'AtomicInteger', n, name, argTypes, c.loc);
     // Iterable の forEach・Iterator の remove（書いていなければ既定のメソッド。ADR-021）
     const ie = iterableElem(ot, classes);
     if (name === 'forEach' && ie !== undefined && argTypes.length === 1) { fnTargets[0] = `Consumer<${boxType(ie)}>`; return 'void'; }
@@ -2386,6 +2467,23 @@ export function check(ast, classes) {
               `no suitable constructor found for Scanner(${argTypes.length ? argTypes.join(',') : 'no arguments'})`);
           }
           return 'Scanner';
+        }
+        // new Thread(ラムダ式・Runnable[, 名前])・new Thread(名前)・new AtomicInteger([初めの値])（ADR-023）
+        if (name === 'Thread' && !classes.has(name)) {
+          checkFnArgs(['Runnable', 'String']);
+          const forms = [[], ['Runnable'], ['Runnable', 'String'], ['String']];
+          const ok = forms.some(ps => ps.length === argTypes.length && ps.every((p, i) => assignable(argTypes[i], p, classes)));
+          if (!ok) {
+            throw err('Thread を作るときに渡せるのは、()・(実行する処理)・(実行する処理, 名前)・(名前) のどれかです', n.loc,
+              `no suitable constructor found for Thread(${argTypes.map(t => (t === '<lambda>' ? 'Runnable' : t)).join(',')})`);
+          }
+          return 'Thread';
+        }
+        if (name === 'AtomicInteger' && !classes.has(name)) {
+          if (!(argTypes.length === 0 || (argTypes.length === 1 && (argTypes[0] === null || widens(unboxType(argTypes[0]), 'int'))))) {
+            throw err('AtomicInteger を作るときに渡せるのは、初めの値（int）だけです', n.loc, `no suitable constructor found for AtomicInteger(${argTypes.join(',')})`);
+          }
+          return 'AtomicInteger';
         }
         // new Random()・new Random(種)（ADR-022）
         if (name === 'Random' && !classes.has(name)) {

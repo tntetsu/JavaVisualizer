@@ -44,8 +44,11 @@ for (const f of runFiles) {
     const o = runOurs(readFileSync(join(ROOT, f), 'utf8'), stdinOf(f));
     assert.equal(r.compileError, null, `本物の Java でコンパイルエラー: ${JSON.stringify(r.compileError)}`);
     assert.equal(o.compileError, null, `コンパイルエラー: ${o.compileError?.ja}`);
-    assert.equal(o.stdout, r.stdout);
+    // 名前に _anyorder のあるもの：本物では行の順が実行ごとに変わる（スレッド。ADR-023）ので、行を並べ替えて比べる
+    const lines = (s) => (f.includes('_anyorder') ? s.split('\n').sort().join('\n') : s);
+    assert.equal(lines(o.stdout), lines(r.stdout));
     assert.equal(o.exception, r.exception);
+    assert.deepEqual(o.threadErrors, r.threadErrors ?? []);
   });
 }
 

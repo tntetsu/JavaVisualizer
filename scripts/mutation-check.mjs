@@ -74,6 +74,11 @@ const MUTATIONS = [
     from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
   { name: 'Random：nextInt(上限) で、偏りの出る値を捨てて取り直さない（本物と列が変わる。ADR-022）', file: 'src/engine/builtins.js',
     from: '        for (let u = r; ((u - (r = u % a) + m) | 0) < 0; u = next(31));', to: '        r %= a;', test: 'tests/random.test.js' },
+  { name: 'Arrays.asList：配列のビューでなく写しにする（リストの set が配列に見えない。ADR-024）', file: 'src/engine/builtins.js',
+    from: "        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(args[0]);",
+    to: "        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(makeArray(args[0].__jelem, args[0]));", test: 'tests/adr-examples.test.js' },
+  { name: 'Arrays.asList：remove(値) で、消すものがなくても UnsupportedOperationException にする（ADR-024）', file: 'src/engine/collections.js',
+    from: "      if (list.some(x => ctx.equals(a0, x))) throw uoe('remove');", to: "      throw uoe('remove');", test: 'tests/oracle.test.js' },
   { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
     from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
 

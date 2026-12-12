@@ -153,3 +153,18 @@ test('println(Scanner) は class Scanner と書く（本物は内部の状態を
   const src = 'import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        System.out.println(sc);\n    }\n}\n';
   assert.deepEqual(joinConsoleLines(new JavaDebugger(src, { stdin: '' }).consoleLogs).map(l => l.text), ['class Scanner']);
 });
+
+test('Arrays.asList のリスト（ADR-024）：長さは変えられず、ほかの印は自分に書き、要素は配列の要素として列挙される', async () => {
+  const { makeAsList, makeArray } = await import('../src/engine/values.js');
+  const arr = makeArray('String', ['a', 'b']);
+  const l = makeAsList(arr);
+  assert.equal(Reflect.set(l, 'length', 2), true);    // 同じ長さなら成功（何も変えない）
+  assert.equal(Reflect.set(l, 'length', 0), false);   // 大きさは変えない
+  assert.equal(arr.length, 2);
+  l.__jlistElem = 'String';                            // 添字でない欄は、リストの側に書く
+  assert.equal(l.__jlistElem, 'String');
+  assert.equal(arr.__jlistElem, undefined);
+  assert.deepEqual(Object.keys(l), ['0', '1']);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(l, '1'), { value: 'b', writable: true, enumerable: true, configurable: true });
+  assert.equal(Object.getOwnPropertyDescriptor(l, '2'), undefined);
+});

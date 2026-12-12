@@ -32,6 +32,8 @@ const mapName = (v) => `${v.kind}${v.keyType ? `<${v.keyType}, ${v.valType}>` : 
 const objName = (v) => (v.jtype ? v.jtype.replace(/,(?! )/g, ', ') : v.cls.name);
 /** 集合・リストなどの配列（ビューでは配列と同じく添字と要素で見せる） */
 const isSeq = (v) => isArray(v) || isList(v) || isSet(v);
+/** Arrays.asList のリスト（配列のビュー）。箱は、使っている配列への矢印 1 本で見せる（本物の欄 a と同じ。ADR-024） */
+const isArrayView = (v) => isList(v) && v.__jbacking !== undefined;
 
 /** マップのキーの書き方（"the"・3・'a'・Color.RED。オブジェクトは型の名前だけ） */
 function keyText(k) {
@@ -61,6 +63,7 @@ export const javaValueModel = {
     // ストリーム・Collector は中身を見せず、型の名前を 1 語で書く（enum の定数と同じ扱い）。Optional は中の値を持つ箱（ADR-011）
     if (v.__type__ === 'JStream' || v.__type__ === 'JCollector' || v.__type__ === 'JIterator') return 'string';
     if (v.__type__ === 'JOptional') return 'object';
+    if (isArrayView(v)) return 'object';
     if (isClass(v) || isBuiltin(v)) return 'other';
     if (isSeq(v)) return 'sequence';   // ArrayList・HashSet も配列のビューで見せる（ADR-007・ADR-009）
     if (isMap(v)) return 'mapping';    // HashMap は辞書として見せる（ADR-009）
@@ -78,6 +81,7 @@ export const javaValueModel = {
     return literalOf(v);
   },
   entries(v) {
+    if (isArrayView(v)) return [['a', v.__jbacking]];
     if (isSeq(v)) return v.map((x, i) => [i, x]);
     if (isMap(v)) return v.entries.map(e => [keyText(e.key), e.value]);
     if (isEntry(v)) return [['key', v.key], ['value', v.value]];
@@ -86,6 +90,7 @@ export const javaValueModel = {
     return [];
   },
   length(v) {
+    if (isArrayView(v)) return 1;
     if (isSeq(v)) return v.length;
     if (isMap(v)) return v.entries.length;
     if (isEntry(v)) return 2;
@@ -97,6 +102,7 @@ export const javaValueModel = {
   onHeap: (v) => v instanceof JString,
   label(v) {
     if (v instanceof JString) return 'String';
+    if (isArrayView(v)) return 'Arrays.asList';
     if (isList(v)) return `${listName(v)}(${v.length})`;   // ArrayList<Integer>(3)。配列の int[3] と書き分ける
     if (isSet(v)) return `${setName(v)}(${v.length})`;
     if (isMap(v)) return `${mapName(v)}(${v.entries.length})`;
@@ -107,6 +113,7 @@ export const javaValueModel = {
     return 'Object';
   },
   shortLabel(v) {
+    if (isArrayView(v)) return 'Arrays.asList';
     if (isList(v)) return listName(v);
     if (isSet(v)) return setName(v);
     if (isMap(v)) return mapName(v);
@@ -117,6 +124,7 @@ export const javaValueModel = {
     return 'Object';
   },
   brackets(v) {
+    if (isArrayView(v)) return ['Arrays.asList{', '}'];
     if (isList(v) || isSet(v)) return ['[', ']'];   // リスト・集合は toString と同じ [1, 2, 3]（配列の {1, 2, 3} と書き分ける。ADR-007）
     if (isMap(v)) return ['{', '}'];
     if (isEntry(v)) return ['Entry{', '}'];

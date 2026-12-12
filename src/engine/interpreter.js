@@ -1122,7 +1122,7 @@ function instanceOf(v, t) {
   if (t === 'Object') return true;
   if (t === 'Iterable' && (isList(v) || isSet(v))) return true;   // コレクションは Iterable（ADR-021）
   // リストの印 __jlist の種類（ADR-007・ADR-019）。ArrayList は List.of・toList() の値も含めてきた（ADR-007）
-  if (t === 'ArrayList') return isList(v) && !QUEUE_KINDS.has(v.__jlist);
+  if (t === 'ArrayList') return isList(v) && !QUEUE_KINDS.has(v.__jlist) && v.__jlist !== 'Arrays.asList';   // Arrays.asList は別のクラス（ADR-024）
   if (t === 'List') return isList(v) && !NON_LIST_KINDS.has(v.__jlist);
   if (QUEUE_KINDS.has(t)) return isList(v) && v.__jlist === t;
   if (t === 'Queue') return isList(v) && /^(LinkedList|ArrayDeque|PriorityQueue)$/.test(v.__jlist);

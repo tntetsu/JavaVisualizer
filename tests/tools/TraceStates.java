@@ -235,6 +235,10 @@ public class TraceStates {
                 for (int i = head, k = (tail - head + cap) % cap; k > 0; i = (i + 1) % cap, k--) vs.add(es.getValue(i));
                 return listRepr(vs, depth);
             }
+            // Arrays.asList のリスト：使っている配列 a の要素を、ほかのリストと同じ書き方で（ADR-024）
+            case "java.util.Arrays$ArrayList" -> {
+                return listRepr(((ArrayReference) o.getValue(t.fieldByName("a"))).getValues(), depth);
+            }
             case "java.util.ImmutableCollections$ListN" -> {
                 ArrayReference data = (ArrayReference) o.getValue(t.fieldByName("elements"));
                 return listRepr(data.getValues(), depth);

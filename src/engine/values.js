@@ -154,6 +154,35 @@ export function makeList(items, { kind = 'ArrayList', elemType = null } = {}) {
   return a;
 }
 
+/** 添字のキー（'0'・'12'） */
+const isIndexKey = (k) => typeof k === 'string' && /^(0|[1-9]\d*)$/.test(k);
+
+/**
+ * Arrays.asList(配列) のリスト：配列をそのまま使うビュー（ADR-024）。要素の読み書き・長さは配列に通す。
+ * 本物の Arrays$ArrayList と同じく、配列への代入はリストに見え、リストの set・sort は配列を変える。大きさは変えない
+ * （add・remove は callListMethod が UnsupportedOperationException にする）。__jbacking は使っている配列
+ */
+export function makeAsList(backing) {
+  const t = [];
+  Object.defineProperty(t, '__jlist', { value: 'Arrays.asList', enumerable: false, writable: true });
+  Object.defineProperty(t, '__jlistElem', { value: null, enumerable: false, writable: true });
+  Object.defineProperty(t, '__jbacking', { value: backing, enumerable: false });
+  return new Proxy(t, {
+    get: (o, k, r) => (k === 'length' || isIndexKey(k) ? backing[k] : Reflect.get(o, k, r)),
+    set: (o, k, v, r) => {
+      if (isIndexKey(k)) { backing[k] = v; return true; }
+      if (k === 'length') return v === backing.length;   // 大きさは変えない
+      return Reflect.set(o, k, v, r);
+    },
+    has: (o, k) => (isIndexKey(k) ? Number(k) < backing.length : Reflect.has(o, k)),
+    deleteProperty: (o, k) => (isIndexKey(k) ? false : Reflect.deleteProperty(o, k)),
+    ownKeys: (o) => [...backing.keys()].map(String).concat(Reflect.ownKeys(o).filter(k => k !== 'length'), 'length'),
+    getOwnPropertyDescriptor: (o, k) => (isIndexKey(k) && Number(k) < backing.length
+      ? { value: backing[k], writable: true, enumerable: true, configurable: true }
+      : Reflect.getOwnPropertyDescriptor(o, k)),
+  });
+}
+
 /** スナップショットのクローン（配列の要素の型・リストの印を保つ。共通コアの createCloner に渡す） */
 export function javaCloneHook(v, clone, seen) {
   // ラムダ式の値は不変なので、複製しない（とらえた変数・スコープを持つ）
@@ -170,6 +199,8 @@ export function javaCloneHook(v, clone, seen) {
   const c = [];
   seen.set(v, c);
   for (const x of v) c.push(clone(x));
+  // Arrays.asList のリストは、使っている配列の写し（同じ写しの中では同じ物）を指す（ADR-024）
+  if (v.__jbacking !== undefined) Object.defineProperty(c, '__jbacking', { value: clone(v.__jbacking), enumerable: false });
   if (v.__jelem !== undefined) Object.defineProperty(c, '__jelem', { value: v.__jelem, enumerable: false });
   if (v.__jlist !== undefined) {
     Object.defineProperty(c, '__jlist', { value: v.__jlist, enumerable: false });

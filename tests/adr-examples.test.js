@@ -844,3 +844,52 @@ test('ADR-022 例 4：nextInt(0)・nextInt(5, 5) は本物と同じ例外と文�
   assert.deepEqual(output(src), ['java.lang.IllegalArgumentException: bound must be positive', 'java.lang.IllegalArgumentException: bound must be greater than origin']);
   assert.equal(compileError(main('        Random rnd = new Random(42);'))?.javac, 'cannot find symbol');
 });
+
+// ── ADR-024：Arrays.asList（配列のビュー）と Arrays.deepToString ──
+
+test('ADR-024 例 1：Arrays.asList(配列) はビュー。どちらから書き換えても両方に見え、リストを並べ替えると配列も並ぶ', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        String[] names = {"b", "a", "c"};',
+    '        List<String> view = Arrays.asList(names);',
+    '        view.set(0, "z");',
+    '        names[1] = "y";',
+    '        System.out.println(view + " " + Arrays.toString(names));',
+    '        Collections.sort(view);',
+    '        System.out.println(Arrays.toString(names));',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['[z, y, c] [z, y, c]', '[c, y, z]']);
+});
+
+test('ADR-024 例 2：大きさは変えられない（add・clear は UnsupportedOperationException）。new ArrayList<>(Arrays.asList(…)) は add できる', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        List<Integer> xs = Arrays.asList(3, 1, 2);',
+    '        try { xs.add(4); } catch (UnsupportedOperationException e) { System.out.println(e); }',
+    '        try { xs.clear(); } catch (UnsupportedOperationException e) { System.out.println(e); }',
+    '        xs.set(0, 9);',
+    '        List<Integer> copy = new ArrayList<>(Arrays.asList(5, 6));',
+    '        copy.add(7);',
+    '        System.out.println(xs + " " + copy);',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['java.lang.UnsupportedOperationException', 'java.lang.UnsupportedOperationException', '[9, 1, 2] [5, 6, 7]']);
+});
+
+test('ADR-024 例 3：メモリのビューで、Arrays.asList の箱は使っている配列の箱への矢印 1 本（names と同じ配列）', () => {
+  const s = stops('import java.util.*;\n' + main('        String[] names = {"b", "a", "c"};\n        List<String> view = Arrays.asList(names);\n        view.set(0, "z");'));
+  const vars = s.at(-1).vars;
+  assert.equal(javaValueModel.kind(vars.view), 'object');
+  assert.equal(javaValueModel.label(vars.view), 'Arrays.asList');
+  const [[field, target]] = javaValueModel.entries(vars.view);
+  assert.equal(field, 'a');
+  assert.equal(target, vars.names);   // 同じ写しの中では同じ物（同じ箱を指す）
+  assert.equal(javaValueModel.literal(target[0]), '"z"');
+});
+
+test('ADR-024 例 4：Arrays.deepToString は入れ子の配列を何段でも書く。null は null、配列でない要素は toString と同じ', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        int[][] grid = {{1, 2}, {3, 4}};',
+    '        System.out.println(Arrays.deepToString(grid));',
+    '        Object[] deep = {1, new int[]{2, 3}, new String[]{"x"}, null};',
+    '        System.out.println(Arrays.deepToString(deep));',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['[[1, 2], [3, 4]]', '[1, [2, 3], [x], null]']);
+});

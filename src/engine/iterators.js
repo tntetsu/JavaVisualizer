@@ -67,6 +67,7 @@ export function callIteratorMethod(it, name, args, ctx) {
     }
     case 'remove': {
       if (immutable(s.coll)) throw new JavaError('UnsupportedOperationException', null);
+      if (s.coll?.__jlist === 'Arrays.asList') throw new JavaError('UnsupportedOperationException', 'remove');   // 本物の Arrays$ArrayItr は Iterator の既定の remove（ADR-024）
       if (s.last < 0) throw new JavaError('IllegalStateException', null);
       if (changed()) throw cme();
       if (s.src) {

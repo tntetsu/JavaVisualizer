@@ -235,6 +235,11 @@ function incompatibleValue(from, to, node) {
   if (name === 'collect' && from && baseType(from) === baseType(to)) {
     return err(`集めた結果（${from}）は ${to} の変数に入れられません（要素の型が違います）`, node.loc, 'incompatible types: inference variable T has incompatible bounds');
   }
+  // Arrays.asList(…) の要素の型が、入れる先のリストの要素の型と合わない（ADR-024）
+  if (name === 'asList' && node.callee.object.name === 'Arrays' && from && baseType(from) === baseType(to)) {
+    return err(`Arrays.asList(…) の結果（${from}）は ${to} の変数に入れられません（要素の型が違います。int[] は 1 つの要素になります）`, node.loc,
+      'incompatible types: inference variable T has incompatible bounds');
+  }
   return incompatible(from, to, node.loc);
 }
 
@@ -276,7 +281,13 @@ const STATIC_RETURNS = {
   },
   String: { valueOf: 'String', format: 'String', join: 'String' },
   Arrays: {
-    toString: 'String', sort: 'void', fill: 'void',
+    toString: 'String', sort: 'void', fill: 'void', deepToString: 'String',
+    // Arrays.asList(配列)：参照型の配列なら List<要素>、int[] などは本物と同じく 1 つの要素の List<int[]>。要素を並べたら List.of と同じ（ADR-024）
+    asList: (args) => {
+      if (args.length === 0) return null;   // Arrays.asList() の T は代入先から決まる（分からない型として通す）
+      if (args.length === 1 && args[0] && isArrayType(args[0])) return isPrimitiveType(elemTypeOf(args[0])) ? `List<${args[0]}>` : `List<${elemTypeOf(args[0])}>`;
+      return `List<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>`;
+    },
     stream: (args) => (args[0] === 'int[]' ? 'IntStream' : args[0] === 'double[]' ? 'DoubleStream' : args[0] && isArrayType(args[0]) ? `Stream<${elemTypeOf(args[0])}>` : 'Stream'),
   },
   List: { of: (args) => `List<${args.length && args.every(a => a === args[0]) && args[0] ? boxType(args[0]) : 'Object'}>` },
@@ -1840,6 +1851,12 @@ export function check(ast, classes) {
       // Collections.sort・reverse・swap は List だけ（ArrayDeque・PriorityQueue は List ではない。ADR-019）
       if (b === 'Collections' && /^(sort|reverse|swap|shuffle)$/.test(name) && argTypes[0] && COLL_SUPER[baseType(argTypes[0])] && !LIST_TYPES.has(baseType(argTypes[0]))) {
         throw err(`Collections.${name}(…) に渡せるのはリスト（List）だけです（${baseType(argTypes[0])} は List ではありません）`, n.loc, `no suitable method found for ${name}(${argTypes.join(',')})`);
+      }
+      // Arrays.deepToString は参照型の配列（Object[]）だけ。int[] は Arrays.toString を使う（ADR-024）
+      if (b === 'Arrays' && name === 'deepToString' && argTypes.length === 1 && argTypes[0] && argTypes[0] !== 'null'
+        && !(isArrayType(argTypes[0]) && !isPrimitiveType(elemTypeOf(argTypes[0])))) {
+        throw err(`Arrays.deepToString(…) に渡せるのは、参照型の配列（int[][]・String[] など）だけです（${argTypes[0]} は Arrays.toString を使います）`, n.loc,
+          `no suitable method found for deepToString(${argTypes[0]})`);
       }
       // Collections.shuffle(list)・shuffle(list, Random)（ADR-022）
       if (b === 'Collections' && name === 'shuffle' && (argTypes.length < 1 || argTypes.length > 2 || (argTypes.length === 2 && argTypes[1] !== null && argTypes[1] !== 'null' && argTypes[1] !== 'Random'))) {

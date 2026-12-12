@@ -70,7 +70,38 @@ export function cmpWith(c, a, b, ctx) {
   return typeof r === 'bigint' ? Number(r) : num(r);
 }
 
+/**
+ * Arrays.asList のリストの、大きさを変えるメソッド（ADR-024）。本物の AbstractList と同じく、
+ * add・addAll（足すものがあるとき）・clear（中身があるとき）・remove(int) は UnsupportedOperationException、
+ * remove(値)・removeIf は、消すものが見つかったときだけ UnsupportedOperationException: remove（なければ false）。
+ * ほかのメソッド（get・set・sort・replaceAll など）は undefined を返し、ふつうのリストと同じに扱う
+ */
+function asListMethod(list, name, args, ctx, argTypes) {
+  const uoe = (msg = null) => new JavaError('UnsupportedOperationException', msg);
+  const a0 = args[0];
+  switch (name) {
+    case 'add': throw uoe();
+    case 'addAll': if ((args.length === 1 ? a0 : args[1]).length > 0) throw uoe(); return false;
+    case 'clear': if (list.length > 0) throw uoe(); return VOID_LIST;
+    case 'remove': {
+      const byIndex = argTypes[0] ? INDEX_TYPES.has(argTypes[0]) : isInt(a0);
+      if (byIndex) throw uoe();
+      if (list.some(x => ctx.equals(a0, x))) throw uoe('remove');
+      return false;
+    }
+    case 'removeIf':
+      nn(a0);
+      for (const x of [...list]) if (ctx.call(a0, [x], 'test')) throw uoe('remove');
+      return false;
+  }
+  return undefined;
+}
+
 export function callListMethod(list, name, args, ctx, argTypes = []) {
+  if (list.__jlist === 'Arrays.asList') {
+    const r = asListMethod(list, name, args, ctx, argTypes);
+    if (r !== undefined) return r;
+  }
   const mutable = !FIXED.has(list.__jlist);   // List.of・values() は変えられない（LinkedList・Stack は変えられる。ADR-019）
   const need = () => { if (!mutable) throw unsupported(); };
   const checkIndex = (i) => { if (i < 0 || i >= list.length) throw oob(i, list.length); };

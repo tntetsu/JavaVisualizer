@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-023 -->
+<!-- 反映済み: ADR-024 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -154,6 +154,7 @@ Java で分かったこと（Phase 5 で足したもの）：
 - キュー・スタック（`LinkedList`・`Stack`・`ArrayDeque`・`PriorityQueue`）は、リストと同じ印 `__jlist` に種類を入れる（`src/engine/queues.js`）。見せる配列はいつも本物の繰り返しの順。`ArrayDeque` は本物の環状の配列（`head`・`tail`）を、`PriorityQueue` は本物の `siftUp`・`siftDown` を再現し、繰り返しの途中の変更は種類ごとの本物のイテレーターに合わせる。`PriorityQueue` の並べ替えは写しの上で行い、終わってから書き戻す（比べ方のラムダ式を呼んでいる途中の中身を見せない。見せると変数の状態の比較が本物と合わない）。`ArrayDeque`・`PriorityQueue` は `List` ではないので、`instanceof List`・`equals` の扱いが違う（ADR-019）
 - `switch` の型パターン（`case Integer i when …`）は `@lezer/java` が読めないので、`parse.js` の `maskSwitchPatterns` が読む前に同じ長さの名前（`$…$`）に置き換え、`when` の条件は条件のほかを空白にしたソースを別に読む。`record` はパーサーが `static final` の入れ子のクラスに変え、読み出しのメソッド（`p.x()`）は本物と同じくフレームのあるメソッド。try-with-resources の `close()` は `ResourceClose` のイベント。変数の状態の比較では、`record` のコンパイラが作った `equals`・`hashCode`・`toString` は比べず、フレームを出る時点の変数は最後に `return` を実行した所のもの（JDI の MethodExit と同じ。ADR-020）。自作の `Iterable` の拡張 `for` は、`iterator()`・`hasNext()`・`next()` を自作のメソッドとして呼ぶ（`IteratorCall` のイベント。JDI もこの 3 つに入る。ADR-021）
 - `java.util.Random` は組み込みのオブジェクト（`builtins.js` の `createRandom`。`Scanner` と同じく画面・変数の状態の比較では `Random` の 1 語）で、本物の計算を写しているので種を決めれば同じ列。`Math.random()` は別の列（種 42）のまま。列は `tests/random.test.js`（`tests/tools/RandomEcho.java`）が多くの種と上限で本物と比べる（ADR-022）
+- `Arrays.asList(配列)` のリストは、配列を指す JS の `Proxy`（`values.js` の `makeAsList`。`__jlist` は `'Arrays.asList'`、`__jbacking` が配列）で、読み書きを配列に通す。大きさを変えるメソッドは `collections.js` の `asListMethod`。画面では欄 `a` を 1 つ持つオブジェクト（ADR-024）
 - 画面（言語プロファイル・評価器のトレースの形）を変えたら、コミットの前に `npm run test:dom` を流し、出た違いが意図どおりかを読む（**hook が強制する**：`.claude/hooks/commit-gate.py` が印 `.harness/test-dom.json` を照らし合わせ、表示が変わったときはコミットのメッセージに「test:dom」と意図を書かせる）。違いがなければ「表示は変わっていない」と言える。基準のファイルは置かない（全サンプルで 35 MB になるため。変更前は git worktree に HEAD をビルドして並べる）。矢印・図の座標と px の値は、フォントで変わるので取り除いて比べる（字間をわざと変える `--perturb` で、取り除けることを確かめた）
 - **カバレッジの抜けの確認（ルーチン）**：`src/` を変えたら、コミットの前に `npm run coverage:check` を流す（**hook が強制する**：`commit-gate.py` が印 `.harness/coverage.json` を照らし合わせる。テスト・hook・壊すファイルを変えたら、関わるわざと壊す確認の通りの印も。`npm test` と同じテストを網羅率の計測つきで流す。2 回目からは十数秒）。テストが通っていない行のうち、`tests/coverage-allowlist.json` に理由のないものが出たら、次の順で片づける：
   1. 届く行なら、テストを足す。本物の Java と比べられるもの → `tests/cases/*.java`（出力・例外・変数の状態）か `tests/compile-errors/*.java`。比べられないもの（ハッシュ値の形・`Math.random()`・画面への見せ方）→ `tests/value-model.test.js` などに、決めた形をテストにする

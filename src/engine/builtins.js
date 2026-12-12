@@ -8,7 +8,7 @@
  * (args, ctx) => value。ctx.str(v) は String.valueOf（ユーザーの toString を呼ぶ）。
  */
 import {
-  JavaError, makeDouble, makeChar, makeString, makeArray,
+  JavaError, makeDouble, makeChar, makeString, makeArray, makeAsList, isPrimitiveType,
   isInt, isLong, isDouble, isChar, isBool, isString, isArray, num, doubleToString, shortestDecimal,
 } from './values.js';
 
@@ -442,6 +442,14 @@ export function createBuiltins() {
     })],
     ['Arrays', new JBuiltin('Arrays', {
       toString: ([a], ctx) => S(a === null ? 'null' : `[${a.map(x => ctx.str(x)).join(', ')}]`),
+      // Arrays.deepToString：入れ子の配列を何段でも [[1, 2], [3, 4]] の形で（ADR-024）
+      deepToString: ([a], ctx) => S(deepString(a, ctx)),
+      // Arrays.asList(配列)・(要素…)：配列をそのまま使うリスト（ADR-024）。要素を並べたときは、本物と同じく配列を作ってから包む。
+      // int[] などのプリミティブの配列は、本物と同じく 1 つの要素（List<int[]>）
+      asList: (args) => {
+        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(args[0]);
+        return makeAsList(makeArray(elemTypeOfValues(args), args));
+      },
       // Arrays.sort(配列)・(配列, 比べ方)・(配列, 始め, 終わり)・(配列, 始め, 終わり, 比べ方)。終わりは含まない
       sort: (args, ctx) => {
         const [a] = args;
@@ -467,6 +475,20 @@ export function createBuiltins() {
   ]);
 }
 
+
+/** Arrays.deepToString の中身（配列は入れ子に、ほかは String.valueOf） */
+function deepString(a, ctx) {
+  if (a === null) return 'null';
+  return `[${a.map(x => (isArray(x) ? deepString(x, ctx) : ctx.str(x))).join(', ')}]`;
+}
+
+/** Arrays.asList(要素…) が作る配列の要素の型（値がみな同じ型ならその型、ほかは Object） */
+function elemTypeOfValues(vs) {
+  const typeOf = (v) => (isString(v) ? 'String' : isInt(v) ? 'Integer' : isLong(v) ? 'Long' : isDouble(v) ? 'Double' : isChar(v) ? 'Character'
+    : isBool(v) ? 'Boolean' : isArray(v) ? `${v.__jelem}[]` : v?.__type__ === 'JObject' ? v.cls.name : 'Object');
+  const ts = [...new Set(vs.filter(v => v !== null).map(typeOf))];
+  return ts.length === 1 ? ts[0] : 'Object';
+}
 
 /** Arrays.sort・fill の範囲（始め・終わり）を調べる。本物の Arrays.rangeCheck と同じ例外と文面 */
 function arrayRange(a, fromV, toV) {

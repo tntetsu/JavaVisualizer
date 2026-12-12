@@ -9,7 +9,7 @@ public class Main {
         for (int i = 1; i <= n; i++) {
             sum += i;
         }
-        Thread.sleep(n * 10);              // 時間のかかる計算のつもり
+        Thread.sleep(n * n * 50);          // 時間のかかる計算のつもり（3 は 450 ms・1 は 50 ms・2 は 200 ms）
         return sum;
     }
 

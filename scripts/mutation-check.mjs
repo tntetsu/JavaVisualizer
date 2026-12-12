@@ -72,6 +72,10 @@ const MUTATIONS = [
     from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose', 'IteratorCall'],", to: "  call:       ['CallExpression', 'NewExpression', 'ResourceClose', 'IteratorCall'],", test: 'tests/adr-examples.test.js' },
   { name: '書式：printf の小数を HALF_UP でなく切り捨てで丸める', file: 'src/engine/builtins.js',
     from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
+  { name: 'Random：nextInt(上限) で、偏りの出る値を捨てて取り直さない（本物と列が変わる。ADR-022）', file: 'src/engine/builtins.js',
+    from: '        for (let u = r; ((u - (r = u % a) + m) | 0) < 0; u = next(31));', to: '        r %= a;', test: 'tests/random.test.js' },
+  { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
+    from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
 
   // コレクション・ストリーム（ADR-007・009・011）
   { name: 'HashMap：hashCode の上位 16 ビットを混ぜない（繰り返しの順序が本物と変わる。ADR-009）', file: 'src/engine/maps.js',

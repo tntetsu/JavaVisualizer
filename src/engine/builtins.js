@@ -548,3 +548,69 @@ export function createScanner(input) {
     close: () => undefined,
   }, 'java.util');
 }
+
+// ── java.util.Random（種を決めれば本物と同じ列。ADR-022） ─────────────────────────────
+
+const MULT = 0x5DEECE66Dn;
+const MASK48 = (1n << 48n) - 1n;
+
+/**
+ * new Random()・new Random(種)。計算は本物の API の説明のとおり（48 ビットの線形合同法）。
+ * 種を決めないときは、本物と同じく実行ごとに違う種で始める（1 回の実行の中の値は、記録したトレースで何度でも同じ）
+ * @param {bigint|number|null} s 種（int か long）。null なら決めない
+ */
+export function createRandom(s = null) {
+  let seed = 0n;
+  let nextGaussian = null;   // nextGaussian() の 2 つ目の値の取っておき（本物の haveNextNextGaussian）
+  const setSeed = (v) => { seed = (BigInt(v) ^ MULT) & MASK48; nextGaussian = null; };
+  /** next(bits)：本物と同じく、上から bits ビットを int にする（32 ビットなら符号つき） */
+  const next = (bits) => {
+    seed = (seed * MULT + 0xBn) & MASK48;
+    return Number(BigInt.asIntN(32, seed >> BigInt(48 - bits)));
+  };
+  const nextInt = () => next(32);
+  const nextDouble = () => (next(26) * 2 ** 27 + next(27)) * 2 ** -53;
+  setSeed(s ?? BigInt(Math.floor(Math.random() * 2 ** 48)));
+  return new JBuiltin('Random', {
+    nextInt: ([a, b] = []) => {
+      if (a === undefined) return nextInt();
+      if (b === undefined) {
+        // nextInt(bound)：2 のべき乗なら掛け算、ほかは偏りが出る値を捨てて取り直す
+        if (a <= 0) throw argErr('bound must be positive');
+        let r = next(31);
+        const m = a - 1;
+        if ((a & m) === 0) return Number((BigInt(a) * BigInt(r)) >> 31n);
+        for (let u = r; ((u - (r = u % a) + m) | 0) < 0; u = next(31));
+        return r;
+      }
+      // nextInt(origin, bound)（Java 17 から。本物の RandomSupport.boundedNextInt と同じ）
+      if (a >= b) throw argErr('bound must be greater than origin');
+      let r = nextInt();
+      const n = (b - a) | 0, m = (n - 1) | 0;
+      if ((n & m) === 0) return ((r & m) + a) | 0;
+      if (n > 0) {
+        for (let u = r >>> 1; ((u + m - (r = u % n)) | 0) < 0; u = nextInt() >>> 1);
+        return (r + a) | 0;
+      }
+      while (r < a || r >= b) r = nextInt();
+      return r;
+    },
+    nextLong: () => BigInt.asIntN(64, (BigInt(next(32)) << 32n) + BigInt(next(32))),
+    nextDouble: () => makeDouble(nextDouble()),
+    nextBoolean: () => next(1) !== 0,
+    nextGaussian: () => {
+      // 本物と同じ極座標法。1 回で 2 つ作り、2 つ目は次の呼び出しに取っておく
+      if (nextGaussian !== null) { const g = nextGaussian; nextGaussian = null; return makeDouble(g); }
+      let v1, v2, q;
+      do {
+        v1 = 2 * nextDouble() - 1;
+        v2 = 2 * nextDouble() - 1;
+        q = v1 * v1 + v2 * v2;
+      } while (q >= 1 || q === 0);
+      const mul = Math.sqrt(-2 * Math.log(q) / q);
+      nextGaussian = v2 * mul;
+      return makeDouble(v1 * mul);
+    },
+    setSeed: ([v]) => { setSeed(v); return undefined; },
+  }, 'java.util');
+}

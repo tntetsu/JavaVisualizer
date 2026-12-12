@@ -791,3 +791,56 @@ test('ADR-021 例 4：iterator() を書かない・next() を書かない・ル�
   e = compileError(rangeProgram('        for (String s : new Range(1, 4)) { }'));
   assert.equal(e?.javac, 'incompatible types: Integer cannot be converted to String');
 });
+
+// ── ADR-022：java.util.Random（種を決めた乱数を本物と同じ列に） ──
+
+test('ADR-022 例 1：種を決めた Random の列と Collections.shuffle(list, rnd) の並びは本物と同じ', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Random rnd = new Random(42);',
+    '        System.out.println(rnd.nextInt(6) + 1);',
+    '        rnd.nextInt(6);',
+    '        System.out.println(rnd.nextInt());',
+    '        System.out.println(rnd.nextDouble());',
+    '        System.out.println(rnd.nextBoolean());',
+    '        List<Integer> xs = new ArrayList<>(List.of(1, 2, 3, 4, 5));',
+    '        Collections.shuffle(xs, new Random(7));',
+    '        System.out.println(xs);',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['3', '-1360544799', '0.047939305137387644', 'true', '[5, 4, 1, 3, 2]']);
+});
+
+test('ADR-022 例 2：種を決めない new Random() は実行ごとに違う列。1 回の実行の中では、何度戻っても同じ値', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Random rnd = new Random();',
+    '        for (int i = 0; i < 8; i++) System.out.println(rnd.nextInt(1000000));',
+    '        List<Integer> xs = new ArrayList<>(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10));',
+    '        Collections.shuffle(xs);',
+    '        System.out.println(xs);',
+  ].join('\n'));
+  const a = output(src), b = output(src);
+  assert.notDeepEqual(a.slice(0, 8), b.slice(0, 8));
+  for (const v of a.slice(0, 8)) assert.ok(+v >= 0 && +v < 1000000);
+  assert.deepEqual(JSON.parse(a[8]).sort((x, y) => x - y), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  // 1 回の実行（記録したトレース）の中では、最後まで進めて先頭に戻っても、同じ値を出す
+  const dbg = new JavaDebugger(src);
+  const first = joinConsoleLines(dbg.consoleLogs).map(l => l.text);
+  while (!dbg.humanStep().done);
+  dbg.reset?.();
+  assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), first);
+});
+
+test('ADR-022 例 3：メモリのビューで、Random の値は Random の 1 語（中の種は見せない）', () => {
+  const s = stops('import java.util.*;\n' + main('        Random rnd = new Random(42);\n        int x = rnd.nextInt(6);'));
+  const vars = s.find(x => x.vars.x !== undefined).vars;
+  assert.equal(javaValueModel.literal(vars.rnd), 'Random');   // Scanner と同じく、中を開かない 1 語の値
+});
+
+test('ADR-022 例 4：nextInt(0)・nextInt(5, 5) は本物と同じ例外と文面。import がなければ cannot find symbol', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Random rnd = new Random(1);',
+    '        try { rnd.nextInt(0); } catch (IllegalArgumentException e) { System.out.println(e); }',
+    '        try { rnd.nextInt(5, 5); } catch (IllegalArgumentException e) { System.out.println(e); }',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['java.lang.IllegalArgumentException: bound must be positive', 'java.lang.IllegalArgumentException: bound must be greater than origin']);
+  assert.equal(compileError(main('        Random rnd = new Random(42);'))?.javac, 'cannot find symbol');
+});

@@ -25,7 +25,7 @@ import {
   JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
 } from './objects.js';
-import { createBuiltins, isBuiltin, callStringMethod, createScanner } from './builtins.js';
+import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType } from './generics.js';
 import {
   callListMethod, listString, createCollectionBuiltins, makeStringBuilder, isStringBuilder, callStringBuilderMethod, callWrapperMethod,
@@ -1693,6 +1693,11 @@ function* _eval(node, env, rt, depth, callDepth) {
         // new Scanner(System.in)：入力欄の内容を読む（ADR-005）
         yield* evAll(node.arguments);
         return createScanner(rt.input);
+      }
+      if (name === 'Random' && !rt.classes.has('Random')) {
+        // new Random()・new Random(種)（ADR-022）
+        const args = yield* evAll(node.arguments);
+        return createRandom(args.length ? args[0] : null);
       }
       if (name === 'String' && !rt.classes.has('String')) {
         // new String(…) は、中身が同じでも別のオブジェクト（== が false になる）

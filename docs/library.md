@@ -284,7 +284,6 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | 匿名クラス | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError（not supported） |
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
-| `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError（cannot find symbol） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |
 | スレッド | `Thread t = new Thread(() -> { });` | CompileError（cannot find symbol） |
@@ -303,7 +302,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 |---|---|
 | 呼び出しの深さ | `main` を含めて 2,000 段で `StackOverflowError`（本物の Java はもっと深くまで動く。[ADR-016](adr/ADR-016-common-core-depth.md)）。組み込みのメソッド（文字列の連結・`println`・`sort` など）の中から呼ぶ `toString`・`compareTo`・ラムダ式の入れ子は、ホストの JavaScript のスタックで、もっと浅い所で止まる |
 | 実行の長さ | `maxSteps`（既定 100,000 イベント）で止まる。トレースはすべてメモリに持つので、大きくすると多くのメモリを使う |
-| 決まらない値 | `Math.random()` は実行ごとに変わる（種を決められない。`java.util.Random` はない） |
+| 乱数 | `Math.random()` は毎回同じ列（種 42 に決めてある。本物とは違う値）。`java.util.Random` は、種を決めれば（`new Random(42)`）本物と同じ列で、`Collections.shuffle(list, rnd)` も本物と同じ並び。種を決めない `new Random()`・`Collections.shuffle(list)` は実行ごとに変わる（[ADR-022](adr/ADR-022-java-util-random.md)） |
 | 実行の並行 | 実行は同期的に最後まで行う（`run` は返るまで止まる）。長い実行で画面を止めたくないときは、Web Worker の中で呼ぶ |
 
 ## 版と変更の記録

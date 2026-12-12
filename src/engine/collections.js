@@ -15,7 +15,7 @@ import {
   JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num,
 } from './values.js';
 import { JClass, ObjectClass, makeObject } from './objects.js';
-import { JBuiltin } from './builtins.js';
+import { JBuiltin, createRandom } from './builtins.js';
 
 const S = (s) => makeString(s);
 const oob = (i, n) => new JavaError('IndexOutOfBoundsException', `Index ${i} out of bounds for length ${n}`);
@@ -141,6 +141,19 @@ export function createCollectionBuiltins() {
     ['Collections', new JBuiltin('Collections', {
       sort: ([list, c], ctx) => { if (FIXED.has(list.__jlist)) throw unsupported(); sortInPlace(list, (x, y) => cmpWith(c, x, y, ctx)); return undefined; },
       reverse: ([list]) => { if (FIXED.has(list.__jlist)) throw unsupported(); list.reverse(); return undefined; },
+      // shuffle(list, rnd) は本物と同じ手順（後ろから swap(i - 1, rnd.nextInt(i))）なので、種を決めれば同じ並び。
+      // shuffle(list) は種を決めない Random（ADR-022）
+      shuffle: (args) => {
+        const [list] = args;
+        const rnd = args.length > 1 ? args[1] : createRandom();
+        for (let i = list.length; i > 1; i--) {
+          if (rnd === null) throw new JavaError('NullPointerException', 'Cannot invoke "java.util.random.RandomGenerator.nextInt(int)" because "rnd" is null');
+          const j = rnd.members.nextInt([i]);
+          if (FIXED.has(list.__jlist)) throw unsupported();
+          [list[i - 1], list[j]] = [list[j], list[i - 1]];
+        }
+        return undefined;
+      },
       swap: ([list, i, j]) => {
         if (i < 0 || i >= list.length) throw oob(i, list.length);
         if (j < 0 || j >= list.length) throw oob(j, list.length);

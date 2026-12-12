@@ -304,7 +304,7 @@ const STATIC_RETURNS = {
   },
   Collections: {
     reverseOrder: 'Comparator',
-    sort: 'void', reverse: 'void', swap: 'void', frequency: 'int',
+    sort: 'void', reverse: 'void', swap: 'void', frequency: 'int', shuffle: 'void',
     max: (args) => (args[0] ? typeArgs(args[0])[0] ?? null : null),
     min: (args) => (args[0] ? typeArgs(args[0])[0] ?? null : null),
   },
@@ -340,8 +340,21 @@ const SCANNER_METHODS = {
   hasNext: 'boolean', hasNextInt: 'boolean', hasNextDouble: 'boolean', hasNextLine: 'boolean', close: 'void',
 };
 
+/**
+ * java.util.Random のメソッド：受け取れる引数の形と戻り値の型（ADR-022）。
+ * ここにない本物のメソッド（nextFloat・nextBytes・ints など）は「まだ対応していない」にする
+ */
+const RANDOM_METHODS = {
+  nextInt: { params: [[], ['int'], ['int', 'int']], ret: 'int' },
+  nextLong: { params: [[]], ret: 'long' },
+  nextDouble: { params: [[]], ret: 'double' },
+  nextBoolean: { params: [[]], ret: 'boolean' },
+  nextGaussian: { params: [[]], ret: 'double' },
+  setSeed: { params: [['long']], ret: 'void' },
+};
+
 /** java.util のクラス（import が要る） */
-const JAVA_UTIL = new Set(['Scanner', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
+const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
   'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator',
   'Queue', 'Deque', 'LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 
@@ -951,7 +964,7 @@ export function check(ast, classes) {
     }
     if (base === 'float') throw err('float はまだ対応していません（小数は double を使います）', loc, 'float is not supported yet');
     if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object') return;
-    if (base === 'Scanner' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
+    if (base === 'Scanner' || base === 'Random' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
     if (base === 'StringBuilder') return;
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
@@ -1516,6 +1529,19 @@ export function check(ast, classes) {
   }
 
   /** new HashMap<>(…)・new HashSet<>(…) の引数（なし・容量の int・同じ種類のコレクション。ADR-009） */
+  /** Random のメソッドの呼び出しの型（ADR-022）。引数の数と型を、本物の多重定義と同じく調べる */
+  function randomCallType(n, name, argTypes, loc) {
+    const m = RANDOM_METHODS[name];
+    if (!m) throw err(`Random に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    const fits = (ps) => ps.length === argTypes.length && ps.every((p, i) => argTypes[i] === null || widens(unboxType(argTypes[i]), p));
+    if (!m.params.some(fits)) {
+      const forms = m.params.map(ps => `${name}(${ps.join(', ')})`).join('・');
+      throw err(`Random の ${name} に渡す引数の数か型が合いません（${forms}）`, n.loc,
+        m.params.length > 1 ? `no suitable method found for ${name}(${argTypes.join(',')})` : `method ${name} in class Random cannot be applied to given types;`);
+    }
+    return m.ret;
+  }
+
   function checkCollectionCtor(n, name, argTypes) {
     if (argTypes.length === 0) return;
     const a = argTypes[0];
@@ -1812,8 +1838,12 @@ export function check(ast, classes) {
           `no suitable method found for ${name}(${argTypes.join(',')})`);
       }
       // Collections.sort・reverse・swap は List だけ（ArrayDeque・PriorityQueue は List ではない。ADR-019）
-      if (b === 'Collections' && /^(sort|reverse|swap)$/.test(name) && argTypes[0] && COLL_SUPER[baseType(argTypes[0])] && !LIST_TYPES.has(baseType(argTypes[0]))) {
+      if (b === 'Collections' && /^(sort|reverse|swap|shuffle)$/.test(name) && argTypes[0] && COLL_SUPER[baseType(argTypes[0])] && !LIST_TYPES.has(baseType(argTypes[0]))) {
         throw err(`Collections.${name}(…) に渡せるのはリスト（List）だけです（${baseType(argTypes[0])} は List ではありません）`, n.loc, `no suitable method found for ${name}(${argTypes.join(',')})`);
+      }
+      // Collections.shuffle(list)・shuffle(list, Random)（ADR-022）
+      if (b === 'Collections' && name === 'shuffle' && (argTypes.length < 1 || argTypes.length > 2 || (argTypes.length === 2 && argTypes[1] !== null && argTypes[1] !== 'null' && argTypes[1] !== 'Random'))) {
+        throw err('Collections.shuffle(…) に渡せるのは、(リスト) か (リスト, Random) です', n.loc, `no suitable method found for shuffle(${argTypes.join(',')})`);
       }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
@@ -1834,6 +1864,7 @@ export function check(ast, classes) {
       if (!(name in SCANNER_METHODS)) throw err(`Scanner に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
       return SCANNER_METHODS[name];
     }
+    if (ot === 'Random' && !classes.has('Random')) return randomCallType(n, name, argTypes, c.loc);
     if (ot === 'String') return STRING_METHODS[name] ?? null;
     if (STREAM_TYPES.has(baseType(ot)) && !classes.has(baseType(ot))) return streamCallType(n, name, ot, argTypes, fnTargets, c.loc);
     // コレクションの、ラムダ式を受け取るメソッド（ADR-010）
@@ -2134,6 +2165,13 @@ export function check(ast, classes) {
           const K = ta[0] ?? n.typeArgs?.[0] ?? null;
           checkFnArgs([K ? `Comparator<${K}>` : 'Comparator']);
           return diamondFromArg(n, argTypes, MAP_TYPES.has(name)) ?? n.genericType ?? name;
+        }
+        // new Random()・new Random(種)（ADR-022）
+        if (name === 'Random' && !classes.has(name)) {
+          if (!(argTypes.length === 0 || (argTypes.length === 1 && (argTypes[0] === null || widens(unboxType(argTypes[0]), 'long'))))) {
+            throw err('Random を作るときに渡せるのは、種（long の整数）だけです', n.loc, `no suitable constructor found for Random(${argTypes.join(',')})`);
+          }
+          return 'Random';
         }
         const cls = classes.get(name);
         if (cls?.kind === 'enum') throw err(`enum の ${name} は new で作れません（定数を使います）`, n.loc, 'enum classes may not be instantiated');

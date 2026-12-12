@@ -1,6 +1,6 @@
 # JavaVisualizer
 
-<!-- 反映済み: ADR-021 -->
+<!-- 反映済み: ADR-022 -->
 
 > 🚀 **[Live Demo](https://tntetsu.github.io/JavaVisualizer/)** — GitHub Pages でホスト中
 
@@ -44,7 +44,7 @@ Java のプログラムは、JavaVisualizer に組み込んだ Java のインタ
 
 ## 使える Java の範囲
 
-`int`・`long`・`double`・`char`・`boolean`・`String`・配列（1 次元・2 次元）、`if`・`while`・`do`／`while`・`for`・拡張 `for`・`switch`（`switch` 式も。`case Integer i when i > 10 ->` の型パターンと `case null` も）、メソッド（`static`・インスタンス・再帰・オーバーロード・可変長引数 `int... xs`）、クラス（フィールド・コンストラクタ・継承・`super`・抽象クラス・インターフェース・`enum`・`record`・`Iterable`／`Iterator` を実装して拡張 `for` で回す）、例外（`try`／`catch`／`finally`・try-with-resources（`try (資源)`）・`throw`・自作の例外）、`System.out.println`・`printf`・`String` の主なメソッド・`Math`・`Integer.parseInt`・`Arrays`・`Scanner`、`ArrayList`・`HashMap`・`HashSet`（`TreeMap`・`LinkedHashMap` などを含む。`HashMap` の順序も本物と同じ）・`Iterator`・キューとスタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。並びは本物の `println` と同じ）・`StringBuilder`・ラッパー型とジェネリクスの型、自作の総称クラス・総称メソッド（`class Box<T>`・`static <T extends Comparable<T>> T max(T a, T b)`。コールスタックに `<Integer>max` のように決まった型引数が出る）、ラムダ式・メソッド参照（`forEach`・`sort`・`merge`・`Comparator`・`java.util.function`）、ストリーム（`filter`・`map`・`collect`・`Collectors`・`IntStream`。本物と同じく要素ごとに進む）と `Optional`。
+`int`・`long`・`double`・`char`・`boolean`・`String`・配列（1 次元・2 次元）、`if`・`while`・`do`／`while`・`for`・拡張 `for`・`switch`（`switch` 式も。`case Integer i when i > 10 ->` の型パターンと `case null` も）、メソッド（`static`・インスタンス・再帰・オーバーロード・可変長引数 `int... xs`）、クラス（フィールド・コンストラクタ・継承・`super`・抽象クラス・インターフェース・`enum`・`record`・`Iterable`／`Iterator` を実装して拡張 `for` で回す）、例外（`try`／`catch`／`finally`・try-with-resources（`try (資源)`）・`throw`・自作の例外）、`System.out.println`・`printf`・`String` の主なメソッド・`Math`・`Integer.parseInt`・`Arrays`・`Scanner`・`Random`（種を決めれば本物と同じ乱数の列。`Collections.shuffle` も）、`ArrayList`・`HashMap`・`HashSet`（`TreeMap`・`LinkedHashMap` などを含む。`HashMap` の順序も本物と同じ）・`Iterator`・キューとスタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。並びは本物の `println` と同じ）・`StringBuilder`・ラッパー型とジェネリクスの型、自作の総称クラス・総称メソッド（`class Box<T>`・`static <T extends Comparable<T>> T max(T a, T b)`。コールスタックに `<Integer>max` のように決まった型引数が出る）、ラムダ式・メソッド参照（`forEach`・`sort`・`merge`・`Comparator`・`java.util.function`）、ストリーム（`filter`・`map`・`collect`・`Collectors`・`IntStream`。本物と同じく要素ごとに進む）と `Optional`。
 
 まだ使えないもの：`float`、レコードのパターン（`case Point(int x, int y)`）・`sealed`・ジェネリクスの `record`、ストリームの一部（`flatMap`・`parallelStream`）、総称のインターフェース・ワイルドカード（`?`）・総称クラスの継承、`static` でない内部クラス、ファイルの読み書き。
 

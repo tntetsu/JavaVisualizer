@@ -284,7 +284,6 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Anonymous classes | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError (not supported) |
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
-| `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError (cannot find symbol) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |
 | Threads | `Thread t = new Thread(() -> { });` | CompileError (cannot find symbol) |
@@ -303,7 +302,7 @@ Differences from real Java:
 |---|---|
 | Call depth | `StackOverflowError` at 2,000 levels including `main` (real Java goes deeper. [ADR-016](adr/ADR-016-common-core-depth.md)). Nested `toString`, `compareTo` and lambdas called from inside built-in methods (string concatenation, `println`, `sort` and so on) stop earlier, on the host JavaScript stack |
 | Length of a run | Stops at `maxSteps` (default 100,000 events). The whole trace is kept in memory, so raising it uses a lot of memory |
-| Values that vary | `Math.random()` differs on every run (it cannot be seeded; there is no `java.util.Random`) |
+| Random numbers | `Math.random()` gives the same sequence on every run (seeded with 42; the values differ from real Java). `java.util.Random` with a seed (`new Random(42)`) gives the same sequence as real Java, and so does `Collections.shuffle(list, rnd)`. An unseeded `new Random()` or `Collections.shuffle(list)` differs on every run ([ADR-022](adr/ADR-022-java-util-random.md)) |
 | Concurrency | A run goes to the end synchronously (`run` blocks until it returns). To keep a page responsive during long runs, call it inside a Web Worker |
 
 ## Versions and changes

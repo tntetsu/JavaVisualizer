@@ -2,22 +2,21 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-12。XR-048（ADR-021：自作の Iterable・Iterator）をコミットした（push していない）。田中さんの新しい依頼（区切りを閉じる → 残りの順番の案）に取りかかる）
+## 0. 最新（2026-12-12。ADR-020・021 と lib 0.1.2 を公開した。XR-051（ADR-022 java.util.Random）を実装した（コミット前。3 つの確認の結果待ち）。このあとは決めた順番で 1 つずつ）
 
 ### 今の状態
 
-- **XR-052（ADR-020）＝ コミット `f054a33`・push 済み・CI run 48932897072 成功**（build 成功）。**公開はまだ**（田中さんの確認待ち）
-- **XR-048（ADR-021）＝ 済み。コミット `e6264d0`・push していない**：組み込みのインターフェース `Iterable`・`Iterator`、拡張 `for` は自作の `iterator()`・`hasNext()`・`next()` を呼ぶ（`IteratorCall` のイベント。JDI も同じ所に入るので、変数の状態の変化も本物と一致）、`forEach`・`remove` の既定の動き、コンパイルエラー 7 種、ADR-021 例 1〜4。`npm test` 769 件通過、test:dom 32 本・2272 件すべて同じ、わざと壊す確認（mutation）24 通りすべて検出、coverage:check 通過
-- **台帳**：書き足しは田中さんが agentic-coding-notes のセッションで行う（2026-12-12 の田中さんの依頼）。XR-052 はその前にこちらが書いた（`c3d42e1`）。一覧の作り直し（別のセッションの XR-055 のあとの流し忘れで、こちらの `tests/docs.test.js` が止まった）もこちらでコミットした（`42f59f2`）。どちらも push していない。**XR-048 の Java の分は済み**（台帳への書き足しは田中さん）
-- 田中さんの新しい依頼（2026-12-12）：1. ADR-020 の公開（確認を取る）・インタープリター単体 0.1.2（ADR-019・020 を入れる。Release・Pages の公開はそのつど確認）／2. XR-048・XR-051（Random）・XR-053（スレッドは範囲と見せ方の案だけ）／3. 比較表の残り（flatMap・総称のインターフェース・ワイルドカード）と、範囲の外で気づいたもの（`Arrays.deepToString`・`Arrays.asList`・`new Scanner("1 2")`・1 行の例外で終わるメソッドの変数の状態）。2 と 3 は全体の順番と ADR の要否の案を出してから、1 つずつ ADR の案 → 承認 → 実装
-
-- **0.1.2 の準備（コミットしていない）**：`src/lib/version.js` を 0.1.2、`docs/library.md`・`en` の変更の記録に 0.1.2 の行（ADR-019〜021 を入れた。XR-048 も先にコミットしたので入る。田中さんの依頼は ADR-019・020 なので、021 も入ることを伝える）、README 日英・library の使い方の例の版を 0.1.2 に。`compare-lib-release.mjs`：0.1.1 と違うのは 14 本で、どれも新しく動くプログラム（前からの題材・テストは同じ）。coverage:check・test:dom を流している最中（scratchpad の cov.log・dom.log）。通ったらコミット → `node scripts/build-lib.mjs --release` の前に田中さんに Release の確認
-- 2・3 の順番の案（まだ出していない）：XR-051 Random（ADR）→ XR-053 スレッドの範囲と見せ方の案（ADR の提案だけ）→ `Arrays.deepToString`・`Arrays.asList`（asList は配列のビューなので ADR）→ `new Scanner("1 2")`（ADR-005 の追記）→ `flatMap`（ADR-011 の追記）→ 総称のインターフェース（ADR）→ ワイルドカード（ADR）→ 1 行の例外で終わるメソッドの比較（比べる道具だけ。ADR は要らない）
+- **公開済み**（田中さん「公開してください」）：手動の実行 run 48936514588（`410c85f`）は build・deploy とも成功。サイトと `lib/java-interpreter-0.1.2.js` は 200（CLI は Pages に置かない決まりなので 404 で正しい。Release にある）
+- **XR-052（ADR-020）＝ `f054a33`**・**XR-048（ADR-021）＝ `e6264d0`**・**0.1.2 ＝ `410c85f`**：push 済み・CI 成功・公開済み。Release `java-interpreter-v0.1.2` 作成済み
+- **台帳**：書き足しは田中さんが agentic-coding-notes のセッションで行う（2026-12-12 の依頼）。こちらの `c3d42e1`（XR-052）・`42f59f2`（一覧の作り直し）は push していない。**XR-048 の Java の分は済み**
+- **XR-051（ADR-022）＝ 実装した（田中さん「この案のとおり実装してください」）。コミットしていない**：`builtins.js` の `createRandom`（48 ビットの線形合同法。`nextInt`・`nextInt(上限)`・`nextInt(下限, 上限)`・`nextLong`・`nextDouble`・`nextBoolean`・`nextGaussian`・`setSeed`）、`Collections.shuffle(list[, rnd])`（`collections.js`）、`check.js` の `RANDOM_METHODS`・`randomCallType`・`new Random` の検査・`shuffle` の検査、`interpreter.js` の `new Random`。テスト：`tests/random.test.js`（`tests/tools/RandomEcho.java`。12 の種 × 各メソッド・上限・shuffle を本物と比べて一致）、`tests/cases/random_seeded.java`・`uncaught_shuffle_null.java`、compile-errors 7 種、ADR-022 例 1〜4（直す前のコードで 4 つとも失敗を確かめた）、わざと壊す確認（mutation）の通りを 2 つ足した。`npm test` 792 件通過。文書：ADR-022 を採用に、写しの印を ADR-022 に、README・マニュアル日英・development-plan・CLAUDE.md・library.md 日英（Known Limitations から外した。**`Math.random()` は実行ごとに変わる、という前からの誤りも直した**：実際は種 42 で毎回同じ）
+- **XR-051 の Java の分は、コミットしたら済み**（台帳への書き足しは田中さん）
+- 2・3 の順番（田中さん「その順番で進めてください」）：XR-051 Random（済み）→ XR-053 スレッドの範囲と見せ方の案（ADR の提案だけ）→ `Arrays.deepToString`・`Arrays.asList`（ADR）→ `new Scanner("1 2")`（ADR-005 の追記）→ `flatMap`（ADR-011 の追記）→ 総称のインターフェース（ADR）→ ワイルドカード（ADR）→ 1 行の例外で終わるメソッドの比較（比べる道具だけ）
 
 ### 次にやること
 
-0. 2 つの確認が通ったら 0.1.2 の版上げをコミットし、田中さんに確認を取る：push（`e6264d0` と版上げ）、ADR-020 以降の公開、0.1.2 の Release。あわせて 2・3 の順番の案を出す
-1. 2 と 3 の全体の順番と ADR の要否の案を出す
+0. coverage:check・test:dom・わざと壊す確認（mutation）の結果を読む → ADR-022 をコミット（表示は変わらないはず）→ push は田中さんに尋ねる
+1. 次の XR-053（スレッド）の ADR の案（提案だけ）を出す
 2. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

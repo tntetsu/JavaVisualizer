@@ -69,7 +69,7 @@ const MUTATIONS = [
     to: String.raw`    { cls: 'tok-comment', re: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g },
     { cls: 'tok-string',  re: /("""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g },`, test: 'tests/adr-examples.test.js' },
   { name: 'ラムダ式：forEach などがラムダ式を呼ぶ 1 回で「人」のステップが止まらない（ADR-010）', file: 'src/engine/java-debugger.js',
-    from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose'],", to: "  call:       ['CallExpression', 'NewExpression', 'ResourceClose'],", test: 'tests/adr-examples.test.js' },
+    from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose', 'IteratorCall'],", to: "  call:       ['CallExpression', 'NewExpression', 'ResourceClose', 'IteratorCall'],", test: 'tests/adr-examples.test.js' },
   { name: '書式：printf の小数を HALF_UP でなく切り捨てで丸める', file: 'src/engine/builtins.js',
     from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
 

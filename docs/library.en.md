@@ -227,6 +227,7 @@ Constructs with the same meaning reuse the JavaScript (ESTree) names; Java-speci
 | `LoopBinding` | Assigning the loop variable on each iteration of the enhanced `for` (not in the AST; made only when recording. [ADR-003](adr/ADR-003-ast-and-trace.md)) |
 | `CatchBinding` | Where `catch` catches an exception |
 | `CaseMatch` | The matching `case` of a `switch` ([ADR-008](adr/ADR-008-interfaces-enums-switch.md)). For a type pattern (`case Integer i`), it is made where the type matches, and the pattern variable is created inside it (the `when` condition comes after. [ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)) |
+| `IteratorCall` | One call of `iterator()`, `hasNext()` or `next()` of your own `Iterable` by the enhanced `for` (located at the expression right of `:`; not in the AST, made only when recording. [ADR-021](adr/ADR-021-user-iterables.md)) |
 | `ResourceClose` | One call of a resource's `close()` by `try (resource)` (located at the resource variable's name; not in the AST, made only when recording. [ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)) |
 
 ## JSON form of values

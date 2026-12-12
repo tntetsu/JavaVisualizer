@@ -24,7 +24,8 @@ export const JAVA_NODE_CATEGORIES = Object.freeze({
   stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'ThrowStatement',
     'LoopBinding', 'CatchBinding', 'CaseMatch', 'FieldDeclaration'],
   // LambdaCall：forEach などがラムダ式を呼ぶ 1 回（ADR-010）。ResourceClose：try (資源) が資源の close() を呼ぶ 1 回（ADR-020）
-  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose'],
+  // IteratorCall：拡張 for が自作の Iterable の iterator()・hasNext()・next() を呼ぶ 1 回（ADR-021）
+  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose', 'IteratorCall'],
   block:      ['BlockStatement'],
   branch:     ['IfStatement', 'ConditionalExpression'],
   condLoop:   ['WhileStatement', 'DoWhileStatement'],

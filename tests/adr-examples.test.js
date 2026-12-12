@@ -717,3 +717,77 @@ test('ADR-020 例 4：switch の型パターン。当てはまった case で止
   const e = compileError(withMethod(KIND.replace('            default -> "other";\n', ''), 'kind(1);'));
   assert.equal(e?.javac, 'the switch expression does not cover all possible input values');
 });
+
+// ── ADR-021：自分の型を反復可能にする（Iterable・Iterator を実装したクラス） ──
+
+const RANGE = [
+  '    static class Range implements Iterable<Integer> {',
+  '        final int lo, hi;',
+  '        Range(int lo, int hi) { this.lo = lo; this.hi = hi; }',
+  '        public Iterator<Integer> iterator() { return new RangeIterator(lo, hi); }',
+  '    }',
+  '    static class RangeIterator implements Iterator<Integer> {',
+  '        int cur; final int hi;',
+  '        RangeIterator(int lo, int hi) { this.cur = lo; this.hi = hi; }',
+  '        public boolean hasNext() { return cur < hi; }',
+  '        public Integer next() { return cur++; }',
+  '    }',
+].join('\n');
+const rangeProgram = (body) => 'import java.util.*;\n' + main(body).replace('public class Main {\n', `public class Main {\n${RANGE}\n`);
+
+test('ADR-021 例 1：自作の Iterable を拡張 for・while・forEach で回せる。書いていない remove() は UnsupportedOperationException', () => {
+  const src = rangeProgram([
+    '        int sum = 0;',
+    '        for (int x : new Range(1, 4)) {',
+    '            sum += x;',
+    '        }',
+    '        System.out.println(sum);',
+    '        Iterator<Integer> it = new Range(0, 2).iterator();',
+    '        while (it.hasNext()) System.out.println(it.next());',
+    '        new Range(5, 7).forEach(x -> System.out.println(x));',
+    '        try { it.remove(); } catch (UnsupportedOperationException e) { System.out.println(e); }',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['6', '0', '1', '5', '6', 'java.lang.UnsupportedOperationException: remove']);
+});
+
+test('ADR-021 例 2：拡張 for の「人」のステップは iterator()・hasNext()・next() の中に入り、そのあとループ変数に止まる', () => {
+  const src = rangeProgram([
+    '        int sum = 0;',
+    '        for (int x : new Range(1, 3)) {',
+    '            sum += x;',
+    '        }',
+  ].join('\n'));
+  const dbg = new JavaDebugger(src);
+  const frames = [];
+  while (!dbg.humanStep().done) {
+    const e = dbg.getCurrentEvent();
+    const top = e.callStack.at(-1).name;
+    if (frames.at(-1) !== top) frames.push(top);
+  }
+  // main → iterator → main → hasNext → main → next → main（x = 1）→ … → hasNext（false）→ main
+  // （iterator() の中で RangeIterator のコンストラクタに入って戻るので、続けて同じ名前は 1 つにまとめる）
+  const seq = frames.filter(f => /^(iterator|hasNext|next)$/.test(f)).filter((f, i, a) => f !== a[i - 1]);
+  assert.deepEqual(seq, ['iterator', 'hasNext', 'next', 'hasNext', 'next', 'hasNext']);
+  const xs = stops(src).filter(s => s.vars.x !== undefined).map(s => s.vars.x);
+  assert.deepEqual([...new Set(xs)], [1, 2]);
+});
+
+test('ADR-021 例 3：メモリのビューで、自作のイテレーターはインスタンス（RangeIterator）で、next() のたびに cur が増える', () => {
+  const src = rangeProgram([
+    '        Iterator<Integer> it = new Range(0, 3).iterator();',
+    '        int a = it.next();',
+    '        int b = it.next();',
+  ].join('\n'));
+  const s = stops(src).filter(x => x.vars.it && x.vars.b !== undefined).at(-1);
+  assert.equal(javaValueModel.label(s.vars.it), 'RangeIterator');
+  assert.equal(s.vars.it.fields.cur, 2);
+});
+
+test('ADR-021 例 4：iterator() を書かない・next() を書かない・ループ変数の型の誤りは javac と同じコンパイルエラー', () => {
+  let e = compileError('import java.util.*;\n' + main('        System.out.println(1);', '').replace('public class Main {\n', 'public class Main {\n    static class R implements Iterable<Integer> { int n; }\n'));
+  assert.equal(e?.javac, 'R is not abstract and does not override abstract method iterator() in Iterable');
+  e = compileError('import java.util.*;\n' + main('        System.out.println(1);').replace('public class Main {\n', 'public class Main {\n    static class It implements Iterator<Integer> { public boolean hasNext() { return false; } }\n'));
+  assert.equal(e?.javac, 'It is not abstract and does not override abstract method next() in Iterator');
+  e = compileError(rangeProgram('        for (String s : new Range(1, 4)) { }'));
+  assert.equal(e?.javac, 'incompatible types: Integer cannot be converted to String');
+});

@@ -227,6 +227,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `LoopBinding` | 拡張 `for` の各回のループ変数への代入（AST にはなく、記録するときだけ作る。[ADR-003](adr/ADR-003-ast-and-trace.md)） |
 | `CatchBinding` | `catch` で例外を捕まえたところ |
 | `CaseMatch` | `switch` の当てはまった `case`（[ADR-008](adr/ADR-008-interfaces-enums-switch.md)）。型パターン（`case Integer i`）は、型が合った所で作り、その中でパターンの変数を作る（`when` の条件はそのあと。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)） |
+| `IteratorCall` | 拡張 `for` が自作の `Iterable` の `iterator()`・`hasNext()`・`next()` を呼ぶ 1 回（位置は `:` の右の式。AST にはなく、記録するときだけ作る。[ADR-021](adr/ADR-021-user-iterables.md)） |
 | `ResourceClose` | `try (資源)` が資源の `close()` を呼ぶ 1 回（位置は資源の変数の名前。AST にはなく、記録するときだけ作る。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)） |
 
 ## 値の JSON の形

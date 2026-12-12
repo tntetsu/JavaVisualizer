@@ -177,6 +177,13 @@ const Closeable = new JClass('Closeable', null, { builtin: true, pkg: 'java.io' 
 Closeable.kind = 'interface';
 Closeable.abstract = true;
 Closeable.interfaces = [AutoCloseable];
+/** 組み込みのインターフェース Iterable・Iterator（自作のクラスが implements して拡張 for で回す。ADR-021） */
+const Iterable = new JClass('Iterable', null, { builtin: true, pkg: 'java.lang' });
+Iterable.kind = 'interface';
+Iterable.abstract = true;
+const IteratorIface = new JClass('Iterator', null, { builtin: true, pkg: 'java.util' });
+IteratorIface.kind = 'interface';
+IteratorIface.abstract = true;
 
 /** 組み込みのクラス（例外など）。名前 → JClass */
 export const BUILTIN_CLASSES = new Map([
@@ -197,6 +204,8 @@ export const BUILTIN_CLASSES = new Map([
   Runnable,
   AutoCloseable,
   Closeable,
+  Iterable,
+  IteratorIface,
   new JClass('IOException', Exception, { builtin: true, pkg: 'java.io' }),
   new JClass('InputMismatchException', NoSuchElementException, { builtin: true, pkg: 'java.util' }),
   new JClass('ConcurrentModificationException', RuntimeException, { builtin: true, pkg: 'java.util' }),

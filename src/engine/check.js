@@ -66,6 +66,8 @@ const COLL_SUPER = {
   LinkedList: ['List', 'Deque', 'Queue', 'Collection'], Stack: ['List', 'Collection'],
   ArrayDeque: ['Deque', 'Queue', 'Collection'], PriorityQueue: ['Queue', 'Collection'], Deque: ['Queue', 'Collection'], Queue: ['Collection'],
 };
+// コレクションは Iterable（Iterable<Integer> xs = list; ADR-021）
+for (const [k, v] of Object.entries(COLL_SUPER)) if (k === 'Collection' || v.includes('Collection')) v.push('Iterable');
 const LIST_TYPES = new Set(['ArrayList', 'List', 'LinkedList', 'Stack']);
 /** List でないキュー（ADR-019）。LinkedList・Stack はリストの型として調べ、キュー・スタックのメソッドは queueCallType で */
 const QUEUE_TYPES = new Set(['Queue', 'Deque', 'ArrayDeque', 'PriorityQueue']);
@@ -169,6 +171,13 @@ function assignable(from, to, classes, node) {
   if (isArrayType(from) || isArrayType(to)) return from === to;
   // ジェネリクス：型の名前が継承の関係にあり、型引数が同じ（<> や型引数なしはどれとも合う）
   const fb = baseType(from), tb = baseType(to);
+  // 自作のクラスから、実装したインターフェースの型（RangeIterator → Iterator<Integer>。ADR-021）
+  const ucls = classes.get(fb);
+  if (ucls && fb !== tb && !COLL_SUPER[fb]) {
+    if (!isSubtypeName(ucls, tb)) return false;
+    const ta = typeArgs(to), fa = declaredSuperArgs(ucls, tb, from);
+    return !ta.length || !fa || fa.join(',') === ta.join(',');
+  }
   if (fb !== from || tb !== to || COLL_SUPER[fb]) {
     if (!(fb === tb || (COLL_SUPER[fb] ?? []).includes(tb))) return false;
     const fa = typeArgs(from), ta = typeArgs(to);
@@ -177,6 +186,34 @@ function assignable(from, to, classes, node) {
   // クラスの継承・インターフェースの実装（Comparable<Student> は Comparable として見る）
   const fc = classes.get(baseType(from)) ?? BUILTIN_CLASSES.get(baseType(from));
   return !!fc && isSubtypeName(fc, baseType(to));
+}
+
+/**
+ * 自作のクラス cls（型 t の値）が実装した、名前 name のインターフェース・上のクラスの型引数（class Range implements Iterable<Integer>
+ * なら ['Integer']）。総称クラスは t の型引数で置き換える。書いていなければ null（ADR-021）
+ */
+function declaredSuperArgs(cls, name, t) {
+  const map = cls.typeParams?.length ? classTypeMap(cls.typeParams, t) : null;
+  for (let k = cls; k && !k.builtin; k = k.superClass) {
+    const ds = [...(k.node?.interfaces ?? []), ...(k.node?.superClass ? [k.node.superClass.name] : [])];
+    const d = ds.find(x => baseType(x) === name);
+    if (d) {
+      const args = typeArgs(d);
+      return k === cls && map ? args.map(a => substType(a, map)) : args;
+    }
+    // インターフェースの extends（interface Shape extends Iterable<Integer>）
+    for (const i of k.interfaces ?? []) if (!i.builtin && isSubtypeName(i, name)) return declaredSuperArgs(i, name, i.name);
+  }
+  return null;
+}
+
+/** 型 t の値を拡張 for で回したときの要素の型（自作の Iterable・Iterable<T>）。回せなければ undefined（ADR-021） */
+function iterableElem(t, classes) {
+  if (t === null) return undefined;
+  if (baseType(t) === 'Iterable') return typeArgs(t)[0] ?? 'Object';
+  const cls = classes.get(baseType(t));
+  if (!cls || !isSubtypeName(cls, 'Iterable')) return undefined;
+  return declaredSuperArgs(cls, 'Iterable', t)?.[0] ?? 'Object';
 }
 
 /** Integer などの式 node を、プリミティブの型 to の値として取り出す所に印を付ける（null なら評価器が NullPointerException にする） */
@@ -638,8 +675,10 @@ export function check(ast, classes) {
           `${cls.name} is not abstract and does not override abstract method compareTo(${cls.name}) in Comparable`);
       }
       // Comparator<T> の compare(a, b)・Runnable の run()（ADR-010）
-      const builtinAbs = k.builtin && { Comparator: ['compare', 2], Runnable: ['run', 0], AutoCloseable: ['close', 0], Closeable: ['close', 0] }[k.name];
-      if (builtinAbs && !lookupOrder(cls).some(c => (c.methods.get(builtinAbs[0]) ?? []).some(m => m.body && !m.static && m.paramTypes.length === builtinAbs[1]))) {
+      const abs = k.builtin && { Comparator: [['compare', 2]], Runnable: [['run', 0]], AutoCloseable: [['close', 0]], Closeable: [['close', 0]],
+        Iterable: [['iterator', 0]], Iterator: [['hasNext', 0], ['next', 0]] }[k.name];
+      const builtinAbs = abs && abs.find(([nm, n]) => !lookupOrder(cls).some(c => (c.methods.get(nm) ?? []).some(m => m.body && !m.static && m.paramTypes.length === n)));
+      if (builtinAbs) {
         const T = typeArgs((cls.node.interfaces ?? []).find(t => baseType(t) === k.name) ?? '')[0] ?? 'Object';
         throw err(`クラス ${cls.name} は ${k.name} を実装すると書いていますが、${builtinAbs[0]} メソッドがありません`, cls.node.loc,
           `${cls.name} is not abstract and does not override abstract method ${builtinAbs[0]}(${builtinAbs[1] ? `${T},${T}` : ''}) in ${k.name}`);
@@ -831,8 +870,11 @@ export function check(ast, classes) {
     tvars = new Map([...(isStatic ? [] : cls.typeParams ?? []), ...mtps].map(tp => [tp.name, tp.bound]));
   };
   for (const cls of classes.values()) {
-    // implements Closeable は import java.io.Closeable; が要る（ADR-020）
-    for (const t of cls.node?.interfaces ?? []) if (JAVA_IO.has(baseType(t)) && !classes.has(baseType(t))) needImport(baseType(t), cls.node.loc);
+    // implements Closeable・Iterator・Comparator は import が要る（ADR-020・ADR-021）
+    for (const t of cls.node?.interfaces ?? []) {
+      const b = baseType(t);
+      if ((JAVA_IO.has(b) || JAVA_UTIL.has(b)) && !classes.has(b)) needImport(b, cls.node.loc);
+    }
     // 総称クラスを継承する（class IntBox extends Box<Integer>）のは、まだ対応しない（ADR-015）
     const sup = cls.superClass;
     if (sup && !sup.builtin && sup.typeParams?.length) {
@@ -1110,12 +1152,14 @@ export function check(ast, classes) {
       case 'ForOfStatement': {
         const ct = expr(s.right, locals, ctx);
         const isListType = isIterableType(ct);
+        const userElem = isListType ? undefined : iterableElem(ct, classes);   // 自作の Iterable・Iterable<T>（ADR-021）
+        if (userElem !== undefined) markType(s, 'iterableUser', true);
         if (ct !== null && MAP_TYPES.has(baseType(ct))) {
           throw err('マップはそのままでは拡張 for 文で繰り返せません（keySet()・values()・entrySet() を使います）', s.right.loc, 'for-each not applicable to expression type');
         }
-        if (ct !== null && !isArrayType(ct) && !isListType) throw err('拡張 for 文（for (型 変数 : …)）で繰り返せるのは配列とリストだけです', s.right.loc, 'for-each not applicable to expression type');
+        if (ct !== null && !isArrayType(ct) && !isListType && userElem === undefined) throw err('拡張 for 文（for (型 変数 : …)）で繰り返せるのは配列とリストだけです', s.right.loc, 'for-each not applicable to expression type');
         const inner = new Locals(locals);
-        const et = ct === null ? null : isListType ? (typeArgs(ct)[0] ?? 'Object') : elemTypeOf(ct);
+        const et = ct === null ? null : isListType ? (typeArgs(ct)[0] ?? 'Object') : userElem !== undefined ? userElem : elemTypeOf(ct);
         const vt = s.varType === 'var' ? et : s.varType;
         if (s.varType !== 'var' && !assignable(et, vt, classes)) throw incompatible(et, vt, s.left.loc);
         if (locals.get(s.left.name) !== undefined) throw redeclared(s.left.name, s.left.loc, ctx);
@@ -1822,6 +1866,11 @@ export function check(ast, classes) {
     }
     if (baseType(ot) === 'Entry') return entryCallType(name, ot, argTypes, c.loc);
     if (baseType(ot) === 'Iterator' && !classes.has('Iterator')) return iteratorCallType(name, ot, c.loc);
+    if (baseType(ot) === 'Iterable' && !classes.has('Iterable')) {
+      const E = typeArgs(ot)[0] ?? 'Object';
+      if (name === 'iterator') return `Iterator<${E}>`;
+      if (name === 'forEach' && argTypes.length === 1) { fnTargets[0] = `Consumer<${E}>`; return 'void'; }
+    }
     if (ot === 'StringBuilder') {
       if (!(name in SB_METHODS)) throw err(`StringBuilder に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
       return SB_METHODS[name];
@@ -1840,6 +1889,10 @@ export function check(ast, classes) {
     const cls = classes.get(baseType(ot));
     if (cls && findMethods(cls, name).length) return userCall(cls, name, { recv: ot });
     if (cls?.kind === 'enum' && ENUM_METHODS[name]) return ENUM_METHODS[name];
+    // Iterable の forEach・Iterator の remove（書いていなければ既定のメソッド。ADR-021）
+    const ie = iterableElem(ot, classes);
+    if (name === 'forEach' && ie !== undefined && argTypes.length === 1) { fnTargets[0] = `Consumer<${boxType(ie)}>`; return 'void'; }
+    if (cls && name === 'remove' && argTypes.length === 0 && isSubtypeName(cls, 'Iterator')) return 'void';
     return null;
   }
 

@@ -1120,6 +1120,7 @@ function instanceOf(v, t) {
   if (v === null) return false;
   t = baseType(t);
   if (t === 'Object') return true;
+  if (t === 'Iterable' && (isList(v) || isSet(v))) return true;   // コレクションは Iterable（ADR-021）
   // リストの印 __jlist の種類（ADR-007・ADR-019）。ArrayList は List.of・toList() の値も含めてきた（ADR-007）
   if (t === 'ArrayList') return isList(v) && !QUEUE_KINDS.has(v.__jlist);
   if (t === 'List') return isList(v) && !NON_LIST_KINDS.has(v.__jlist);
@@ -1266,6 +1267,47 @@ function addSuppressed(exc, sup) {
   exc.__suppressed.push(sup);
 }
 
+// ── 自作の Iterable の拡張 for（ADR-021） ───────────────────────────────────────
+
+/** 拡張 for の右の式の静的な型が、配列・コレクションでない（自作の Iterable・Iterable<T>）か */
+const iterableStatic = (node) => !!node.iterableUser;
+
+/**
+ * 自作の Iterable の値を拡張 for で回す。iterator()・hasNext()・next() の 1 回ずつを、右の式の位置の IteratorCall の
+ * イベントとして記録する（メソッドの呼び出しと同じく「人」のステップが入る・戻る所に止まる。ADR-020 の ResourceClose と同じ作り）
+ */
+function* forOfIterable(node, coll, env, rt, d, callDepth) {
+  if (!node.iteratorCall) {
+    Object.defineProperty(node, 'iteratorCall', { value: { type: 'IteratorCall', loc: node.right.loc, end: node.right.end, range: node.right.range }, enumerable: false });
+  }
+  const call = (obj, name, desc) => {
+    if (obj === null) throw npeAt(node.right.loc, `Cannot invoke "${desc}"`, null, env, rt);
+    const site = { loc: node.right.loc, callee: { loc: node.right.loc, object: node.right }, arguments: [] };
+    return rt.recorder.record(node.iteratorCall, env, d, callDepth, () => drive(invokeOn(obj, name, [], site, env, rt, d + 1, callDepth)));
+  };
+  const it = call(coll, 'iterator', 'java.lang.Iterable.iterator()');
+  const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end };
+  const t = node.varType === 'var' ? undefined : node.varType;
+  while (call(it, 'hasNext', 'java.util.Iterator.hasNext()')) {
+    const v = call(it, 'next', 'java.util.Iterator.next()');
+    const ienv = new JScope(env, 'block');
+    rt.recorder.record(binding, ienv, d, callDepth, () => {
+      if (v === null && t && isPrimitiveType(t)) {
+        const boxed = boxType(t);
+        throw npe(node.right.loc, `Cannot invoke "java.lang.${boxed}.${BOXES[boxed] ?? t}Value()" because the return value of "java.util.Iterator.next()" is null`);
+      }
+      const vt = t ?? (v === null ? 'Object' : isJObject(v) && v.jtype ? v.jtype : typeName(v));
+      declare(ienv, node.left.name, vt, t ? assignConvert(v, t) : v);
+      return ienv.bindings.get(node.left.name);
+    });
+    const r = yield evaluate(node.body, ienv, rt, d, callDepth);
+    if (r instanceof BreakSignal) break;
+    if (r instanceof ContinueSignal) continue;
+    if (isSignal(r)) return r;
+  }
+  return undefined;
+}
+
 // ── 評価 ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -1401,7 +1443,12 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'ForOfStatement': {
       const coll = yield ev(node.right);
-      if (coll === null) throw npeAt(node.right.loc, 'Cannot read the array length', node.right, env, rt);
+      // 自作の Iterable：本物と同じく iterator() を呼び、各回に hasNext()・next() を呼ぶ（ADR-021）
+      if (isJObject(coll) && isSubtypeName(coll.cls, 'Iterable')) return yield* forOfIterable(node, coll, env, rt, d, callDepth);
+      if (coll === null) {
+        if (iterableStatic(node)) throw npeAt(node.right.loc, 'Cannot invoke "java.lang.Iterable.iterator()"', node.right, env, rt);
+        throw npeAt(node.right.loc, 'Cannot read the array length', node.right, env, rt);
+      }
       if (!Array.isArray(coll)) throw compileError('拡張 for 文（for (型 変数 : …)）で繰り返せるのは配列とリストだけです', node.right.loc, 'for-each not applicable to expression type');
       // 各回のループ変数への代入を LoopBinding として記録する（「人」のステップが各回で止まる。ADR-003）
       const binding = { type: 'LoopBinding', loc: node.left.loc, end: node.left.end };
@@ -1842,6 +1889,17 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       }
     }
     if (name === 'compareTo' && isSubtypeName(obj.cls, 'Comparable')) return javaCompareTo(obj, args[0], rt);
+    // Iterable の forEach・Iterator の remove（書いていなければ、本物の既定のメソッドと同じ。ADR-021）
+    if (name === 'forEach' && args.length === 1 && isSubtypeName(obj.cls, 'Iterable')) {
+      const site = (o, nm) => drive(invokeOn(o, nm, [], { loc: node.loc, callee: { loc: node.loc }, arguments: [] }, env, rt, d, callDepth));
+      const it = site(obj, 'iterator');
+      if (it === null) throw npe(node.loc);
+      while (site(it, 'hasNext')) rt.bctx.call(args[0], [site(it, 'next')], 'accept');
+      return undefined;
+    }
+    if (name === 'remove' && args.length === 0 && isSubtypeName(obj.cls, 'Iterator')) {
+      throw new JavaError('UnsupportedOperationException', 'remove', node.loc);
+    }
     if (isSubtypeName(obj.cls, 'Comparator')) { const r = functionalDefault(obj, name, args, rt.bctx); if (r !== undefined) return r; }
     return objectMethod(obj, name, args, rt, node.loc);
   }

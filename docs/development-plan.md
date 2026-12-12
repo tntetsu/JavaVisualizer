@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-020 -->
+<!-- 反映済み: ADR-021 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -64,7 +64,7 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 | **2. エンジンの MVP** | 5 節の範囲。本物の Java との比較テスト（出力・例外・変数の状態の変化） | 比較テストがすべて通る | **済み**（2026-11-26） |
 | **3. 言語プロファイル** | 値の見せ方（`valueModel`）・色分け・実行トレースの行・エラーメッセージの英語化 | Java の値が Java の書き方で表示される。ADR の例のテスト | **済み**（2026-11-26） |
 | **4. アプリ** | サンプル（JS 版の 21 本に対応）、マニュアル（日本語・英語）、デプロイの準備、README | 全サンプル × 全タブでブラウザのエラー 0 件 | **済み**（2026-11-26）。2026-11-26 に公開（https://tntetsu.github.io/JavaVisualizer/） |
-| **5. 対象の拡大** | `ArrayList`・`HashMap`・インターフェース・`switch` の新しい形など、授業で使う範囲まで | 比較テストがすべて通る | **済み**（2026-11-26）。同じ日に公開した。2026-12-12 にキュー・スタック（[ADR-019](adr/ADR-019-queues-and-stacks.md)、台帳 XR-049）と、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)、台帳 XR-052）を足した |
+| **5. 対象の拡大** | `ArrayList`・`HashMap`・インターフェース・`switch` の新しい形など、授業で使う範囲まで | 比較テストがすべて通る | **済み**（2026-11-26）。同じ日に公開した。2026-12-12 にキュー・スタック（[ADR-019](adr/ADR-019-queues-and-stacks.md)、台帳 XR-049）と、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)、台帳 XR-052）、`Iterable`・`Iterator` の実装（[ADR-021](adr/ADR-021-user-iterables.md)、台帳 XR-048）を足した |
 | **6. インタープリター単体の配布** | エンジンを画面とは別のライブラリ `java-interpreter.js`・CLI として配る（[library-plan.md](library-plan.md)、PyVisualizer の ADR-019 の写し） | ライブラリのテストが配布物とソースの両方で通る。`java-interpreter-v0.1.0` の Release | 方針を決めた（2026-12-11、[ADR-017](adr/ADR-017-interpreter-library.md)）。同じ日に実装した（0.1.0。使い方は [library.md](library.md)）。Release `java-interpreter-v0.1.0` を作り、公開した（run 48768732522）。準備で見つけたエンジンの抜けは [ADR-018](adr/ADR-018-engine-gaps.md) で直した（次の版 0.1.1 はまだ出していない） |
 
 ### 4.1 各フェーズの結果
@@ -103,6 +103,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-12（台帳 XR-049）**：`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue` と `Queue`・`Deque` の型を足した。並びは本物の `println` と同じ（`PriorityQueue` はヒープの配列の順）で、画面は変えていない。繰り返しの途中で変えたときの `ConcurrentModificationException` も、種類ごとの本物のイテレーターに合わせた。サンプル `35_queue_bfs`（[ADR-019](adr/ADR-019-queues-and-stacks.md)）
 
 **2026-12-12（台帳 XR-052）**：`record`（`static final` の入れ子のクラスに変える。`toString`・`equals`・`hashCode` は本物と同じ）・可変長引数（配列）・try-with-resources（逆の順に `close()`、抑えた例外も本物と同じ）・`switch` の型パターン（`case Integer i when …`・`case null`。網羅と支配のコンパイルエラーも）を足した。`@lezer/java` が型パターンを読めないので、読む前に同じ長さの名前に置き換える。レコードのパターン・`sealed` はまだ（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)）
+
+**2026-12-12（台帳 XR-048）**：自作のクラスに `Iterable`・`Iterator` を実装して、拡張 `for`・`forEach` で回せるようにした。本物と同じく `iterator()`・`hasNext()`・`next()` を自作のメソッドとして呼び（`IteratorCall` のイベント）、ステップ実行で中に入る。匿名クラス・内部クラスはまだ（[ADR-021](adr/ADR-021-user-iterables.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

@@ -2,11 +2,11 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-12。スレッドの段階 1 と画面の `messages`（★6）は push 済み。スレッドの段階 2（★8〜★10 は案 a）を実装してコミットし、push した（`984e301`・`dfbc4be`。CI run 48987172239。公開はまだ）
+## 0. 最新（2026-12-13。スレッドの段階 2（★8〜★10 は案 a）と画面の `messages`（★6）を push・公開した（`fdb8d98`、run 49039290621））
 
 ### 今の状態
 
-- **push 済み**：`76db90f`（段階 1。公開済み：run 48968731607）、`66bd790`・`59d1590`・`de236e6`（deploy.yml の VISUALIZER_REF を `multilang-2026.12.12` に）。作業ブランチ `../JSVisualizer-multilang` の `dfecb39` とタグ `multilang-2026.12.12` も push 済み。CI run 48982611205 は build 成功。**`de236e6` 以後は公開していない**（公開すると `36_threads` の文言が「ゴルーチン」から「スレッド」の言葉になる）
+- **公開済み（2026-12-13）**：手動の実行 run 49039290621（`fdb8d98`）は build・deploy とも成功。段階 1（`76db90f`）・画面の `messages`（★6。deploy.yml の VISUALIZER_REF は `multilang-2026.12.12`。作業ブランチ `dfecb39` とタグは push 済み）・段階 2 が公開版に出ている。公開版にサンプル 37・38 と ★8 のエラーがあることを確かめた
 - **CppVisualizer の `scripts/siblings-accepted.json`** は、`check-siblings --accept` が比べる相手 `.12.11` 用に書き直した（コミットしていない。扱いは CppVisualizer のセッションで決めてもらう、と田中さんに伝えた）
 - **スレッドの段階 2（田中さん「このセッションで進めてください。★8〜★10 は案 a で」）＝ 実装してコミットし、push した（`984e301`。田中さん「push してください」。公開はまだ）**：
   - `src/engine/threads.js`：`wait`／`notify`、`ReentrantLock`（`rlock`・`tryLock`・`runlock`）、`CountDownLatch`、`Future`、プール（`newPool`・`submit`・仕事を待つスレッド・`execute` の例外で代わりのスレッド・`shutdown`・`awaitTermination`）、★8 `PoolNotShutdownError`。`Future` の待ちは、仕事が始まった時点で `WAITING (Future of pool-1-thread-1)` に書き換える
@@ -21,8 +21,8 @@
 
 ### 次にやること
 
-1. 3 つの確認は通った：coverage:check（行 99.5%・分岐 92.1%。理由のない行なし）、test:dom（33 本・2343 件が変更前と同じ。新しいサンプル 2 本は比べる相手なし）、わざと壊す確認（mutation）（変わった通りすべて検出）
-2. CI run 48987172239 は build が落ちた：line-state の `threads_executor_close`・`threads_concurrent_hashmap` で、本物の側の順が CI の遅い機械で変わった（仕事を受け取るスレッド、同じ箱のキーの並び）。題材を速さで変わらない形に直した（`7e00a38`。負荷をかけて本物を 4 回流し、同じ結果）。push した（2026-12-13）。CI run 49032810872 は build 成功。田中さん「公開してください」で手動の実行 run 49033852360 を始めたが、build のテストで落ちた（deploy されていない。公開版は前のまま）：(1) `streams_flatmap` で本物の java が `/tmp/hsperfdata` の警告を標準出力に混ぜた → テストの java に `-XX:-UsePerfData`（`tests/tools/real-cache.js` の `JAVA_OPTS`）、(2) サンプル `37_producer_consumer` の本物の順が速さで変わった → 消費者を 50 ms 後に動かす。直した（`7cc7eb8`。push 済み、CI run 49035696793 は build 成功）。田中さん「push して公開してください」で公開の手動の実行 run 49036697913 を始めたが、また build のテストで落ちた（deploy されていない）：サンプル `38_thread_pool` の変数の状態の比較で、本物の 3 つ目の仕事を受け取るスレッドが CI で変わった → 眠る時間を `n * n * 50` ms にして差を広げた（負荷をかけて本物を 4 回、いつも thread-2）。3 つの確認を流している（コミットしていない）。通ったらコミット → push と公開をもう一度（田中さんに尋ねる）。**公開は田中さんに尋ねてから**（公開すると、画面の文言（★6）と段階 2 がまとめて出る）
+1. スレッドの段階 2 は済んだ。次の作業は田中さんに尋ねる（台帳の「まだ」：XR-048・049・052・053 の Java の分は済み。XR-053 の Python・C++ の扱いは田中さんが決める）。この引継ぎのコミット（文書だけ）は push していない（次の作業のコミットと一緒に出す）
+2. 公開までに CI で 3 回落ちた（どれも本物の側の順が CI の遅い機械で変わったもの。こちらの実装の誤りではない）：`threads_executor_close`・`threads_concurrent_hashmap`（`7e00a38`）、本物の java が `/tmp/hsperfdata` の警告を標準出力に混ぜた・サンプル 37（`7cc7eb8`。テストの java に `-XX:-UsePerfData`＝`tests/tools/real-cache.js` の `JAVA_OPTS`）、サンプル 38（`fdb8d98`）。**スレッドの題材を足すときは、本物で仕事の受け取り・鍵の取り合いの順が速さで変わらない形にし、負荷をかけて本物を何回か流して確かめる**
 3. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

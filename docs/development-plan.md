@@ -120,6 +120,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-12**：ワイルドカードの型引数（`List<? extends Number>`・`List<?>`・`List<? super Integer>`）と `Number` 型を足した。本物と同じく、読んだ所でワイルドカードを名前のない型（`CAP#1`）に置き換えて調べるので、`? extends` に足せない・`? super` から読んだ値は `Object` などの誤りが javac と同じ文面になる。`List<Number> xs = new ArrayList<Integer>()` の誤りも本物と同じ文面にし、`addAll` の引数の型も調べるようにした（[ADR-026](adr/ADR-026-wildcards.md)）
 
+**2026-12-12**：変数の状態の比較（JDI）で、1 行に書いた例外で終わるメソッドが本物と合わなかったのは、こちらの比べる道具が、例外で抜けるフレームでも抜ける時点の状態を記録していたためだった。直して、捕まえられない例外で終わるプログラム（`uncaught_*`）も、例外が起きるまでを比べるようにした（画面とエンジンは変えていない。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md) の追記）
+
 ## 5. MVP の対象範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`public class Main { public static void main(String[] args) { … } }` と、同じファイルの中のほかのクラス。`import java.util.*;`（`Scanner` など）は読み飛ばす（使えるクラスは用意したものだけ）

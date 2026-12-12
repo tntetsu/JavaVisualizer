@@ -39,10 +39,10 @@ export function srepr(v, depth = 0) {
   if (isList(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
   if (isArray(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
   if (isObject(v)) {
-    if (isThrowable(v)) return `<${v.cls.name}>`;
-    if (v.__enum) return `${v.cls.name}.${v.__enum.name}`;
-    // 入れ子のクラスは、JDI と同じく Main$Point と書く
+    // 入れ子のクラスは、JDI と同じく Main$Point と書く（例外も Main$BankException）
     const cn = v.cls.outer ? v.cls.qualifiedName.replace(/\./g, '$') : v.cls.name;
+    if (isThrowable(v)) return `<${cn}>`;
+    if (v.__enum) return `${v.cls.name}.${v.__enum.name}`;
     if (depth >= 3) return `${cn}{…}`;
     const keys = Object.keys(v.fields).sort();
     return `${cn}{${keys.map(k => `${k}=${srepr(v.fields[k], depth + 1)}`).join(', ')}}`;
@@ -57,6 +57,7 @@ export function stateChanges(trace) {
   const lastLine = new Map();  // callId → 直前のイベントの行
   const returnedTo = new Set(); // 呼んだ先から戻ってきて、まだ記録していないフレームの callId
   const returnVars = new Map();  // callId → 最後に return を実行した所の変数
+  const bodyAt = new Map();     // callId → メソッドの本体のイベントの深さ（finally の中のブロックの終わりと見分ける）
   for (let i = 0; i < trace.length; i++) {
     const ev = trace[i];
     if (ev.callDepth === 0) continue;   // メソッドの外（static フィールドの初期化）
@@ -64,7 +65,11 @@ export function stateChanges(trace) {
     const key = ev.callStack[ev.callStack.length - 1].callId;
     const next = trace[i + 1];
     const first = !prev.has(key);
-    const leaving = !next || next.callDepth < ev.callDepth;
+    // フレームを出る時点（JDI の MethodExit）。例外で抜けるとき（最後のイベントがメソッドの本体の終わりでない）は、
+    // 本物の道具も抜ける時点の状態を取らない（行が変わらないまま抜けるので、1 行に書いたメソッドの途中の変数は見えない）
+    if (first) bodyAt.set(key, ev.depth);   // フレームの最初のイベントはメソッドの本体（の深さ）
+    const normalEnd = ev.phase === 'exit' && ((ev.nodeType === 'BlockStatement' && ev.depth === bodyAt.get(key)) || ev.nodeType === 'LambdaBody');
+    const leaving = !next || (next.callDepth < ev.callDepth && normalEnd);
     // 行は enter のイベントで追う（exit のイベントの位置はノードの始まりで、実行している場所ではない）
     const newLine = ev.phase === 'enter' && lastLine.get(key) !== ev.loc.line;
     if (ev.phase === 'enter') lastLine.set(key, ev.loc.line);

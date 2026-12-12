@@ -8,7 +8,7 @@
  * 同じ時点で変わった変数は、どちらも名前の順に並べる。
  *
  * 出力の比較（oracle.test.js）では見えない、途中の変数の値の誤り（型の変換・参照の共有・スコープ）を見つけるためのテスト。
- * 例外で終わるプログラム（uncaught_*）と、スタックのあふれを捕まえるプログラム（stack_overflow_*。深さが本物と違う）は対象外。
+ * スタックのあふれを捕まえるプログラム（stack_overflow_*。深さが本物と違う）は対象外。例外で終わるプログラム（uncaught_*）は、例外が起きるまでを比べる。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,8 +23,8 @@ import { cachedReal, contentOf } from './tools/real-cache.js';
 const ROOT = new URL('..', import.meta.url).pathname;
 const files = [
   ...readdirSync(join(ROOT, 'samples')).map(f => join('samples', f)),
-  // uncaught_（例外で終わる）と stack_overflow_（再帰の深さが本物と違う）は対象外
-  ...readdirSync(join(ROOT, 'tests/cases')).filter(f => !f.startsWith('uncaught_') && !f.startsWith('stack_overflow_')).map(f => join('tests/cases', f)),
+  // stack_overflow_（再帰の深さが本物と違う）は対象外。uncaught_（例外で終わる）は、例外が起きるまでを比べる
+  ...readdirSync(join(ROOT, 'tests/cases')).filter(f => !f.startsWith('stack_overflow_')).map(f => join('tests/cases', f)),
 ].filter(f => f.endsWith('.java')).sort();
 
 /** 入力欄の内容：ファイルと同じ名前の .stdin（なければ空） */
@@ -56,8 +56,19 @@ const results = new Map();
 for (const f of files) {
   test(`変数の状態の変化：${f}`, () => {
     const expected = results.get(f);
-    assert.equal(expected.error, null);
-    const dbg = new JavaDebugger(readFileSync(join(ROOT, f), 'utf8'), { maxSteps: 2_000_000, stdin: stdinOf(f) });
-    assert.deepEqual(stateChanges(dbg.trace), expected.changes);
+    const uncaught = f.includes('/uncaught_');
+    let trace;
+    try {
+      trace = new JavaDebugger(readFileSync(join(ROOT, f), 'utf8'), { maxSteps: 2_000_000, stdin: stdinOf(f) }).trace;
+      assert.ok(!uncaught, '例外で終わるはずのプログラムが、最後まで動いた');
+    } catch (e) {
+      if (!uncaught || !e.partialTrace) throw e;
+      trace = e.partialTrace;   // 例外が起きるまでのトレース
+    }
+    // 例外で終わることは本物の道具の error で確かめる（例外の種類と文面は oracle.test.js が比べる）
+    assert.equal(expected.error === null, !uncaught);
+    // Object.toString() のハッシュ値（Main$Account@1b6d3586）は、本物では実行ごとに変わるので比べない
+    const hashless = (xs) => xs.map(c => c.replace(/@[0-9a-f]{1,8}\b/g, '@…'));
+    assert.deepEqual(hashless(stateChanges(trace)), hashless(expected.changes));
   });
 }

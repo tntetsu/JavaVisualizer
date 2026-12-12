@@ -16,7 +16,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.1.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.2.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 [GitHub の Release](https://github.com/tntetsu/JavaVisualizer/releases) から `java-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './java-interpreter-0.1.1.js';
+import { run } from './java-interpreter-0.1.2.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 Release の `java-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。
 
 ```bash
-node java-interpreter-cli-0.1.1.mjs Main.java                  # 出力を表示する
-node java-interpreter-cli-0.1.1.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
-node java-interpreter-cli-0.1.1.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
+node java-interpreter-cli-0.1.2.mjs Main.java                  # 出力を表示する
+node java-interpreter-cli-0.1.2.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
+node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -78,7 +78,7 @@ node java-interpreter-cli-0.1.1.mjs Main.java --trace out.json # トレースを
 | `repr(value, result?)` | `String.valueOf(value)`（`println` と同じ文字列）。`result` を渡すと利用者の `toString()` を呼ぶ |
 | `typeName(value)` | 実行時の値の型の名前（`int`・`String`・`int[]`・`ArrayList<Integer>`・`Node`） |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.1'`） |
+| `VERSION` | 版（`'0.1.2'`） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source }`（共通コアのタグとコミット、JavaVisualizer のコミット） |
 
 ### run(source, options?)
@@ -321,6 +321,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 |---|---|---|
 | 0.1.0 | 2026-12-11 | 最初の版。共通コア `multilang-core-2026.12.08` |
 | 0.1.1 | 2026-12-11 | エンジンの抜けを直した（[ADR-018](adr/ADR-018-engine-gaps.md)）：入れ子のクラスの名前が `Main$E`、入れ子のクラスから外の static を名前だけで使える、`Arrays.sort`・`fill` の範囲の形、`iterator()`、`list.addAll(位置, …)`、`to` などを名前に使える、代入先のない `<>` の推論。値の JSON：メソッドの値を `method`（前は JS のソース）、`Scanner` を `builtin`、`break` などの文の `value` を書かない（前は `unknown`）。共通コアは同じ |
+| 0.1.2 | 2026-12-12 | 扱える Java を広げた：キュー・スタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。[ADR-019](adr/ADR-019-queues-and-stacks.md)）、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)）、自作の `Iterable`・`Iterator`（[ADR-021](adr/ADR-021-user-iterables.md)）。新しいイベントのノード型 `ResourceClose`・`IteratorCall`。値の JSON の形は同じ（キュー・スタックはリストの形。record・自作のイテレーターはオブジェクトの形）。0.1.1 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 14 本は、新しく動くプログラム）。共通コアは同じ |
 
 ## 作る人へ（このリポジトリの中の手順）
 

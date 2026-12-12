@@ -2,21 +2,22 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-12。ADR-020・021 と lib 0.1.2 を公開した。XR-051（ADR-022 java.util.Random）を実装した（コミット前。3 つの確認の結果待ち）。このあとは決めた順番で 1 つずつ）
+## 0. 最新（2026-12-12。ADR-020・021 と lib 0.1.2 を公開した。XR-051（ADR-022 java.util.Random）を実装した（コミット `17a2663`。push 済み）。このあとは決めた順番で 1 つずつ）
 
 ### 今の状態
 
 - **公開済み**（田中さん「公開してください」）：手動の実行 run 48936514588（`410c85f`）は build・deploy とも成功。サイトと `lib/java-interpreter-0.1.2.js` は 200（CLI は Pages に置かない決まりなので 404 で正しい。Release にある）
 - **XR-052（ADR-020）＝ `f054a33`**・**XR-048（ADR-021）＝ `e6264d0`**・**0.1.2 ＝ `410c85f`**：push 済み・CI 成功・公開済み。Release `java-interpreter-v0.1.2` 作成済み
 - **台帳**：書き足しは田中さんが agentic-coding-notes のセッションで行う（2026-12-12 の依頼）。こちらの `c3d42e1`（XR-052）・`42f59f2`（一覧の作り直し）は push していない。**XR-048 の Java の分は済み**
-- **XR-051（ADR-022）＝ 実装した（田中さん「この案のとおり実装してください」）。コミットしていない**：`builtins.js` の `createRandom`（48 ビットの線形合同法。`nextInt`・`nextInt(上限)`・`nextInt(下限, 上限)`・`nextLong`・`nextDouble`・`nextBoolean`・`nextGaussian`・`setSeed`）、`Collections.shuffle(list[, rnd])`（`collections.js`）、`check.js` の `RANDOM_METHODS`・`randomCallType`・`new Random` の検査・`shuffle` の検査、`interpreter.js` の `new Random`。テスト：`tests/random.test.js`（`tests/tools/RandomEcho.java`。12 の種 × 各メソッド・上限・shuffle を本物と比べて一致）、`tests/cases/random_seeded.java`・`uncaught_shuffle_null.java`、compile-errors 7 種、ADR-022 例 1〜4（直す前のコードで 4 つとも失敗を確かめた）、わざと壊す確認（mutation）の通りを 2 つ足した。`npm test` 792 件通過。文書：ADR-022 を採用に、写しの印を ADR-022 に、README・マニュアル日英・development-plan・CLAUDE.md・library.md 日英（Known Limitations から外した。**`Math.random()` は実行ごとに変わる、という前からの誤りも直した**：実際は種 42 で毎回同じ）
-- **XR-051 の Java の分は、コミットしたら済み**（台帳への書き足しは田中さん）
+- **XR-051（ADR-022）＝ 済み。コミット `17a2663`・push 済み（`410c85f..17a2663`）。CI run 48937863166 は結果待ち。公開はまだ**（田中さん「この案のとおり実装してください」。coverage:check 通過・test:dom 32 本・2272 件同じ・わざと壊す確認（mutation）27 通りすべて検出）：`builtins.js` の `createRandom`（48 ビットの線形合同法。`nextInt`・`nextInt(上限)`・`nextInt(下限, 上限)`・`nextLong`・`nextDouble`・`nextBoolean`・`nextGaussian`・`setSeed`）、`Collections.shuffle(list[, rnd])`（`collections.js`）、`check.js` の `RANDOM_METHODS`・`randomCallType`・`new Random` の検査・`shuffle` の検査、`interpreter.js` の `new Random`。テスト：`tests/random.test.js`（`tests/tools/RandomEcho.java`。12 の種 × 各メソッド・上限・shuffle を本物と比べて一致）、`tests/cases/random_seeded.java`・`uncaught_shuffle_null.java`、compile-errors 7 種、ADR-022 例 1〜4（直す前のコードで 4 つとも失敗を確かめた）、わざと壊す確認（mutation）の通りを 2 つ足した。`npm test` 792 件通過。文書：ADR-022 を採用に、写しの印を ADR-022 に、README・マニュアル日英・development-plan・CLAUDE.md・library.md 日英（Known Limitations から外した。**`Math.random()` は実行ごとに変わる、という前からの誤りも直した**：実際は種 42 で毎回同じ）
+- **XR-051 の Java の分は済み**（台帳への書き足しは田中さん）
+- **XR-053（スレッド）＝ 扱う範囲と見せ方を決めた（田中さん「その案のとおりで進めてください」。★1 止まる所だけで切り替え・★2 競合の候補の印（案 a）・★3 段階 1／2／扱わない・★4 見出しは本物の名前と止まっているスレッドの変数も描く）。`docs/adr/ADR-023-threads.md` を採用にし、写しの印を ADR-023 に、README 日英の「まだ使えないもの」と development-plan に書いた。実装（段階 1）はまだで、いつ始めるかは田中さんに尋ねる**（XR-053 の台帳の項目そのものは「決める」なので、Java の分の判断は済み）
 - 2・3 の順番（田中さん「その順番で進めてください」）：XR-051 Random（済み）→ XR-053 スレッドの範囲と見せ方の案（ADR の提案だけ）→ `Arrays.deepToString`・`Arrays.asList`（ADR）→ `new Scanner("1 2")`（ADR-005 の追記）→ `flatMap`（ADR-011 の追記）→ 総称のインターフェース（ADR）→ ワイルドカード（ADR）→ 1 行の例外で終わるメソッドの比較（比べる道具だけ）
 
 ### 次にやること
 
-0. coverage:check・test:dom・わざと壊す確認（mutation）の結果を読む → ADR-022 をコミット（表示は変わらないはず）→ push は田中さんに尋ねる
-1. 次の XR-053（スレッド）の ADR の案（提案だけ）を出す
+0. CI run 48937863166 の結果を見る（公開は田中さんに尋ねてから）
+1. 次は `Arrays.deepToString`・`Arrays.asList` の ADR の案（asList は配列のビュー）を出す
 2. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

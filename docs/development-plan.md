@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-022 -->
+<!-- 反映済み: ADR-023 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -107,6 +107,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-12（台帳 XR-048）**：自作のクラスに `Iterable`・`Iterator` を実装して、拡張 `for`・`forEach` で回せるようにした。本物と同じく `iterator()`・`hasNext()`・`next()` を自作のメソッドとして呼び（`IteratorCall` のイベント）、ステップ実行で中に入る。匿名クラス・内部クラスはまだ（[ADR-021](adr/ADR-021-user-iterables.md)）
 
 **2026-12-12（台帳 XR-051）**：`java.util.Random` を足した。本物と同じ 48 ビットの線形合同法と取り出し方で、種を決めれば `nextInt`・`nextInt(上限)`・`nextInt(下限, 上限)`・`nextLong`・`nextDouble`・`nextBoolean`・`nextGaussian` の列と `Collections.shuffle(list, rnd)` の並びが本物と同じ（多くの種・上限で本物と比べるテスト `tests/random.test.js`）。種を決めない `new Random()` は実行ごとに変わる。`Math.random()` は今のまま種 42。ストリーム（`ints()`）・`nextFloat`・`SecureRandom` などはまだ（[ADR-022](adr/ADR-022-java-util-random.md)）
+
+**2026-12-12（台帳 XR-053）**：スレッドの扱う範囲と見せ方を決めた（実装はまだ）。評価器がすでにジェネレーターなので、どこでも止まって続けられる。切り替えは止まる所だけ（決まった順）、データ競合は「競合の候補」の印、見出しは本物の名前（`main`・`Thread-0`）、止まっているスレッドの変数も描く。段階 1 は `Thread`・`join`・`sleep`・`synchronized`・`AtomicInteger`、段階 2 は `ExecutorService`・`CountDownLatch`・`wait`／`notify` など（[ADR-023](adr/ADR-023-threads.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

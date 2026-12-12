@@ -385,9 +385,8 @@ export function parse(src) {
     const id = child(n, 'Definition');
     const name = text(id);
     const sup = child(n, 'Superclass');
-    // 自作の総称クラス（class Box<T>）。総称のインターフェース・enum は、まだ対応しない（ADR-015）
+    // 自作の総称クラス（class Box<T>。ADR-015）と総称のインターフェース（interface Box<T>。ADR-025）
     const tparams = typeParams(n);
-    if (tparams.length && kind !== 'class') unsupported('ジェネリクスのインターフェース', n);
     // implements（クラス・enum）と、インターフェースの extends
     const ifaceList = child(n, 'SuperInterfaces', 'ExtendsInterfaces');
     const interfaces = ifaceList ? kids(child(ifaceList, 'InterfaceTypeList')).filter(c => c.name !== ',').map(typeOf) : [];

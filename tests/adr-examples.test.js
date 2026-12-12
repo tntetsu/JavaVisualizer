@@ -956,3 +956,87 @@ test('ADR-011 追記 例 3：flatMap のラムダ式がストリームでない�
   const e = compileError('import java.util.stream.*;\n' + main('        System.out.println(Stream.of(1, 2).flatMap(x -> x + 1).toList());'));
   assert.equal(e?.javac, 'incompatible types: cannot infer type-variable(s) R');
 });
+
+// ── ADR-025：総称のインターフェースと、総称クラスの継承 ──
+
+const IFACES = (body) => `import java.util.*;
+public class Main {
+    interface Box<T> {
+        T get();
+        default boolean isEmpty() { return get() == null; }
+    }
+    interface Transformer<A, B> { B apply(A a); }
+    static class IntBox implements Box<Integer> {
+        int v;
+        IntBox(int v) { this.v = v; }
+        public Integer get() { return v; }
+    }
+    static class Holder<T> implements Box<T> {
+        T x;
+        Holder(T x) { this.x = x; }
+        public T get() { return x; }
+    }
+    static <A, B> List<B> mapAll(List<A> xs, Transformer<A, B> f) {
+        List<B> out = new ArrayList<>();
+        for (A a : xs) out.add(f.apply(a));
+        return out;
+    }
+    public static void main(String[] args) {
+${body}
+    }
+}
+`;
+const IFACES_MAIN = [
+  '        Box<Integer> b = new IntBox(3);',
+  '        int n = b.get() + 1;',
+  '        Box<String> h = new Holder<>("hi");',
+  '        System.out.println(n + " " + h.get().length() + " " + h.isEmpty());',
+  '        Transformer<String, Integer> len = s -> s.length();',
+  '        System.out.println(len.apply("abc"));',
+  '        System.out.println(mapAll(List.of("a", "bb"), len));',
+  '        Box<String> lam = () -> "x";',
+  '        System.out.println(lam.get() + " " + lam.isEmpty());',
+].join('\n');
+
+test('ADR-025 例 1：総称のインターフェースを決まった型（Box<Integer>）・型パラメータ（Box<T>）で実装し、ラムダ式でも作れる。default メソッドも動く', () => {
+  assert.deepEqual(output(IFACES(IFACES_MAIN)), ['4 2 false', '3', '[1, 2]', 'x false']);
+  // 総称クラスの継承（★1 案 a）：親の T は子の型引数（Integer）で置き換わる
+  const sub = `public class Main {
+    static class Shape<T> {
+        T size;
+        Shape(T size) { this.size = size; }
+        T getSize() { return size; }
+    }
+    static class Square extends Shape<Integer> {
+        Square(int s) { super(s); }
+        int area() { return getSize() * getSize(); }
+    }
+    public static void main(String[] args) {
+        Square q = new Square(4);
+        System.out.println(q.area() + " " + (q.getSize() + 1));
+    }
+}
+`;
+  assert.deepEqual(output(sub), ['16 5']);
+});
+
+test('ADR-025 例 2：見せ方は ADR-015 と同じ。変数は宣言した型、値の箱は作ったクラス、get のフレームの this は作ったクラス', async () => {
+  const src = IFACES(IFACES_MAIN);
+  const mainVars = await frameView(src, 'main');
+  assert.equal(mainVars.b, 'Box<Integer> b');
+  assert.equal(mainVars.h, 'Box<String> h');
+  assert.equal(mainVars.len, 'Transformer<String,Integer> len');
+  const vars = new JavaDebugger(src).trace.filter(e => e.callStack.at(-1)?.name === 'main').at(-1).frameEnvs.at(-1);
+  assert.equal(javaValueModel.label(vars.b), 'IntBox');
+  assert.equal(javaValueModel.label(vars.h), 'Holder<String>');
+  assert.equal(vars.len.name, 's -> s.length()');
+  const g = await frameView(src, 'get');
+  assert.match(g.this, /^(IntBox|Holder<String>) this$/);
+});
+
+test('ADR-025 例 3：型引数と合わない実装・値・引数は、javac と同じコンパイルエラー', () => {
+  const wrongImpl = IFACES('').replace('public Integer get() { return v; }', 'public String get() { return "" + v; }');
+  assert.equal(compileError(wrongImpl)?.javac, 'IntBox is not abstract and does not override abstract method get() in Box');
+  assert.equal(compileError(IFACES('        Box<Integer> b = new Holder<>("x");'))?.javac, 'incompatible types: cannot infer type arguments for Holder<>');
+  assert.equal(compileError(IFACES('        Transformer<String, Integer> len = s -> s.length();\n        len.apply(3);'))?.javac, 'method apply in interface Transformer<A,B> cannot be applied to given types;');
+});

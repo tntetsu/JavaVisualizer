@@ -83,6 +83,10 @@ const MUTATIONS = [
     to: "        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(makeArray(args[0].__jelem, args[0]));", test: 'tests/adr-examples.test.js' },
   { name: 'Arrays.asList：remove(値) で、消すものがなくても UnsupportedOperationException にする（ADR-024）', file: 'src/engine/collections.js',
     from: "      if (list.some(x => ctx.equals(a0, x))) throw uoe('remove');", to: "      throw uoe('remove');", test: 'tests/oracle.test.js' },
+  { name: '総称のインターフェース：受け手の型（Box<Integer>）を、メソッドを書いたインターフェースとして見ない（get() の T が Integer にならない。ADR-025）', file: 'src/engine/check.js',
+    from: '    const asOwner = recv && recvCls && m.cls && recvCls !== m.cls ? superView(recvCls, m.cls, recv) : recv;', to: '    const asOwner = recv;', test: 'tests/adr-examples.test.js' },
+  { name: '総称のインターフェース：ラムダ式の値で default メソッドを呼ぶと、ラムダ式の本体を呼ぶ（ADR-025）', file: 'src/engine/interpreter.js',
+    from: '    const defs = iface ? findMethods(iface, name).filter(x => !x.static && x.body) : [];', to: '    const defs = [];', test: 'tests/adr-examples.test.js' },
   { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
     from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
 

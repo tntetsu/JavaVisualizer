@@ -45,3 +45,31 @@ export const showArgs = (args) => `<${args.join(', ')}>`;
 
 /** 画面に見せる型（型引数の , のあとに空白。Pair<String, Integer>） */
 export const showType = (t) => (typeof t === 'string' ? t.replace(/,(?! )/g, ', ') : t);
+
+/**
+ * 型 t（クラス cls の値の型。Holder<String>・IntBox）を、上のクラス・インターフェース name として見たときの型引数
+ * （class IntBox implements Box<Integer> なら Box として ['Integer']。Holder<T> implements Box<T> の Holder<String> なら ['String']）。
+ * 途中の総称のクラス・インターフェースの型引数も置き換えてたどる。型引数を書かずに継いだ（raw）なら []。name の下でなければ null（ADR-021・ADR-025）
+ */
+export function superTypeArgs(cls, name, t) {
+  if (cls.name === name) return typeArgs(t);
+  const map = cls.typeParams?.length ? classTypeMap(cls.typeParams, t) : null;
+  const sub = (x) => (map ? substType(x, map) : x);
+  const decls = [...(cls.node?.superClass ? [cls.node.superClass.name] : []), ...(cls.node?.interfaces ?? [])];
+  const d = decls.find(x => baseType(x) === name);
+  if (d) return typeArgs(sub(d));
+  for (const k of [cls.superClass, ...(cls.interfaces ?? [])]) {
+    if (!k || k.builtin) continue;
+    const dk = decls.find(x => baseType(x) === k.name);
+    const r = superTypeArgs(k, name, dk ? sub(dk) : k.name);
+    if (r) return r;
+  }
+  return null;
+}
+
+/** 型 t（クラス cls の値）を、上のクラス target として見た型（IntBox → Box<Integer>）。型引数が分からなければ target の名前だけ（ADR-025） */
+export function superView(cls, target, t) {
+  if (!target.typeParams?.length) return target.name;
+  const args = superTypeArgs(cls, target.name, t ?? cls.name);
+  return args?.length === target.typeParams.length ? `${target.name}<${args.join(',')}>` : target.name;
+}

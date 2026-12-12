@@ -15,7 +15,7 @@
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
-import { substType, classTypeMap, erasureOf, selfType } from './generics.js';
+import { substType, classTypeMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(ja, loc, javac);
 
@@ -129,7 +129,11 @@ function fiDescriptor(t, classes) {
   if (!cls || cls.kind !== 'interface') return null;
   const abs = lookupOrder(cls).flatMap(k => [...k.methods.values()].flat()).filter(m => !m.body && !m.static);
   if (abs.length !== 1) return null;
-  return { name: abs[0].name, params: abs[0].paramTypes, ret: abs[0].returnType };
+  // 総称のインターフェース（Transformer<String, Integer>）は、型引数で置き換える（ADR-025）
+  const k = abs[0].cls;
+  const map = k?.typeParams?.length ? classTypeMap(k.typeParams, k === cls ? t : superView(cls, k, t)) : null;
+  const sub = (x) => (map && x ? substType(x, map) : x);
+  return { name: abs[0].name, params: abs[0].paramTypes.map(sub), ret: sub(abs[0].returnType) };
 }
 
 /** ストリーム・Optional の型（ADR-011） */
@@ -193,18 +197,8 @@ function assignable(from, to, classes, node) {
  * なら ['Integer']）。総称クラスは t の型引数で置き換える。書いていなければ null（ADR-021）
  */
 function declaredSuperArgs(cls, name, t) {
-  const map = cls.typeParams?.length ? classTypeMap(cls.typeParams, t) : null;
-  for (let k = cls; k && !k.builtin; k = k.superClass) {
-    const ds = [...(k.node?.interfaces ?? []), ...(k.node?.superClass ? [k.node.superClass.name] : [])];
-    const d = ds.find(x => baseType(x) === name);
-    if (d) {
-      const args = typeArgs(d);
-      return k === cls && map ? args.map(a => substType(a, map)) : args;
-    }
-    // インターフェースの extends（interface Shape extends Iterable<Integer>）
-    for (const i of k.interfaces ?? []) if (!i.builtin && isSubtypeName(i, name)) return declaredSuperArgs(i, name, i.name);
-  }
-  return null;
+  const r = superTypeArgs(cls, name, t);
+  return r && r.length ? r : null;
 }
 
 /** 型 t の値を拡張 for で回したときの要素の型（自作の Iterable・Iterable<T>）。回せなければ undefined（ADR-021） */
@@ -664,7 +658,9 @@ function markType(n, key, t) {
 }
 
 /** javac のメッセージの、クラスの種類の書き方（constructor P in record P） */
-const classWord = (cls) => (cls?.record ? 'record' : 'class');
+const classWord = (cls) => (cls?.record ? 'record' : cls?.kind === 'interface' ? 'interface' : 'class');
+/** javac の文面の、メソッドを書いたクラスの書き方（class Box<T>・interface Transformer<A,B>。ADR-025） */
+const ownerOf = (cls) => `${classWord(cls)} ${selfType(cls.name, cls.typeParams)}`;
 
 /** 呼び出しの式に、選んだメソッドの引数の型の並び（シグネチャ）を印として付ける。評価器はこれで同じメソッドを呼ぶ */
 function markSignature(n, m) {
@@ -706,8 +702,16 @@ export function check(ast, classes) {
    */
   function checkOverrides(cls) {
     if (cls.abstract || cls.kind === 'interface') return;
-    const concrete = (name, params) => lookupOrder(cls).some(k => (k.methods.get(name) ?? []).some(m => m.body && !m.static
-      && (params === null ? m.paramTypes.length === 1 : m.paramTypes.join(',') === params)));
+    // 書いてあるメソッド（params・ret は、書いたクラスの型を cls から見て置き換えたもの）。戻り値の型が合わなければ実装にならない（ADR-025）
+    const self = selfType(cls.name, cls.typeParams);
+    const viewMap = (k) => (k.typeParams?.length ? classTypeMap(k.typeParams, superView(cls, k, self)) : null);
+    const concrete = (name, params, ret = null) => lookupOrder(cls).some(k => (k.methods.get(name) ?? []).some(m => {
+      if (!m.body || m.static) return false;
+      const map = viewMap(k);
+      const ps = m.paramTypes.map(p => substType(p, map));
+      if (params === null ? ps.length !== 1 : ps.join(',') !== params) return false;
+      return !ret || !m.returnType || ret === 'void' || assignable(substType(m.returnType, map), ret, classes);
+    }));
     for (const k of lookupOrder(cls)) {
       if (k.builtin && k.name === 'Comparable' && !concrete('compareTo', null)) {
         throw err(`クラス ${cls.name} は Comparable を実装すると書いていますが、compareTo メソッドがありません`, cls.node.loc,
@@ -722,10 +726,12 @@ export function check(ast, classes) {
         throw err(`クラス ${cls.name} は ${k.name} を実装すると書いていますが、${builtinAbs[0]} メソッドがありません`, cls.node.loc,
           `${cls.name} is not abstract and does not override abstract method ${builtinAbs[0]}(${builtinAbs[1] ? `${T},${T}` : ''}) in ${k.name}`);
       }
+      const kmap = k.builtin ? null : viewMap(k);
       for (const m of [...k.methods.values()].flat()) {
-        if (m.body || m.static || concrete(m.name, m.paramTypes.join(','))) continue;
-        throw err(`クラス ${cls.name} は、${k.kind === 'interface' ? 'インターフェース' : 'クラス'} ${k.name} の抽象メソッド ${m.name}(${m.paramTypes.join(', ')}) を実装していません（abstract のクラスにするか、メソッドを書きます）`,
-          cls.node.loc, `${cls.name} is not abstract and does not override abstract method ${m.name}(${m.paramTypes.join(',')}) in ${k.name}`);
+        if (m.body || m.static || concrete(m.name, m.paramTypes.map(p => substType(p, kmap)).join(','), m.returnType ? substType(m.returnType, kmap) : null)) continue;
+        const ps = m.paramTypes.map(p => substType(p, kmap));
+        throw err(`クラス ${cls.name} は、${k.kind === 'interface' ? 'インターフェース' : 'クラス'} ${k.name} の抽象メソッド ${m.name}(${ps.join(', ')}) を実装していません（abstract のクラスにするか、メソッドを書きます）`,
+          cls.node.loc, `${cls.name} is not abstract and does not override abstract method ${m.name}(${ps.join(',')}) in ${k.name}`);
       }
     }
   }
@@ -765,6 +771,9 @@ export function check(ast, classes) {
       unify(pe, ae, vars, found);
       return;
     }
+    // 自作のクラスの値（Len）は、照らし合わせる型（Transformer<A, B>）として見る（Transformer<String, Integer>。ADR-025）
+    const acls = classes.get(baseType(a)), pcls = classes.get(baseType(p));
+    if (acls && pcls && acls !== pcls) a = superView(acls, pcls, a);
     const pa = typeArgs(p), aa = typeArgs(a);
     if (pa.length && pa.length === aa.length) pa.forEach((x, i) => unify(x, aa[i], vars, found));
   }
@@ -792,12 +801,15 @@ export function check(ast, classes) {
   function instMethod(m, recv, n, argTypes, owner) {
     const mtps = m.typeParams ?? [];
     const own = new Set(mtps.map(tp => tp.name));
-    const cmap0 = !m.static && m.cls?.typeParams?.length ? classTypeMap(m.cls.typeParams, recv ?? selfType(m.cls.name, m.cls.typeParams)) : null;
+    // 受け手の型を、メソッドを書いたクラスとして見る（IntBox の get() は Box<Integer> の get()。ADR-025）
+    const recvCls = recv ? classes.get(baseType(recv)) : null;
+    const asOwner = recv && recvCls && m.cls && recvCls !== m.cls ? superView(recvCls, m.cls, recv) : recv;
+    const cmap0 = !m.static && m.cls?.typeParams?.length ? classTypeMap(m.cls.typeParams, asOwner ?? selfType(m.cls.name, m.cls.typeParams)) : null;
     const cmap = cmap0 && Object.fromEntries(Object.entries(cmap0).filter(([k]) => !own.has(k)));
     const ps0 = m.paramTypes.map(p => substType(p, cmap));
     const ret0 = m.returnType ? substType(m.returnType, cmap) : m.returnType;
     if (!mtps.length) return { m, paramTypes: ps0, returnType: ret0, map: null };
-    const where = `method ${m.name} in class ${owner}`;
+    const where = `method ${m.name} in ${m.cls ? ownerOf(m.cls) : `class ${owner}`}`;
     const fail = (ja) => ({ m, paramTypes: ps0, returnType: null, map: null, error: () => err(ja, n.loc, `${where} cannot be applied to given types;`) });
     const map = {};
     const unresolved = new Set();   // 引数から決まらなかった型パラメータ（ラムダ式の本体の型で決めうる）
@@ -913,11 +925,6 @@ export function check(ast, classes) {
     for (const t of cls.node?.interfaces ?? []) {
       const b = baseType(t);
       if ((JAVA_IO.has(b) || JAVA_UTIL.has(b)) && !classes.has(b)) needImport(b, cls.node.loc);
-    }
-    // 総称クラスを継承する（class IntBox extends Box<Integer>）のは、まだ対応しない（ADR-015）
-    const sup = cls.superClass;
-    if (sup && !sup.builtin && sup.typeParams?.length) {
-      throw err(`ジェネリクスのクラス（${sup.name}）の継承 はまだ対応していません`, cls.node.superClass.loc, 'inheriting from a generic class is not supported yet');
     }
     const fieldCtx = { cls, isStatic: false, method: null };
     for (const f of cls.fields) {
@@ -1844,7 +1851,7 @@ export function check(ast, classes) {
         if (im) throw im.error();
         const m = insts[0];
         throw err(`メソッド ${name} に渡す引数の数か型が合いません（${name}(${m.paramTypes.join(', ')}) に ${argTypes.length} 個の引数（${argTypes.map(t => t ?? '?').join(', ')}）を渡しています）`,
-          n.loc, `method ${name} in class ${owner} cannot be applied to given types;`);
+          n.loc, `method ${name} in ${m.m.cls ? ownerOf(m.m.cls) : `class ${owner}`} cannot be applied to given types;`);
       }
       if (fromStatic && ok.every(im => !im.m.static)) {
         throw err(`static メソッドの中から、インスタンスのメソッド ${name} は呼べません`, n.loc,

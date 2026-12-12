@@ -80,11 +80,10 @@ for (const [body, what] of UNSUPPORTED.filter(([, w]) => w)) {
   });
 }
 
-test('総称のうち、まだ対応しない書き方は「まだ対応していません」と止める（ADR-015 の決定 2）', async () => {
+test('総称のうち、まだ対応しない書き方は「まだ対応していません」と止める（ADR-015 の決定 2。総称のインターフェース・継承は ADR-025 で足した）', async () => {
   const { JavaDebugger } = await import('../src/engine/java-debugger.js');
   const cls = (decl) => `public class Main {\n    ${decl}\n    public static void main(String[] args) { }\n}\n`;
   for (const [src, what] of [
-    [cls('interface Stack<T> { void push(T x); }'), 'ジェネリクスのインターフェース'],
     [cls('static class Box { <U> Box(U x) { } }'), 'ジェネリクスのコンストラクタ'],
     [cls('static <T extends Comparable<T> & Runnable> void f(T x) { }'), '型パラメータの複数の境界（&）'],
     [wrap('        Object o = new <String>Object();'), '型引数つきの new（new <T>…）'],
@@ -92,12 +91,10 @@ test('総称のうち、まだ対応しない書き方は「まだ対応して�
     const e = syntaxError(src);
     assert.ok(e?.message.includes(`${what} はまだ対応していません`), `${what}：${e?.message}`);
   }
-  // 総称クラスの継承は、静的な検査で止める（クラスの表ができてから分かる）
-  let e = null;
-  try { new JavaDebugger(cls('static class Box<T> { T v; }\n    static class IntBox extends Box<Integer> { }')); } catch (x) { e = x; }
-  assert.match(e?.message ?? '', /ジェネリクスのクラス（Box）の継承 はまだ対応していません/);
-  // 総称クラス・総称メソッドそのものは読める
+  // 総称クラス・総称メソッド・総称のインターフェース・総称クラスの継承は読める（ADR-015・ADR-025）
   assert.equal(syntaxError(cls('static class Pair<K, V> { K k; V v; }\n    static <T extends Comparable<T>> T max(T a, T b) { return a; }')), null);
+  assert.equal(syntaxError(cls('interface Stack<T> { void push(T x); }')), null);
+  new JavaDebugger(cls('static class Box<T> { T v; }\n    static class IntBox extends Box<Integer> { }'));
 });
 
 test('record は読める（ADR-020）。ジェネリクスの record は「まだ対応していません」（interface・enum は Phase 5 で対応した。ADR-008）', () => {

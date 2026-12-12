@@ -26,7 +26,7 @@ import {
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
 } from './objects.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom } from './builtins.js';
-import { substType, erasureMap, classTypeMap, showArgs, showType } from './generics.js';
+import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
   callListMethod, listString, createCollectionBuiltins, makeStringBuilder, isStringBuilder, callStringBuilderMethod, callWrapperMethod,
 } from './collections.js';
@@ -941,11 +941,13 @@ function* callLambda(fn, args, rt, depth, callDepth, loc) {
  * 総称でなければ null
  */
 function genericFrame(m, target, call) {
-  const cmap = !m.static && m.cls.typeParams?.length ? classTypeMap(m.cls.typeParams, target?.jtype ?? m.cls.name) : null;
+  // 受け手のオブジェクトの型を、メソッドを書いたクラスとして見る（IntBox の get() は Box<Integer>。ADR-025）
+  const own = target?.cls && target.cls !== m.cls && !m.static ? superView(target.cls, m.cls, target.jtype ?? target.cls.name) : target?.jtype;
+  const cmap = !m.static && m.cls.typeParams?.length ? classTypeMap(m.cls.typeParams, own ?? m.cls.name) : null;
   const mmap = m.typeParams?.length ? call?.typeArgMap ?? null : null;
   if (!cmap && !mmap) return null;
   let name = m.name;
-  if (m.kind === 'constructor') name = showType(target?.jtype ?? m.name);
+  if (m.kind === 'constructor') name = showType(own ?? m.name);
   else if (mmap) name = `${showArgs(m.typeParams.map(tp => mmap[tp.name]))}${m.name}`;
   return { name, map: { ...cmap, ...mmap } };
 }
@@ -1789,6 +1791,8 @@ function* evalCall(node, env, rt, d, callDepth) {
     let m = chooseMethod(cands, args, node.loc, callee.name, node.signature);
     if (!m.static) {
       if (!ctx.thisObj) throw compileError(`static メソッドの中から、インスタンスのメソッド ${m.name} は呼べません`, node.loc, `non-static method ${m.name}(${m.paramTypes.join(',')}) cannot be referenced from a static context`);
+      // this がラムダ式（default メソッドの中で、抽象メソッドを呼ぶ）なら、ラムダ式の本体を呼ぶ（ADR-025）
+      if (isLambda(ctx.thisObj) && !m.body) return yield callFunctional(ctx.thisObj, args, rt, d, callDepth, node.loc, m.name);
       m = dispatch(ctx.thisObj, m);
     }
     return yield callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc, callInfo(node, env));
@@ -1913,6 +1917,14 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   // ラムダ式の値：抽象メソッド（apply・test・compare・自作のインターフェースのメソッドなど）は本体を呼ぶ。
   // reversed・negate などは新しい値を作る（ADR-010）
   if (isLambda(obj)) {
+    // 自作のインターフェースの default メソッド（Box<String> b = () -> "x"; b.isEmpty()）は、
+    // ラムダ式を this にしてインターフェースのメソッドの本体を呼ぶ（ADR-025）
+    const iface = node.recvType && rt.classes.get(baseType(node.recvType));
+    const defs = iface ? findMethods(iface, name).filter(x => !x.static && x.body) : [];
+    if (defs.length) {
+      const m = chooseMethod(defs, args, node.loc, name, node.signature);
+      return yield callMethod(m, obj, args, rt, d, callDepth, node.loc, callInfo(node, env));
+    }
     try {
       const r = functionalDefault(obj, name, args, rt.bctx);
       if (r !== undefined) return r;

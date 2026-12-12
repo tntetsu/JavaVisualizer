@@ -13,7 +13,7 @@ import { JavaError, JavaCompileError } from './values.js';
 import { toJavaException, throwableString, throwableMessage } from './objects.js';
 import { resetRandom } from './builtins.js';
 import { registerEnglish } from './messages-en.js';
-import { DeadlockError } from './threads.js';
+import { DeadlockError, PoolNotShutdownError } from './threads.js';
 
 /**
  * Java のノード型の役割（共通コアの NodeCategories）。ADR-003
@@ -84,6 +84,12 @@ export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = 
       const en = e.waiting.map(t => `${t.name} waits for ${t.why?.en ?? 'something'}`).join('; ');
       err = new Error(`どのスレッドも進めません（デッドロック）。${ja}を待っています`);
       registerEnglish(err.message, `deadlock: no thread can proceed (${en})`);
+    }
+    if (e instanceof PoolNotShutdownError) {
+      // 本物は、プールのスレッドが仕事を待ち続けて終わらない（ADR-023 追記・★8 案 a）
+      const names = e.pools.map(p => `pool-${p.num}`).join('・');
+      err = new Error(`プール ${names} の shutdown() を呼んでいないので、本物のプログラムはここで終わらず、プールのスレッドが仕事を待ち続けます（使い終わったら shutdown() を呼びます）`);
+      registerEnglish(err.message, `the program does not terminate: ${e.pools.map(p => `pool-${p.num}`).join(', ')} was not shut down`);
     }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       err = new JavaError('StackOverflowError', null, recorder.trace[recorder.trace.length - 1]?.loc);

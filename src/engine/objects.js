@@ -174,6 +174,36 @@ export const ThreadClass = new JClass('Thread', ObjectClass, { builtin: true, pk
 ThreadClass.interfaces = [Runnable];
 /** java.util.concurrent.atomic.AtomicInteger（ADR-023）。値はフィールド value に持つ（メソッドは評価器が受け持つ） */
 export const AtomicIntegerClass = new JClass('AtomicInteger', ObjectClass, { builtin: true, pkg: 'java.util.concurrent.atomic' });
+/** java.util.concurrent・java.util.concurrent.locks（ADR-023 段階 2）。中身は評価器（threads.js）が受け持ち、画面のための値をフィールドに持つ */
+const conc = (name, pkg = 'java.util.concurrent') => new JClass(name, ObjectClass, { builtin: true, pkg });
+/** Lock（ReentrantLock が実装するインターフェース。Lock lock = new ReentrantLock(); と書ける） */
+export const LockIface = new JClass('Lock', null, { builtin: true, pkg: 'java.util.concurrent.locks' });
+LockIface.kind = 'interface';
+LockIface.abstract = true;
+/** Callable<V>（submit に渡す、値を返す処理） */
+export const CallableIface = new JClass('Callable', null, { builtin: true, pkg: 'java.util.concurrent' });
+CallableIface.kind = 'interface';
+CallableIface.abstract = true;
+/** Executors.newFixedThreadPool などが返すプール（本物は ThreadPoolExecutor。フィールド：poolSize・queuedTasks・completedTasks・state） */
+export const ExecutorServiceClass = conc('ExecutorService');
+/** submit が返す Future（本物は FutureTask。フィールド：state・result） */
+export const FutureClass = conc('Future');
+/** CountDownLatch（フィールド：count） */
+export const CountDownLatchClass = conc('CountDownLatch');
+/** ReentrantLock（フィールド：owner。持っているスレッドの名前か null） */
+export const ReentrantLockClass = conc('ReentrantLock', 'java.util.concurrent.locks');
+ReentrantLockClass.interfaces = [LockIface];
+/** TimeUnit（enum。awaitTermination・get・await の時間の単位） */
+export const TimeUnitClass = conc('TimeUnit');
+TimeUnitClass.kind = 'enum';
+/** TimeUnit の定数 → 1 単位のミリ秒 */
+export const TIME_UNITS = { NANOSECONDS: 1e-6, MICROSECONDS: 1e-3, MILLISECONDS: 1, SECONDS: 1000, MINUTES: 60000, HOURS: 3600000, DAYS: 86400000 };
+TimeUnitClass.constants = Object.keys(TIME_UNITS).map((name, ordinal) => {
+  const o = makeObject(TimeUnitClass);
+  Object.defineProperty(o, '__enum', { value: { name, ordinal }, enumerable: false });
+  return o;
+});
+
 /** 組み込みのインターフェース AutoCloseable・Closeable（try (資源) で使う。ADR-020） */
 const AutoCloseable = new JClass('AutoCloseable', null, { builtin: true, pkg: 'java.lang' });
 AutoCloseable.kind = 'interface';
@@ -182,6 +212,7 @@ const Closeable = new JClass('Closeable', null, { builtin: true, pkg: 'java.io' 
 Closeable.kind = 'interface';
 Closeable.abstract = true;
 Closeable.interfaces = [AutoCloseable];
+ExecutorServiceClass.interfaces = [AutoCloseable];   // close()（JDK 19 から。try (資源) で使える。ADR-023 段階 2）
 /** 組み込みのインターフェース Iterable・Iterator（自作のクラスが implements して拡張 for で回す。ADR-021） */
 const Iterable = new JClass('Iterable', null, { builtin: true, pkg: 'java.lang' });
 Iterable.kind = 'interface';
@@ -211,6 +242,12 @@ export const BUILTIN_CLASSES = new Map([
   AtomicIntegerClass,
   lang('IllegalThreadStateException', IllegalArgumentException),   // 2 回目の start()（ADR-023）
   lang('InterruptedException', Exception),   // Thread.sleep・join が投げうる検査例外（ADR-023。interrupt は扱わないので、実際には投げない）
+  // 段階 2（ADR-023 追記）
+  CallableIface, LockIface, ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass,
+  lang('IllegalMonitorStateException', RuntimeException),   // 鍵を持たずに wait・notify・unlock
+  new JClass('ExecutionException', Exception, { builtin: true, pkg: 'java.util.concurrent' }),   // Future.get：仕事の中の例外を包む
+  new JClass('TimeoutException', Exception, { builtin: true, pkg: 'java.util.concurrent' }),   // Future.get(時間) の時間切れ
+  new JClass('RejectedExecutionException', RuntimeException, { builtin: true, pkg: 'java.util.concurrent' }),   // shutdown の後の submit
   AutoCloseable,
   Closeable,
   Iterable,

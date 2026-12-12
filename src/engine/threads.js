@@ -13,6 +13,10 @@
  *
  * 組み込みのメソッドが呼ぶラムダ式（forEach・ストリームなど）は入れ子の駆動役で動くので、その中では止まれない（★5 案 a）。
  * 止まる必要が出たら、まだ対応していない形のエラーにする（相手がもう終わっている join・空いている鍵なら、止まらないので動く）。
+ *
+ * 段階 2（ADR-023 追記）：wait／notify／notifyAll（鍵を手放して待つ。起こす順は待ち始めた順。★9 案 a）、ReentrantLock、CountDownLatch、
+ * Future、スレッドのプール（ExecutorService。仕事の列は先入れ先出し、スレッドは上限まで仕事ごとに作る。本物の ThreadPoolExecutor と同じ）。
+ * shutdown() を忘れて、プールのスレッドが仕事を待つだけになったら、エラーで止める（本物は終わらない。★8 案 a）。
  */
 import { Trampoline, PAUSE } from 'js-interpreter/core';
 import { JavaError, JavaCompileError } from './values.js';
@@ -27,6 +31,14 @@ export class DeadlockError extends Error {
   constructor(waiting) {
     super('deadlock');
     this.waiting = waiting;
+  }
+}
+
+/** shutdown() を呼んでいないプールのスレッドだけが、仕事を待っている（本物は終わらない。★8 案 a）。pools はそのプール */
+export class PoolNotShutdownError extends Error {
+  constructor(pools) {
+    super('pool not shut down');
+    this.pools = pools;
   }
 }
 
@@ -55,6 +67,8 @@ export class Threads {
     this.locks = new Map();
     /** データ競合の候補（★2 案 a。GoVisualizer の race.js を写したもの） */
     this.race = new RaceDetector((r) => rt.recorder.noteRace?.(r));
+    /** プール（ExecutorService）の次の番号（pool-1・pool-2…。本物の Executors.defaultThreadFactory と同じく、作った順） */
+    this.nextPool = 1;
   }
 
   /** 新しいスレッドの情報（new Thread(…) で作る。まだ動かさない） */
@@ -72,18 +86,26 @@ export class Threads {
     for (;;) {
       const th = this.cur;
       let out;
+      let abrupt = false;
       try {
         out = th.t.run(onSignal);
       } catch (e) {
         if (th === main || !this.hooks.uncaught(th, e)) throw e;
         out = { done: true };
+        abrupt = true;
       }
-      if (out.done) this.#finish(th);
+      if (out.done) {
+        this.#finish(th);
+        if (th.pool) this.#workerExit(th, abrupt);
+      }
       let next = this.queue.shift();
       while (!next && this.#advance()) next = this.queue.shift();
       if (!next) {
         if (this.list.every(x => x.state === 'done')) return;
-        throw new DeadlockError(this.list.filter(x => x.state === 'waiting'));
+        const waiting = this.list.filter(x => x.state === 'waiting');
+        // 待っているのが、shutdown() していないプールの、仕事のないスレッドだけ（★8 案 a）
+        if (waiting.every(x => x.idleIn)) throw new PoolNotShutdownError([...new Set(waiting.map(x => x.idleIn))]);
+        throw new DeadlockError(waiting);
       }
       this.#switchTo(next, th);
     }
@@ -250,5 +272,279 @@ export class Threads {
   /** 読み書き（データ競合の候補。static フィールドとオブジェクトのフィールド） */
   access(holder, key, write, loc, name) {
     if (this.race.on) this.race.access(this.cur, holder, key, write, loc, name);
+  }
+
+  // ── 段階 2（ADR-023 追記）：wait／notify、ReentrantLock、CountDownLatch、Future、プール ─────────────────
+
+  /** obj.wait()・wait(ミリ秒)：鍵を手放して、notify されるまで（ミリ秒を渡したら、長くてもその時間まで）待ち、鍵を取り直す */
+  *wait(key, name, ms, loc) {
+    const me = this.cur;
+    const l = this.locks.get(key);
+    if (!l || l.owner !== me) throw new JavaError('IllegalMonitorStateException', 'current thread is not owner', loc);
+    if (ms !== null && ms < 0) throw new JavaError('IllegalArgumentException', 'timeout value is negative', loc);
+    const saved = l.count;
+    l.count = 1;
+    this.unlock(key);
+    (l.waitSet ??= []).push(me);
+    const timer = ms !== null && ms > 0 ? this.#addTimer(me, ms) : null;
+    yield* this.#block(`WAITING (wait on ${name})`, { ja: `${name} の notify`, en: `notify on ${name}` }, loc, () => {
+      l.waitSet = l.waitSet.filter(x => x !== me);
+      l.waiters = l.waiters.filter(x => x !== me);
+      if (timer) this.timers = this.timers.filter(x => x !== timer);
+    });
+    // notify されたら、鍵を手放したスレッドから渡されている。時間切れなら、鍵を取り直す
+    if (l.owner !== me) yield* this.#acquire(l, me, `BLOCKED (lock ${name} held by`, { ja: `${name} の鍵`, en: `the lock of ${name}` }, loc);
+    l.count = saved;
+    this.race.acquire(me, l);
+  }
+
+  /** obj.notify()・notifyAll()：待っているスレッドを（待ち始めた順に、1 つかすべて）、鍵を待つ列へ移す */
+  notify(key, name, all, loc) {
+    const l = this.locks.get(key);
+    if (!l || l.owner !== this.cur) throw new JavaError('IllegalMonitorStateException', 'current thread is not owner', loc);
+    const moved = all ? (l.waitSet ?? []).splice(0) : (l.waitSet ?? []).splice(0, 1);
+    for (const th of moved) {
+      l.waiters.push(th);
+      th.wait = `BLOCKED (lock ${name} held by ${l.owner.name})`;
+      th.why = { ja: `${name} の鍵`, en: `the lock of ${name}` };
+    }
+    if (moved.length && this.flowsOn) this.rt.recorder.updateFlow();
+  }
+
+  /** 鍵 l を取れるまで待つ（wait から戻るとき） */
+  *#acquire(l, me, waitPrefix, why, loc) {
+    if (l.owner === null) {
+      l.owner = me;
+      l.count = 1;
+      return;
+    }
+    l.waiters.push(me);
+    yield* this.#block(`${waitPrefix} ${l.owner.name})`, why, loc, () => { l.waiters = l.waiters.filter(x => x !== me); });
+  }
+
+  /** ReentrantLock の lock()：synchronized の鍵と同じ（入り直せる）。待ちは本物の getState() と同じく WAITING */
+  *rlock(key, name, loc) {
+    const me = this.cur;
+    let l = this.locks.get(key);
+    if (!l) this.locks.set(key, l = { owner: null, count: 0, waiters: [], name });
+    if (l.owner === null || l.owner === me) {
+      l.owner = me;
+      l.count += 1;
+    } else {
+      l.waiters.push(me);
+      yield* this.#block(`WAITING (lock ${name} held by ${l.owner.name})`, { ja: `${name} の鍵`, en: `the lock of ${name}` }, loc, () => { l.waiters = l.waiters.filter(x => x !== me); });
+    }
+    this.race.acquire(me, l);
+  }
+
+  /** ReentrantLock の tryLock()：取れれば true（待たない） */
+  tryLock(key, name) {
+    const me = this.cur;
+    let l = this.locks.get(key);
+    if (!l) this.locks.set(key, l = { owner: null, count: 0, waiters: [], name });
+    if (l.owner !== null && l.owner !== me) return false;
+    l.owner = me;
+    l.count += 1;
+    this.race.acquire(me, l);
+    return true;
+  }
+
+  /** ReentrantLock の unlock()：持っていなければ IllegalMonitorStateException（メッセージなし。本物と同じ） */
+  runlock(key, loc) {
+    const l = this.locks.get(key);
+    if (!l || l.owner !== this.cur) throw new JavaError('IllegalMonitorStateException', null, loc);
+    this.unlock(key);
+  }
+
+  /** 鍵を持っているスレッド（なければ null） */
+  lockOwner(key) {
+    return this.locks.get(key)?.owner ?? null;
+  }
+
+  /** CountDownLatch の情報（new CountDownLatch(数)） */
+  newLatch(count) {
+    return { count, waiters: [] };
+  }
+
+  /** latch.countDown()：数を 1 減らし、0 になったら待っているスレッドをみな（待ち始めた順に）動ける列に入れる */
+  countDown(latch) {
+    this.race.release(this.cur, latch);
+    if (latch.count === 0) return;
+    latch.count -= 1;
+    if (latch.count === 0) {
+      for (const th of latch.waiters.splice(0)) this.#wake(th);
+    } else {
+      for (const th of latch.waiters) th.wait = `WAITING (latch, count = ${latch.count})`;
+      if (latch.waiters.length && this.flowsOn) this.rt.recorder.updateFlow();
+    }
+  }
+
+  /** latch.await()・await(時間)：数が 0 になるまで待つ。時間を渡したら、0 になったかを返す */
+  *await(latch, ms, loc) {
+    const me = this.cur;
+    if (latch.count > 0 && !(ms !== null && ms <= 0)) {
+      latch.waiters.push(me);
+      const timer = ms !== null ? this.#addTimer(me, ms) : null;
+      yield* this.#block(`WAITING (latch, count = ${latch.count})`, { ja: 'CountDownLatch が 0 になること', en: 'a CountDownLatch to reach zero' }, loc, () => {
+        latch.waiters = latch.waiters.filter(x => x !== me);
+        if (timer) this.timers = this.timers.filter(x => x !== timer);
+      });
+    }
+    if (latch.count === 0) this.race.acquire(me, latch);
+    return latch.count === 0;
+  }
+
+  /** プール（Executors.newFixedThreadPool(上限)・newSingleThreadExecutor()）の情報 */
+  newPool(max) {
+    return { num: this.nextPool++, max, workers: [], tasks: [], idle: [], shutdown: false, terminated: false,
+      completed: 0, nextThread: 1, termWaiters: [], allWorkers: [] };
+  }
+
+  /**
+   * 仕事を渡す（submit・execute）。job = { run: () => ジェネレーター, future（execute は null） }。
+   * スレッドの数が上限より少なければ、新しいスレッドを作ってその仕事を最初に渡す（空いているスレッドがあっても作る。本物と同じ）。
+   * 上限なら仕事の列の後ろに入れ、仕事を待っているスレッドがあれば、待ち始めた順に 1 つ起こす
+   */
+  submit(pool, job, loc) {
+    if (pool.shutdown) return false;
+    this.race.release(this.cur, job);
+    if (pool.workers.length < pool.max) {
+      this.#addWorker(pool, job, loc);
+    } else {
+      pool.tasks.push(job);
+      const w = pool.idle.shift();
+      if (w) this.#wake(w);
+    }
+    return true;
+  }
+
+  #addWorker(pool, first, loc) {
+    const th = this.create(null, { name: `pool-${pool.num}-thread-${pool.nextThread++}`, body: (t) => this.#workerLoop(pool, t, first) });
+    th.pool = pool;
+    pool.workers.push(th);
+    pool.allWorkers.push(th);
+    this.start(th, loc);
+    this.hooks.poolChanged?.(pool);
+    return th;
+  }
+
+  /** プールのスレッドの本体：仕事を受け取って動かし、列が空なら待つ。shutdown の後で列が空になったら終わる */
+  *#workerLoop(pool, th, first) {
+    let job = first;
+    for (;;) {
+      if (!job) {
+        if (pool.tasks.length) {
+          job = pool.tasks.shift();
+          this.hooks.poolChanged?.(pool);
+        }
+        else if (pool.shutdown) return;
+        else {
+          pool.idle.push(th);
+          th.idleIn = pool;
+          yield* this.#block(`WAITING (task queue of pool-${pool.num})`, { ja: `pool-${pool.num} の仕事`, en: `a task of pool-${pool.num}` }, null,
+            () => { pool.idle = pool.idle.filter(x => x !== th); });
+          th.idleIn = null;
+          continue;
+        }
+      }
+      this.race.acquire(th, job);
+      th.job = job;
+      const f = job.future;
+      if (f) {
+        f.runner = th;
+        f.state = 'running';
+        for (const w of f.waiters) w.wait = `WAITING (Future of ${th.name})`;
+      }
+      try {
+        const v = yield job.run();
+        if (f) this.#settle(f, 'done', v, null);
+      } catch (e) {
+        if (!f || !this.hooks.catchable(e)) throw e;
+        this.#settle(f, 'failed', null, e);
+      } finally {
+        th.job = null;
+        pool.completed += 1;
+        this.hooks.poolChanged?.(pool);
+      }
+      job = null;
+    }
+  }
+
+  /** Future を決める（終わり・例外）。待っているスレッドを、待ち始めた順に起こす */
+  #settle(f, state, value, exc) {
+    f.state = state;
+    f.value = value;
+    f.exc = exc;
+    this.race.release(this.cur, f);
+    this.hooks.settled?.(f);
+    for (const th of f.waiters.splice(0)) this.#wake(th);
+  }
+
+  /** プールのスレッドが終わった。例外で終わったら、本物と同じく代わりのスレッドを作る。みな終わって shutdown 済みなら、プールの終わり */
+  #workerExit(th, abrupt) {
+    const pool = th.pool;
+    pool.workers = pool.workers.filter(x => x !== th);
+    if (abrupt && !pool.terminated) this.#addWorker(pool, null, th.createdAt);
+    this.hooks.poolChanged?.(pool);
+    this.#checkTerminated(pool);
+  }
+
+  #checkTerminated(pool) {
+    if (pool.shutdown && !pool.terminated && pool.workers.length === 0) {
+      pool.terminated = true;
+      this.hooks.poolChanged?.(pool);
+      for (const th of pool.termWaiters.splice(0)) this.#wake(th);
+      if (this.flowsOn) this.rt.recorder.updateFlow();
+    }
+  }
+
+  /** executor.shutdown()：新しい仕事を受け付けず、仕事を待っているスレッドを起こして終わらせる */
+  shutdown(pool) {
+    if (pool.shutdown) return;
+    pool.shutdown = true;
+    for (const w of pool.idle.splice(0)) this.#wake(w);
+    this.#checkTerminated(pool);
+  }
+
+  /** executor.awaitTermination(時間)・close()（ms は null）：プールのスレッドがみな終わるまで待つ。終わったかを返す */
+  *awaitTermination(pool, ms, loc) {
+    const me = this.cur;
+    if (!pool.terminated && !(ms !== null && ms <= 0)) {
+      pool.termWaiters.push(me);
+      const timer = ms !== null ? this.#addTimer(me, ms) : null;
+      yield* this.#block(`WAITING (termination of pool-${pool.num})`, { ja: `pool-${pool.num} の終わり`, en: `the termination of pool-${pool.num}` }, loc, () => {
+        pool.termWaiters = pool.termWaiters.filter(x => x !== me);
+        if (timer) this.timers = this.timers.filter(x => x !== timer);
+      });
+    }
+    if (pool.terminated) for (const w of pool.allWorkers) this.race.acquire(me, w);
+    return pool.terminated;
+  }
+
+  /** Future の情報（submit が作る） */
+  newFuture() {
+    return { state: 'new', value: null, exc: null, waiters: [], runner: null };
+  }
+
+  /** future.get()・get(時間)：終わるまで待つ。時間切れなら timedOut: true */
+  *futureGet(f, ms, loc) {
+    const me = this.cur;
+    if (f.state !== 'done' && f.state !== 'failed' && !(ms !== null && ms <= 0)) {
+      f.waiters.push(me);
+      const timer = ms !== null ? this.#addTimer(me, ms) : null;
+      const who = f.runner ? `Future of ${f.runner.name}` : 'Future';
+      yield* this.#block(`WAITING (${who})`, { ja: 'Future の結果', en: 'the result of a Future' }, loc, () => {
+        f.waiters = f.waiters.filter(x => x !== me);
+        if (timer) this.timers = this.timers.filter(x => x !== timer);
+      });
+    }
+    if (f.state !== 'done' && f.state !== 'failed') return { timedOut: true };
+    this.race.acquire(me, f);
+    return { timedOut: false };
+  }
+
+  /** ConcurrentHashMap などの操作：同期として扱う（置いて、受け取る） */
+  synced(o) {
+    this.atomic(o);
   }
 }

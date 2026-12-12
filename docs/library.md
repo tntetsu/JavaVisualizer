@@ -285,7 +285,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |
-| スレッドのプール（段階 2） | `java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(2);` | CompileError（cannot find symbol） |
+| セマフォ | `java.util.concurrent.Semaphore s = new java.util.concurrent.Semaphore(1);` | CompileError（cannot find symbol） |
 | 正規表現 | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError（cannot find symbol） |
 
 ほかに、複数のファイル・`package` の解決・リフレクション・クラスリテラル（`String.class`）もない。使える範囲の全体は [README の「使える Java の範囲」](../README.md#使える-java-の範囲) と同じ。
@@ -294,7 +294,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 
 - 包みの型の `==`：同じ箱を 2 つの変数で指すとき（`Integer y = x; x == y`）、値が -128〜127 の外だと `false` になる（本物は `true`。[ADR-007](adr/ADR-007-collections-and-wrappers.md)）
 - `Object.toString()`・配列の表示のハッシュの数は、本物と違う（実行中の `println` の数も本物とは違う。`repr` では `?`）
-- スレッド（`Thread`・`synchronized`・`AtomicInteger`）：止まる所（`join`・`Thread.sleep`・取れない鍵・スレッドの終わり）だけで切り替えるので、いつも同じ順に動く（本物は実行ごとに順が変わりうる）。`Thread.sleep` は本当には待たない。デッドロックは、本物のように止まったままにならず、エラーで終わる（[ADR-023](adr/ADR-023-threads.md)）
+- スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`wait`／`notify` など）：止まる所（`join`・`Thread.sleep`・取れない鍵・`wait`・`Future.get`・スレッドの終わり）だけで切り替えるので、いつも同じ順に動く（本物は実行ごとに順が変わりうる）。`Thread.sleep` は本当には待たない。デッドロックと、`shutdown()` を忘れたプールは、本物のように止まったままにならず、エラーで終わる（[ADR-023](adr/ADR-023-threads.md)）
 
 ### 実行
 

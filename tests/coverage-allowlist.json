@@ -127,6 +127,20 @@
     {
       "code": "return String(o);",
       "why": "文字列にする受け皿（守りの行）。Java の値はすべて前の行のどれかに当てはまる（前は、ライブラリの値の JSON がメソッドの値を unknown として文字列にするときに届いていた。0.1.1 で method の形にした）"
+    },
+    {
+      "code": "return undefined;",
+      "why": "concurrentMethod（プール・Future・CountDownLatch・ReentrantLock）で、メソッドが表にないときの受け皿。知らないメソッドは静的な検査（EXECUTOR_METHODS などの表）が先にコンパイルエラーにする（ADR-023 段階 2）"
+    },
+    {
+      "code": "return undefined;",
+      "nth": 1,
+      "why": "concurrentMethod（プール・Future・CountDownLatch・ReentrantLock）で、メソッドが表にないときの受け皿。知らないメソッドは静的な検査（EXECUTOR_METHODS などの表）が先にコンパイルエラーにする（ADR-023 段階 2）"
+    },
+    {
+      "code": "return undefined;",
+      "nth": 2,
+      "why": "concurrentMethod（プール・Future・CountDownLatch・ReentrantLock）で、メソッドが表にないときの受け皿。知らないメソッドは静的な検査（EXECUTOR_METHODS などの表）が先にコンパイルエラーにする（ADR-023 段階 2）"
     }
   ],
   "src/engine/maps.js": [

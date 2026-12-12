@@ -130,6 +130,7 @@ const COLL_SUPER = {
   ArrayList: ['List', 'Collection'], List: ['Collection'], Collection: [],
   HashSet: ['Set', 'Collection'], LinkedHashSet: ['HashSet', 'Set', 'Collection'], TreeSet: ['Set', 'Collection'], Set: ['Collection'],
   HashMap: ['Map'], LinkedHashMap: ['HashMap', 'Map'], TreeMap: ['Map'], Map: [], Entry: [], Iterator: [],
+  ConcurrentHashMap: ['Map'],   // java.util.concurrent（ADR-023 段階 2）
   // キュー・スタック（ADR-019）
   LinkedList: ['List', 'Deque', 'Queue', 'Collection'], Stack: ['List', 'Collection'],
   ArrayDeque: ['Deque', 'Queue', 'Collection'], PriorityQueue: ['Queue', 'Collection'], Deque: ['Queue', 'Collection'], Queue: ['Collection'],
@@ -142,7 +143,7 @@ const QUEUE_TYPES = new Set(['Queue', 'Deque', 'ArrayDeque', 'PriorityQueue']);
 /** new できるキュー・スタック（ADR-019） */
 const QUEUE_CLASSES = new Set(['LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 const SET_TYPES = new Set(['HashSet', 'LinkedHashSet', 'TreeSet', 'Set', 'Collection']);
-const MAP_TYPES = new Set(['HashMap', 'LinkedHashMap', 'TreeMap', 'Map']);
+const MAP_TYPES = new Set(['HashMap', 'LinkedHashMap', 'TreeMap', 'Map', 'ConcurrentHashMap']);
 /** 拡張 for で繰り返せるコレクション（リスト・集合・values() の Collection） */
 /**
  * 関数型インターフェース（ラムダ式・メソッド参照を入れられる型。ADR-010）：型引数 → 抽象メソッドの名前・引数の型・戻り値の型。
@@ -171,9 +172,11 @@ const FUNCTIONAL = {
   DoubleBinaryOperator: () => ({ name: 'applyAsDouble', params: ['double', 'double'], ret: 'double' }),
   Runnable: () => ({ name: 'run', params: [], ret: 'void' }),
   Comparator: (a) => ({ name: 'compare', params: [a[0], a[0]], ret: 'int' }),
+  // Callable の call は Exception を投げてよい（本体の検査例外を捕まえなくてよい。ADR-023 段階 2）
+  Callable: (a) => ({ name: 'call', params: [], ret: a[0], throws: ['Exception'] }),
 };
 /** java.util.function のインターフェース（import が要る） */
-const FUNCTION_PKG = new Set(Object.keys(FUNCTIONAL).filter(k => k !== 'Runnable' && k !== 'Comparator'));
+const FUNCTION_PKG = new Set(Object.keys(FUNCTIONAL).filter(k => k !== 'Runnable' && k !== 'Comparator' && k !== 'Callable'));
 /** 関数型インターフェースの、抽象メソッドでないメソッド（Comparator の reversed など）の戻り値の型 */
 const FUNCTIONAL_DEFAULTS = {
   Comparator: { reversed: 'self', thenComparing: 'self', thenComparingInt: 'self', thenComparingDouble: 'self' },
@@ -202,7 +205,7 @@ function fiDescriptor(t0, classes) {
   const k = abs[0].cls;
   const map = k?.typeParams?.length ? classTypeMap(k.typeParams, k === cls ? t : superView(cls, k, t)) : null;
   const sub = (x) => (map && x ? substType(x, map) : x);
-  return { name: abs[0].name, params: abs[0].paramTypes.map(sub), ret: sub(abs[0].returnType) };
+  return { name: abs[0].name, params: abs[0].paramTypes.map(sub), ret: sub(abs[0].returnType), throws: abs[0].throws ?? [] };
 }
 
 /** ストリーム・Optional の型（ADR-011） */
@@ -408,6 +411,8 @@ const STATIC_RETURNS = {
   Comparator: {
     comparing: 'Comparator', comparingInt: 'Comparator', comparingDouble: 'Comparator', naturalOrder: 'Comparator', reverseOrder: 'Comparator',
   },
+  // Executors（ADR-023 段階 2）
+  Executors: { newFixedThreadPool: 'ExecutorService', newSingleThreadExecutor: 'ExecutorService' },
   Collections: {
     reverseOrder: 'Comparator',
     sort: 'void', reverse: 'void', swap: 'void', frequency: 'int', shuffle: 'void',
@@ -421,6 +426,7 @@ const STATIC_FIELDS = {
   Double: { MAX_VALUE: 'double', MIN_VALUE: 'double', POSITIVE_INFINITY: 'double', NEGATIVE_INFINITY: 'double', NaN: 'double' },
   Math: { PI: 'double', E: 'double' },
   System: { out: 'PrintStream', in: 'InputStream' },
+  TimeUnit: Object.fromEntries(['NANOSECONDS', 'MICROSECONDS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS', 'DAYS'].map(k => [k, 'TimeUnit'])),
 };
 const BUILTIN_NAMES = new Set(Object.keys({ ...STATIC_RETURNS, ...STATIC_FIELDS }));
 
@@ -451,6 +457,32 @@ const ATOMIC_METHODS = {
   addAndGet: { params: [['int']], ret: 'int' }, getAndAdd: { params: [['int']], ret: 'int' }, getAndSet: { params: [['int']], ret: 'int' },
   compareAndSet: { params: [['int', 'int']], ret: 'boolean' }, toString: { params: [[]], ret: 'String' },
 };
+/** 段階 2（ADR-023 追記）のメソッド：受け取れる引数の形・戻り値の型・投げうる検査例外（throws） */
+const EXECUTORS_STATIC = { newFixedThreadPool: { params: [['int']], ret: 'ExecutorService' }, newSingleThreadExecutor: { params: [[]], ret: 'ExecutorService' } };
+const EXECUTOR_METHODS = {
+  shutdown: { params: [[]], ret: 'void' }, isShutdown: { params: [[]], ret: 'boolean' }, isTerminated: { params: [[]], ret: 'boolean' },
+  awaitTermination: { params: [['long', 'TimeUnit']], ret: 'boolean', throws: ['InterruptedException'] }, close: { params: [[]], ret: 'void' },
+};
+const FUTURE_METHODS = {
+  get: { params: [[], ['long', 'TimeUnit']], ret: 'T', throws: ['InterruptedException', 'ExecutionException'] }, isDone: { params: [[]], ret: 'boolean' },
+};
+const LATCH_METHODS = {
+  countDown: { params: [[]], ret: 'void' }, getCount: { params: [[]], ret: 'long' },
+  await: { params: [[], ['long', 'TimeUnit']], ret: 'void', throws: ['InterruptedException'] },
+};
+const LOCK_METHODS = {
+  lock: { params: [[]], ret: 'void' }, unlock: { params: [[]], ret: 'void' }, tryLock: { params: [[]], ret: 'boolean' },
+};
+const RLOCK_METHODS = {
+  ...LOCK_METHODS, isLocked: { params: [[]], ret: 'boolean' }, isHeldByCurrentThread: { params: [[]], ret: 'boolean' }, getHoldCount: { params: [[]], ret: 'int' },
+};
+/** Object のメソッドの戻り値の型（表にないとき） */
+const OBJECT_RETURNS = { equals: 'boolean', hashCode: 'int', toString: 'String' };
+/** Object の wait・notify・notifyAll（どの参照型の値でも呼べる） */
+const MONITOR_METHODS = {
+  wait: { params: [[], ['long']], ret: 'void', throws: ['InterruptedException'] }, notify: { params: [[]], ret: 'void' }, notifyAll: { params: [[]], ret: 'void' },
+};
+
 /** Number に入るラッパー型（ADR-026） */
 const NUMBER_BOXES = new Set(['Integer', 'Long', 'Double', 'Short', 'Byte']);
 /** Number のメソッドの戻り値の型（ADR-026） */
@@ -493,6 +525,10 @@ const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', '
 const JAVA_IO = new Set(['Closeable', 'IOException']);
 /** java.util.concurrent.atomic のクラス（import が要る。ADR-023） */
 const JAVA_ATOMIC = new Set(['AtomicInteger']);
+/** java.util.concurrent・java.util.concurrent.locks のクラス（import が要る。ADR-023 段階 2） */
+const JAVA_CONCURRENT = new Set(['ExecutorService', 'Executors', 'Future', 'Callable', 'CountDownLatch', 'ConcurrentHashMap', 'TimeUnit',
+  'ExecutionException', 'TimeoutException', 'RejectedExecutionException']);
+const JAVA_LOCKS = new Set(['ReentrantLock', 'Lock']);
 
 /** java.util.stream のクラス（import が要る。ADR-011） */
 const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']);
@@ -501,9 +537,10 @@ const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']
 function importedUtil(imports) {
   const out = new Set();
   for (const line of imports ?? []) {
-    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic)\.)?|(io)\.)(\*|\w+)\s*;/);
+    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic|concurrent\.locks|concurrent)\.)?|(io)\.)(\*|\w+)\s*;/);
     if (!m) continue;
-    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC : JAVA_UTIL;
+    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC
+      : m[1] === 'concurrent.locks' ? JAVA_LOCKS : m[1] === 'concurrent' ? JAVA_CONCURRENT : JAVA_UTIL;
     if (m[3] === '*') all.forEach(n => out.add(n)); else out.add(m[3]);
   }
   return out;
@@ -1044,7 +1081,8 @@ export function check(ast, classes) {
   const imported = importedUtil(ast.imports);
   const needImport = (name, loc) => {
     const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
-      : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : null;
+      : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : JAVA_CONCURRENT.has(name) ? 'java.util.concurrent'
+      : JAVA_LOCKS.has(name) ? 'java.util.concurrent.locks' : null;
     if (pkg && !classes.has(name) && !imported.has(name)) {
       throw err(`${name} を使うには、ファイルの先頭に import ${pkg}.${name}; を書きます`, loc, 'cannot find symbol');
     }
@@ -1135,7 +1173,12 @@ export function check(ast, classes) {
     if (base === 'float') throw err('float はまだ対応していません（小数は double を使います）', loc, 'float is not supported yet');
     if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object' || base === 'Number') return;
     if (base === 'Scanner' || base === 'Random' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
-    if (JAVA_ATOMIC.has(base) && !classes.has(base)) { needImport(base, loc); return; }
+    if ((JAVA_ATOMIC.has(base) || JAVA_CONCURRENT.has(base) || JAVA_LOCKS.has(base)) && !classes.has(base)) {
+      needImport(base, loc);
+      // Future<T>・Callable<T> は型引数 1 つ（ADR-023 段階 2）
+      if ((base === 'Future' || base === 'Callable') && typeArgs(t).length > 1) throw err(`${base} の型引数は 1 個です（${typeArgs(t).length} 個書いています）`, loc, 'wrong number of type arguments; required 1');
+      return;
+    }
     if (base === 'StringBuilder') return;
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
@@ -1190,7 +1233,15 @@ export function check(ast, classes) {
   /** 検査例外 t が、catch か throws で扱われているか。扱われていなければコンパイルエラー */
   function requireHandled(t, loc, ctx) {
     if (!t || !isCheckedException(t, classes)) return;
-    if ((ctx.handled ?? []).some(h => assignable(t, h, classes))) return;
+    // 先頭の fiCount 個は、ラムダ式の関数型インターフェースのメソッドの throws（Callable の Exception）。
+    // それで許した例外は、ラムダ式に記録する（submit のラムダ式が Runnable と決まったら、エラーにする。ADR-023 段階 2）
+    const hs = ctx.handled ?? [], k = ctx.fiCount ?? 0;
+    if (hs.slice(k).some(h => assignable(t, h, classes))) return;
+    if (hs.slice(0, k).some(h => assignable(t, h, classes))) {
+      if (!ctx.fiLambda.fiThrown) Object.defineProperty(ctx.fiLambda, 'fiThrown', { value: [], enumerable: false, configurable: true });
+      ctx.fiLambda.fiThrown.push({ t, loc });
+      return;
+    }
     throw err(`例外 ${t} は、try … catch で捕まえるか、メソッドに throws ${t} と書く必要があります`, loc,
       `unreported exception ${t}; must be caught or declared to be thrown`);
   }
@@ -1227,7 +1278,10 @@ export function check(ast, classes) {
     const ret = fd ? fd.ret : null;
     markType(n, 'paramTypes', types);
     markType(n, 'returnType', ret);
-    const lctx = { ...ctx, lambda: { ret, returns: [] }, yields: undefined, collectorElem: undefined };
+    // ラムダ式の本体で捕まえなくてよい検査例外は、外側のメソッドの throws でなく、関数型インターフェースのメソッドの throws
+    // （Runnable の run は何も投げられない、Callable の call は Exception。分からない型なら外側のまま）
+    const lctx = { ...ctx, lambda: { ret, returns: [] }, yields: undefined, collectorElem: undefined,
+      handled: fd ? [...(fd.throws ?? [])] : ctx.handled, fiCount: fd ? (fd.throws ?? []).length : 0, fiLambda: n };
     if (n.expression) {
       if (ret && ret !== 'void') inferDiamond(n.body, ret);
       const t = exprT(n.body, ret === 'void' ? null : ret, inner, lctx);
@@ -1737,9 +1791,82 @@ export function check(ast, classes) {
 
   /** new HashMap<>(…)・new HashSet<>(…) の引数（なし・容量の int・同じ種類のコレクション。ADR-009） */
   /** Random のメソッドの呼び出しの型（ADR-022）。引数の数と型を、本物の多重定義と同じく調べる */
+  /** 表のメソッドの呼び出しの型と、投げうる検査例外（表の throws）の確かめ（ADR-023 段階 2） */
+  function throwingCall(table, clsName, n, name, argTypes, loc, ctx) {
+    const r = tableCallType(table, clsName, n, name, argTypes, loc);
+    for (const t of (Object.hasOwn(table, name) ? table[name].throws : null) ?? []) requireHandled(t, n.loc, ctx);
+    // get(時間, 単位) は時間切れの TimeoutException も
+    if (clsName === 'Future' && name === 'get' && argTypes.length === 2) requireHandled('TimeoutException', n.loc, ctx);
+    return r;
+  }
+
+  /**
+   * プール・Future・CountDownLatch・ReentrantLock・Lock のメソッドの呼び出しの型（ADR-023 段階 2）。当てはまらなければ undefined。
+   * submit(ラムダ式) は、javac と同じく、本体が値を返せば Callable（Future<値の型>）、返さなければ Runnable（Future<?>）。
+   * どちらかを決めるのは本体を調べたあとなので、いったん Callable<_> として調べ、Runnable だったら、Callable だから許した
+   * 検査例外がないかを確かめる（Runnable の run は何も投げられない）
+   */
+  function concurrentCallType(n, ot, name, argTypes, fnTargets, loc, ctx) {
+    const b = baseType(ot);
+    if (b === 'ExecutorService') {
+      if (name === 'submit' || name === 'execute') {
+        if (argTypes.length !== 1) {
+          throw err(`ExecutorService の ${name} に渡すのは、実行する処理 1 つです`, n.loc, `no suitable method found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})`);
+        }
+        const a0 = argTypes[0], arg = n.arguments[0];
+        const mark = (k) => markType(n, 'taskKind', k);
+        if (name === 'execute') {
+          fnTargets[0] = 'Runnable';
+          if (!isFn(arg) && a0 !== 'null' && !assignable(a0, 'Runnable', classes)) throw incompatible(a0, 'Runnable', arg.loc);
+          mark('run');
+          return 'void';
+        }
+        if (isFn(arg)) {
+          fnTargets[0] = 'Callable<_>';
+          return () => {
+            const bt = bodyTypeOf(arg);
+            if (bt === 'void') {
+              mark('run');
+              const used = arg.fiThrown?.[0];
+              if (used) throw err(`例外 ${used.t} は、try … catch で捕まえるか、メソッドに throws ${used.t} と書く必要があります`, used.loc,
+                `unreported exception ${used.t}; must be caught or declared to be thrown`);
+              return 'Future<?>';
+            }
+            mark('call');
+            return bt ? `Future<${boxType(bt)}>` : 'Future';
+          };
+        }
+        if (a0 !== 'null' && baseType(a0) === 'Callable' || (a0 && classes.get(baseType(a0)) && isSubtypeName(classes.get(baseType(a0)), 'Callable'))) {
+          mark('call');
+          const V = baseType(a0) === 'Callable' ? typeArgs(a0)[0] : declaredSuperArgs(classes.get(baseType(a0)), 'Callable', a0)?.[0];
+          return V ? `Future<${V}>` : 'Future';
+        }
+        if (a0 === 'null' || assignable(a0, 'Runnable', classes)) { mark('run'); return 'Future<?>'; }
+        throw err(`ExecutorService の submit に渡せるのは、実行する処理（Runnable か Callable）です（${a0} は渡せません）`, n.loc, `no suitable method found for submit(${a0})`);
+      }
+      return throwingCall(EXECUTOR_METHODS, 'ExecutorService', n, name, argTypes, loc, ctx);
+    }
+    if (b === 'Future') {
+      const r = throwingCall(FUTURE_METHODS, 'Future', n, name, argTypes, loc, ctx);
+      if (r !== 'T') return r;
+      const V = typeArgs(ot)[0];
+      return !V || V.startsWith('?') ? 'Object' : V;
+    }
+    if (b === 'CountDownLatch') {
+      const r = throwingCall(LATCH_METHODS, 'CountDownLatch', n, name, argTypes, loc, ctx);
+      return name === 'await' && argTypes.length === 2 ? 'boolean' : r;
+    }
+    if (b === 'ReentrantLock') return throwingCall(RLOCK_METHODS, 'ReentrantLock', n, name, argTypes, loc, ctx);
+    if (b === 'Lock') return throwingCall(LOCK_METHODS, 'Lock', n, name, argTypes, loc, ctx);
+    if (b === 'TimeUnit') return name === 'name' ? 'String' : name === 'ordinal' ? 'int' : undefined;
+    return undefined;
+  }
+
   /** 表（THREAD_METHODS など）にあるメソッドの呼び出しの型。引数の数と型を、本物の多重定義と同じく調べる（ADR-023） */
   function tableCallType(table, clsName, n, name, argTypes, loc) {
-    const m = table[name];
+    const m = Object.hasOwn(table, name) ? table[name] : null;
+    // 表にない equals・hashCode・toString は Object のもの
+    if (!m && OBJECT_RETURNS[name] && argTypes.length === (name === 'equals' ? 1 : 0)) return OBJECT_RETURNS[name];
     if (!m) throw err(`${clsName} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
     const fits = (ps) => ps.length === argTypes.length
       && ps.every((p, i) => argTypes[i] === null || (isPrimitiveType(p) ? widens(unboxType(argTypes[i]), p) : assignable(argTypes[i], p, classes)));
@@ -2073,6 +2200,14 @@ export function check(ast, classes) {
           return r;
         }
       }
+      // synchronized のメソッドの中の wait()・notify()（this の鍵。ADR-023 段階 2）
+      if (!findMethods(owner, c.name).length && Object.hasOwn(MONITOR_METHODS, c.name)) {
+        if (ctx.isStatic) {
+          throw err(`static メソッドの中から、インスタンスのメソッド ${c.name} は呼べません`, n.loc,
+            `non-static method ${c.name}(${MONITOR_METHODS[c.name].params[argTypes.length ? 1 : 0]?.join(',') ?? ''}) cannot be referenced from a static context`);
+        }
+        return throwingCall(MONITOR_METHODS, 'Object', n, c.name, argTypes, c.loc, ctx);
+      }
       const fromOuter = owner !== ctx.cls;
       markType(n, 'recvType', owner.name);
       return userCall(owner, c.name, { fromStatic: ctx.isStatic || fromOuter, recv: selfType(owner.name, owner.typeParams) });
@@ -2117,6 +2252,8 @@ export function check(ast, classes) {
         if (name === 'sleep') requireHandled('InterruptedException', n.loc, ctx);
         return r;
       }
+      // Executors.newFixedThreadPool(上限)・newSingleThreadExecutor()（ADR-023 段階 2）
+      if (b === 'Executors') return tableCallType(EXECUTORS_STATIC, 'Executors', n, name, argTypes, c.loc);
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
       const r = STATIC_RETURNS[b]?.[name];
@@ -2131,6 +2268,8 @@ export function check(ast, classes) {
       }
       return cls ? userCall(cls, name, { staticOnly: true }) : null;
     }
+    // wait・notify・notifyAll（Object の final のメソッド。どの参照型の値でも。ADR-023 段階 2）
+    if (Object.hasOwn(MONITOR_METHODS, name) && !isPrimitiveType(ot)) return throwingCall(MONITOR_METHODS, 'Object', n, name, argTypes, c.loc, ctx);
     if (ot === 'PrintStream') return 'void';
     if (ot === 'Scanner') {
       if (!(name in SCANNER_METHODS)) throw err(`Scanner に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
@@ -2204,6 +2343,10 @@ export function check(ast, classes) {
       return r;
     }
     if (ot === 'AtomicInteger' && !cls) return tableCallType(ATOMIC_METHODS, 'AtomicInteger', n, name, argTypes, c.loc);
+    if (!cls) {
+      const r = concurrentCallType(n, ot, name, argTypes, fnTargets, c.loc, ctx);
+      if (r !== undefined) return r;
+    }
     // Iterable の forEach・Iterator の remove（書いていなければ既定のメソッド。ADR-021）
     const ie = iterableElem(ot, classes);
     if (name === 'forEach' && ie !== undefined && argTypes.length === 1) { fnTargets[0] = `Consumer<${boxType(ie)}>`; return 'void'; }
@@ -2484,6 +2627,22 @@ export function check(ast, classes) {
             throw err('AtomicInteger を作るときに渡せるのは、初めの値（int）だけです', n.loc, `no suitable constructor found for AtomicInteger(${argTypes.join(',')})`);
           }
           return 'AtomicInteger';
+        }
+        // 段階 2（ADR-023 追記）：new CountDownLatch(数)・new ReentrantLock([公平か])。ExecutorService などのインターフェースは new できない
+        if (name === 'CountDownLatch' && !classes.has(name)) {
+          if (!(argTypes.length === 1 && (argTypes[0] === null || widens(unboxType(argTypes[0]), 'int')))) {
+            throw err('CountDownLatch を作るときに渡せるのは、数（int）1 つだけです', n.loc, 'constructor CountDownLatch in class CountDownLatch cannot be applied to given types;');
+          }
+          return 'CountDownLatch';
+        }
+        if (name === 'ReentrantLock' && !classes.has(name)) {
+          if (!(argTypes.length === 0 || (argTypes.length === 1 && (argTypes[0] === null || unboxType(argTypes[0]) === 'boolean')))) {
+            throw err('ReentrantLock を作るときに渡せるのは、なし か 公平にするか（boolean）だけです', n.loc, `no suitable constructor found for ReentrantLock(${argTypes.join(',')})`);
+          }
+          return 'ReentrantLock';
+        }
+        if (/^(ExecutorService|Future|Callable|Lock)$/.test(name) && !classes.has(name)) {
+          throw err(`インターフェース ${name} は new で作れません（${name === 'ExecutorService' ? 'Executors.newFixedThreadPool(…) で作ります' : name === 'Lock' ? 'ReentrantLock を new します' : '実装したクラスを new します'}）`, n.loc, `${name} is abstract; cannot be instantiated`);
         }
         // new Random()・new Random(種)（ADR-022）
         if (name === 'Random' && !classes.has(name)) {

@@ -5,7 +5,7 @@
  */
 import { isArray, isList, isSet, isMap, isEntry, isLambda, isObject, isString, isChar, isDouble, doubleToString, quoteString } from '../../src/engine/values.js';
 import { isStringBuilder } from '../../src/engine/collections.js';
-import { isThrowable, AtomicIntegerClass, ThreadClass } from '../../src/engine/objects.js';
+import { isThrowable, ObjectClass, AtomicIntegerClass, ThreadClass, ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass } from '../../src/engine/objects.js';
 import { isBuiltin } from '../../src/engine/builtins.js';
 
 /** Java の Collections.sort と同じ並べ方（UTF-16 の符号の順） */
@@ -44,7 +44,13 @@ export function srepr(v, depth = 0) {
     if (isThrowable(v)) return `<${cn}>`;
     // Thread は <Thread>、AtomicInteger は AtomicInteger(5)（TraceStates.java と同じ。ADR-023）
     if (v.cls === ThreadClass) return '<Thread>';
+    if (v.cls === ObjectClass) return '<Object>';   // new Object()（鍵に使う。JDI は JDK のクラスを型名だけで書く）
     if (v.cls === AtomicIntegerClass) return `AtomicInteger(${srepr(v.fields.value, depth)})`;
+    // 段階 2（TraceStates.java と同じ）：プール・Future・ReentrantLock は型名だけ、CountDownLatch は数
+    if (v.cls === ExecutorServiceClass) return '<ExecutorService>';
+    if (v.cls === FutureClass) return '<Future>';
+    if (v.cls === ReentrantLockClass) return '<ReentrantLock>';
+    if (v.cls === CountDownLatchClass) return `CountDownLatch(${srepr(v.fields.count, depth)})`;
     if (v.__enum) return `${v.cls.name}.${v.__enum.name}`;
     if (depth >= 3) return `${cn}{…}`;
     const keys = Object.keys(v.fields).sort();
@@ -58,8 +64,10 @@ export function srepr(v, depth = 0) {
  * スレッド（ADR-023）：前後のイベントは同じスレッドのもので見る。main 以外のスレッドの変化は「スレッド名|…」と書く（TraceStates.java と同じ）
  */
 export function stateChanges(trace) {
-  // 同じスレッド（流れ）の次のイベント・前のイベント。スレッドを使わないトレースは、隣のイベント
-  const flowOf = (ev) => ev.flow ?? 0;
+  // 同じスレッド（流れ）の次のイベント・前のイベント。スレッドを使わないトレースは、隣のイベント。
+  // 最初のスレッドを start() する前のイベントには流れの印がないが、main（流れの番号 1）のもの
+  // （0 と数えると、start() の直前の main のイベントを「フレームを出る時点」と取り違える。ADR-023 段階 2 で見つけた）
+  const flowOf = (ev) => ev.flow ?? 1;
   const nextSame = new Array(trace.length).fill(undefined);
   const prevSame = new Array(trace.length).fill(undefined);
   {

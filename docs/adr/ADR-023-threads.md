@@ -1,6 +1,6 @@
 # ADR-023: スレッド（扱う範囲と見せ方の案）
 
-- ステータス: 採用（2026-12-12、田中さんが ★1〜4 を案のとおりに決めた。★2 は案 a。段階 1 は同じ日に、追記の ★5〜★7 を案 a で決めて実装した。段階 2 は、この ADR の追記・利用者に見える例・テストを足す）
+- ステータス: 採用（2026-12-12、田中さんが ★1〜4 を案のとおりに決めた。★2 は案 a。段階 1 は同じ日に、追記の ★5〜★7 を案 a で決めて実装した。段階 2 は、追記の ★8〜★10 を同じ日に案 a で決めた）
 - 日付: 2026-12-12
 - 台帳: XR-053（スレッドを Java・Python・C++ にも足すかを決める。Go・Rust は動く）
 
@@ -143,7 +143,7 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - **本物との比べ方**：出力の比較（`tests/oracle.test.js`）は、ほかのスレッドの例外の 1 行も比べ、名前に `_anyorder` のあるプログラムは行を並べ替えて比べる。変数の状態の変化（`tests/tools/TraceStates.java`）は、スレッドごとに行単位のステップをし、main 以外の変化に「スレッド名|」を付け、比べる側（`tests/line-state.test.js`）はスレッドごとの列を比べる。スレッドが書き換える物は static フィールドに置く（static フィールドは比べない）
 - **サンプル**：`samples/36_threads.java`（2 つのスレッドが `sleep` で入れ替わり、`synchronized` と競合の候補の印を見せる）
 
-## 追記：段階 2 の設計（案。2026-12-12。★8〜★10 は田中さんが決める）
+## 追記：段階 2 の設計（2026-12-12。田中さんが ★8〜★10 を案 a で決めた。実装した）
 
 範囲は ★3 の表の段階 2（`ExecutorService`・`Future`・`CountDownLatch`・`ConcurrentHashMap`・`ReentrantLock`・`wait`／`notify`／`notifyAll`）。しくみは段階 1 のスケジューラー（止まる所だけで切り替え、列は先入れ先出し）にそのまま足す。
 
@@ -159,27 +159,29 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - `ConcurrentHashMap` を繰り返す順は、同じキーでも `HashMap` と違う（表を広げるときの並べ直しが違う）
 - `toString()`：`CountDownLatch@…[Count = 2]`、`ReentrantLock@…[Unlocked]`・`[Locked by thread main]`
 
-### 利用者に見える例（案）
+### 利用者に見える例
+
+例 1〜5・★8・★9 と、`submit` のラムダ式の見分け方は `tests/adr-examples.test.js` の「ADR-023 例 8〜15」（直す前のコードで 8 つとも失敗することを確かめた）。
 
 1. **プール**：`Executors.newFixedThreadPool(2)` に 3 つのタスクを `submit` すると、状態のビューに `pool-1-thread-1`・`pool-1-thread-2` が並び、3 つ目のタスクは先に空いたスレッドが受け取る。仕事のないスレッドの待ちは `WAITING (task queue of pool-1)`
-2. **`Future.get`**：まだ終わっていないタスクの `get()` で `main` が止まり、待ちは `WAITING (Future of pool-1-thread-1)`。タスクの中の例外は `get()` の所で `ExecutionException` として出る
-3. **生産者と消費者（`wait`／`notify`）**：`synchronized` の中の `wait()` で、鍵を手放して止まる（待ちは `WAITING (wait on Object@…)`）。`notify()` で起きたスレッドは、鍵を取り直してから続く
+2. **`Future.get`**：まだ終わっていないタスクの `get()` で `main` が止まり、待ちは `WAITING (Future of pool-1-thread-1)`（タスクをまだどのスレッドも受け取っていない間は `WAITING (Future)`）。タスクの中の例外は `get()` の所で `ExecutionException` として出る
+3. **生産者と消費者（`wait`／`notify`）**：`synchronized` の中の `wait()` で、鍵を手放して止まる（待ちは `WAITING (wait on Object@…)`）。`notify()` で起きたスレッドは、鍵を取り直してから続く（取り直すまでの待ちは `BLOCKED (lock Object@… held by main)`）
 4. **`CountDownLatch`**：`await()` の待ちは `WAITING (latch, count = 2)`。`countDown()` で 0 になると、待っていたスレッドがみな動ける列に入る
 5. **競合の候補**：`ConcurrentHashMap`・`ReentrantLock`・`CountDownLatch`・`Future.get` を通した読み書きには、競合の候補の印が付かない（同期として扱う）。`HashMap` を 2 つのスレッドから同期なしで書くと、変数に印が付く
 
-### ★8 `shutdown()` を忘れたプログラム
+### ★8 `shutdown()` を忘れたプログラム（決定：案 a）
 
 本物は終わらない（上）。ここでは、`main` とほかのスレッドがみな終わり、プールのスレッドが仕事を待っているだけになった所で決める。
 
 - **案 a（勧める）**：エラーで止める。「プール pool-1 の `shutdown()` を呼んでいないので、本物のプログラムはここで終わらず待ち続けます」（英語は `the program does not terminate: pool-1 was not shut down`）。デッドロックと同じ扱いで、忘れていることに気づける
 - 案 b：何も言わずに終える（本物と違う終わり方を黙って見せる）
 
-### ★9 `notifyAll()` の後に動く順
+### ★9 `notifyAll()` の後に動く順（決定：案 a）
 
 - **案 a（勧める）**：待ち始めた順（先入れ先出し。段階 1 の列と同じ規則）。本物の並びは実装の細部で、言語が決めていないので写さない。出力の順がこれで決まるテストの題材は、名前に `_anyorder` を付けて比べる
 - 案 b：HotSpot の並び（最初の 1 つ、そのあと逆順）を写す。本物と出力の順までそろうが、JDK の版で変わりうる
 
-### ★10 `ConcurrentHashMap` を繰り返す順
+### ★10 `ConcurrentHashMap` を繰り返す順（決定：案 a）
 
 - **案 a（勧める）**：本物の表を写す（`HashMap` と同じく `src/engine/maps.js` に足す。広げるときの並べ直しを本物の `transfer` と同じにする）。本物と多くのキーで比べるテストを作る（ADR-009 と同じ）
 - 案 b：`HashMap` と同じ順にする（本物と順が違う。表示と出力が本物と合わない）
@@ -191,3 +193,15 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - **★5 の制限は残る**：`futures.forEach(f -> f.get())` のように、組み込みのメソッドが呼ぶラムダ式の中で待つ形はエラー（for 文で書く）。タスクの本体（`submit` に渡したラムダ式）はそのスレッドの駆動役で動くので、中で待ってよい
 - **本物との比べ方**：段階 1 と同じ（出力と、スレッドごとの変数の状態の変化）。JDI 側は `pool-…` のスレッドもスレッドごとに追い、JDK の中のフレーム（`ThreadPoolExecutor` など）は比べない
 - **サンプル**：生産者と消費者（`wait`／`notify`）を 1 本、プールと `Future` を 1 本足す
+
+### 実装で決めたこと（段階 2。2026-12-12）
+
+- **扱うもの**：`Executors.newFixedThreadPool(n)`・`newSingleThreadExecutor()`、`ExecutorService` の `submit`・`execute`・`shutdown`・`isShutdown`・`isTerminated`・`awaitTermination(時間, TimeUnit)`・`close()`、`Future` の `get()`・`get(時間, TimeUnit)`（時間切れは `TimeoutException`）・`isDone()`、`Callable`（自作のクラスで実装してもよい）、`CountDownLatch` の `countDown`・`await`・`await(時間, TimeUnit)`・`getCount`、`Lock`／`ReentrantLock` の `lock`・`unlock`・`tryLock`・`isLocked`・`isHeldByCurrentThread`・`getHoldCount`（入れ子で取れる）、`Object` の `wait()`・`wait(ミリ秒)`・`notify()`・`notifyAll()`、`ConcurrentHashMap`、`TimeUnit` の定数、例外 `ExecutionException`・`TimeoutException`・`RejectedExecutionException`・`IllegalMonitorStateException`
+- **プール**：`execute` に渡したタスクの例外は、そのスレッドの例外として 1 行を書き（`Exception in thread "pool-1-thread-1" …`）、スレッドは終わって、代わりのスレッドを作る（本物と同じ。次のスレッドの番号が進む）。`submit` のタスクの例外は `Future` に入れて、何も書かない。`close()`（try-with-resources）は `shutdown()` して終わるまで待つ。状態のビューのプールの箱には、`state`・`poolSize`・`queuedTasks`・`completedTasks` を見せる（本物の `toString()` の中身と同じ）
+- **★8**：`main` とほかのスレッドがみな終わり、待っているのがみな仕事を待つプールのスレッドだけになった所でエラー。文面は「プール pool-1 の shutdown() を呼んでいないので、本物のプログラムはここで終わらず、プールのスレッドが仕事を待ち続けます（使い終わったら shutdown() を呼びます）」（英語は `the program does not terminate: pool-1 was not shut down`）
+- **競合の候補**：段階 1 のフィールドに加えて、コレクション（リスト・対応表・集合）のメソッドの呼び出しも、そのコレクションを入れた変数の読み書きとして知らせる（`get`・`size` などは読み、`put`・`add` などは書き）。`ConcurrentHashMap` の操作・`ReentrantLock`・`CountDownLatch`・`Future.get`・`wait`／`notify` は同期として扱う（前の操作が後の操作より先に起きたと数える）
+- **★10**：`ConcurrentHashMap` の表は `src/engine/maps.js` に、本物の `transfer`（同じ側へ行く後ろの続き `lastRun` はそのまま、その前の要素は先頭に足す）と `tryPresize`（`putAll`・コピーのコンストラクター）を写した。`tests/chm.test.js`（`tests/tools/ChmEcho.java`）が、多くのキーの数と入れ方で本物と繰り返しの順を比べる。キー・値の `null` は `NullPointerException`
+- **静的な検査**：`submit` のラムダ式は、本体の型が `void` なら `Runnable`（`Future<?>`）、そうでなければ `Callable`（`Future<T>`）。`Runnable` の本体が検査例外を投げると、javac と同じ `unreported exception …`。あわせて、**段階 1 までの誤りを直した**：ラムダ式の本体の検査例外を、外側のメソッドの `throws` で許していた（本物はラムダ式のインターフェースのメソッドの `throws` だけで決まる。`new Thread(() -> Thread.sleep(10))` は、`main` が `throws InterruptedException` でもコンパイルエラー）
+- **try-with-resources の `close()`**：その中で待てるように（プールの `close()`）、同じスレッドの駆動役で呼ぶようにした（それまでは入れ子の駆動役で、待てなかった）
+- **本物との比べ方**：JDI 側（`tests/tools/TraceStates.java`）は、`ExecutorService`・`Future` を `<ExecutorService>`・`<Future>`、`CountDownLatch` を `CountDownLatch(数)`、`ConcurrentHashMap` を本物の表から読んだ `{k=v, …}` と書く。**段階 1 の比べる道具の誤りを直した**：最初の `start()` の前のイベントを流れ 0 と数えていた（`main` の流れ 1 に入れる）
+- **サンプル**：`samples/37_producer_consumer.java`（`wait`／`notify`）、`samples/38_thread_pool.java`（プールと `Future`）

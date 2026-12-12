@@ -100,6 +100,16 @@ const MUTATIONS = [
     from: 'set: (v) => { rt.threads.access(rt.global, key, true, loc, key); ', to: 'set: (v) => { ', test: 'tests/adr-examples.test.js' },
   { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
     from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：ConcurrentHashMap の表を広げるとき、lastRun の前の要素を先頭でなく後ろに足す（ADR-023 ★10）', file: 'src/engine/maps.js',
+    from: '      if ((bin[j].__h & n) === 0) ln = [bin[j], ...ln];', to: '      if ((bin[j].__h & n) === 0) ln = [...ln, bin[j]];', test: 'tests/chm.test.js' },
+  { name: 'スレッド：shutdown() を忘れたプールを見逃す（ADR-023 ★8）', file: 'src/engine/threads.js',
+    from: 'if (waiting.every(x => x.idleIn)) throw new PoolNotShutdownError(', to: 'if (false) throw new PoolNotShutdownError(', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：notifyAll() で起こす順を、待ち始めた順の逆にする（ADR-023 ★9）', file: 'src/engine/threads.js',
+    from: 'const moved = all ? (l.waitSet ?? []).splice(0) :', to: 'const moved = all ? (l.waitSet ?? []).splice(0).reverse() :', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：submit の Runnable のラムダ式が検査例外を投げても通す（ADR-023 段階 2）', file: 'src/engine/check.js',
+    from: '    if (hs.slice(k).some(h => assignable(t, h, classes))) return;', to: '    if (hs.some(h => assignable(t, h, classes))) return;', test: 'tests/adr-examples.test.js' },
+  { name: 'スレッド：コレクションのメソッドの呼び出しを競合の候補として見ない（ADR-023 段階 2）', file: 'src/engine/interpreter.js',
+    from: "    if (label) rt.threads.access(obj, '(contents)', !READ_ONLY.has(name), node.loc, label);", to: '    if (label) void 0;', test: 'tests/adr-examples.test.js' },
 
   // コレクション・ストリーム（ADR-007・009・011）
   { name: 'HashMap：hashCode の上位 16 ビットを混ぜない（繰り返しの順序が本物と変わる。ADR-009）', file: 'src/engine/maps.js',

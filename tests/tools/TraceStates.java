@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
  * スレッド（ADR-023）：スレッドごとに行単位のステップをし、main 以外のスレッドの変化は「スレッド名|メソッド名:変数名=値」と書く。
  * スレッドの切り替わる順は本物では実行ごとに変わるので、比べる側（tests/line-state.test.js）はスレッドごとの列を比べる。
  * error は main で捕まえられなかった例外だけ（ほかのスレッドの例外は、そのスレッドが終わるだけ）。Thread のオブジェクトは <Thread>、
- * AtomicInteger は AtomicInteger(5)。extends Thread のクラスのオブジェクトは、自分で書いたフィールドだけを書く
+ * AtomicInteger は AtomicInteger(5)。段階 2：プールは <ExecutorService>、Future は <Future>、CountDownLatch は CountDownLatch(2)、
+ * ReentrantLock は <ReentrantLock>、ConcurrentHashMap は HashMap と同じく {キー=値}。extends Thread のクラスのオブジェクトは、自分で書いたフィールドだけを書く
  */
 public class TraceStates {
     static final String[] EXCLUDES = {"java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*"};
@@ -190,6 +191,9 @@ public class TraceStates {
             if (t.name().contains("$$Lambda")) return "<lambda>";   // ラムダ式・メソッド参照の値（ADR-010）
             if (t.name().startsWith("java.util.stream.")) return "<stream>";   // ストリーム（ADR-011）
             if (t.name().matches("^(java|javax|jdk|sun)\\..*") && !t.name().equals("java.util.Scanner") && t instanceof ClassType ct && ct.allInterfaces().stream().anyMatch(i -> i.name().equals("java.util.Iterator"))) return "<Iterator>";   // list.iterator() など
+            // プール・Future は型名だけ（ADR-023 段階 2。本物のクラス ThreadPoolExecutor・FutureTask などの名前にはそろえない）
+            if (t instanceof ClassType cc && cc.allInterfaces().stream().anyMatch(i -> i.name().equals("java.util.concurrent.ExecutorService"))) return "<ExecutorService>";
+            if (t instanceof ClassType cc && cc.allInterfaces().stream().anyMatch(i -> i.name().equals("java.util.concurrent.Future"))) return "<Future>";
             String jdk = jdkRepr(o, t, depth);
             if (jdk != null) return jdk;
             // そのほかの JDK のクラスのオブジェクト（Scanner など）は、内部の状態を書かずに型名だけにする
@@ -216,6 +220,10 @@ public class TraceStates {
             }
             case "java.util.concurrent.atomic.AtomicInteger" -> {   // ADR-023
                 return "AtomicInteger(" + repr(o.getValue(t.fieldByName("value")), depth) + ")";
+            }
+            case "java.util.concurrent.CountDownLatch" -> {   // ADR-023 段階 2：数は中の Sync（AbstractQueuedSynchronizer）の state
+                ObjectReference sync = (ObjectReference) o.getValue(fieldOf(t, "sync"));
+                return "CountDownLatch(" + repr(sync.getValue(fieldOf(sync.referenceType(), "state")), depth) + ")";
             }
             case "java.util.ArrayList" -> {
                 int size = ((IntegerValue) o.getValue(t.fieldByName("size"))).value();
@@ -267,7 +275,7 @@ public class TraceStates {
             }
             // マップは {キー=値, …}、集合は [要素, …]、Map.Entry は キー=値（ADR-009）。順序は本物の繰り返しの順。
             // Map.of・Set.of は本物では実行のたびに順序が変わるので、書いた文字列の順に並べる（state-changes.js と同じ）
-            case "java.util.HashMap", "java.util.LinkedHashMap", "java.util.TreeMap" -> {
+            case "java.util.HashMap", "java.util.LinkedHashMap", "java.util.TreeMap", "java.util.concurrent.ConcurrentHashMap" -> {
                 return mapRepr(mapEntries(o), depth, false);
             }
             case "java.util.ImmutableCollections$MapN", "java.util.ImmutableCollections$Map1" -> {
@@ -360,6 +368,17 @@ public class TraceStates {
             }
         } else if (n.equals("java.util.TreeMap")) {
             inorder((ObjectReference) o.getValue(fieldOf(t, "root")), out);
+        } else if (n.equals("java.util.concurrent.ConcurrentHashMap")) {
+            // ADR-023 段階 2：表（table）の位置の順に、同じ位置の組は next の順（組の値は val）
+            ArrayReference tab = (ArrayReference) o.getValue(fieldOf(t, "table"));
+            if (tab != null) {
+                for (Value b : tab.getValues()) {
+                    for (Value e = b; e != null; e = ((ObjectReference) e).getValue(fieldOf(((ObjectReference) e).referenceType(), "next"))) {
+                        ObjectReference r = (ObjectReference) e;
+                        out.add(new Value[] { r.getValue(fieldOf(r.referenceType(), "key")), r.getValue(fieldOf(r.referenceType(), "val")) });
+                    }
+                }
+            }
         } else if (n.equals("java.util.ImmutableCollections$Map1")) {
             out.add(new Value[] { o.getValue(fieldOf(t, "k0")), o.getValue(fieldOf(t, "v0")) });
         } else if (n.equals("java.util.ImmutableCollections$MapN")) {

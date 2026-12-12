@@ -25,9 +25,10 @@ import {
   JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
   ThreadClass, AtomicIntegerClass,
+  ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS,
 } from './objects.js';
 import { Threads } from './threads.js';
-import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom } from './builtins.js';
+import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom, JBuiltin } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
   callListMethod, listString, createCollectionBuiltins, makeStringBuilder, isStringBuilder, callStringBuilderMethod, callWrapperMethod,
@@ -218,7 +219,7 @@ const JDK_PARAMS = {
   List: { get: 'int', remove: 'int', set: 'int, Object' },
   Entry: { setValue: 'Object' },
 };
-const JDK_FAMILY = { HashMap: 'Map', TreeMap: 'Map', LinkedHashMap: 'Map', Map: 'Map', ArrayList: 'List', List: 'List', Entry: 'Entry' };
+const JDK_FAMILY = { HashMap: 'Map', TreeMap: 'Map', LinkedHashMap: 'Map', ConcurrentHashMap: 'Map', Map: 'Map', ArrayList: 'List', List: 'List', Entry: 'Entry' };
 
 /** 呼び出しの式のメソッドの書き方（"Node.move(int, String)"）。静的な検査が付けた型の印から作る */
 function methodDescriptor(node) {
@@ -386,6 +387,11 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
       rt.recorder.write(`Exception in thread "${th.name}" ${throwableString(exc)}\n`, 'error');
       return true;
     },
+    // 段階 2：仕事（submit）の中の例外は Future が受け取る（Java の例外だけ。まだ対応していない形などはそのまま投げる）
+    catchable: (e) => !(e instanceof JavaCompileError) && !!toJavaException(e),
+    // Future が決まった・プールが変わった：画面のためのフィールドを書き直す
+    settled: (f) => syncFuture(f.obj, rt),
+    poolChanged: (pool) => syncPool(pool.obj),
   });
   rt.intern = (s) => {
     if (!rt.interned.has(s)) rt.interned.set(s, makeString(s));
@@ -423,6 +429,12 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
   for (const [k, v] of createFunctionBuiltins()) rt.builtins.set(k, v);
   for (const [k, v] of createStreamBuiltins()) rt.builtins.set(k, v);
   rt.builtins.get('Arrays').members.stream = arraysStream;   // Arrays.stream(配列)（ADR-011）
+  // Executors・TimeUnit（ADR-023 段階 2）
+  rt.builtins.set('Executors', new JBuiltin('Executors', {
+    newFixedThreadPool: ([n]) => newPoolObject(n, rt, false),
+    newSingleThreadExecutor: () => newPoolObject(1, rt, true),
+  }, 'java.util.concurrent'));
+  rt.builtins.set('TimeUnit', new JBuiltin('TimeUnit', Object.fromEntries(TimeUnitClass.constants.map(c => [c.__enum.name, c])), 'java.util.concurrent'));
   return rt;
 }
 
@@ -460,6 +472,9 @@ export function stringOf(v, rt) {
       if (o.cls === AtomicIntegerClass) return String(o.fields.value);   // ADR-023
       // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。ADR-023）
       if (o.__thread) return `Thread[#${o.__thread.id || '?'},${o.__thread.name},5,main]`;
+      // 段階 2：本物の toString と同じ形（プール・Future・CountDownLatch・ReentrantLock。ADR-023 追記）
+      const conc = concurrentString(o, rt);
+      if (conc !== null) return conc;
       // record の toString（Point[x=1, y=2]。ADR-020）
       if (o.cls.record) return `${o.cls.name}[${o.cls.record.map(c => `${c.name}=${stringOf(o.fields[c.name], rt)}`).join(', ')}]`;
       return `${o.cls.binaryName}@${identityHash(o, rt).toString(16)}`;
@@ -753,7 +768,7 @@ function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
 /** new クラス名(引数) */
 function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
   if (cls.builtin) {
-    if (cls === ThreadClass || cls === AtomicIntegerClass) {
+    if (cls === ThreadClass || cls === AtomicIntegerClass || cls === CountDownLatchClass || cls === ReentrantLockClass) {
       const obj = makeObject(cls);
       yield construct(cls, obj, args, rt, depth, callDepth, loc);
       return obj;
@@ -775,6 +790,17 @@ function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
   if (cls === ThreadClass) return initThread(obj, args, rt);
   if (cls === AtomicIntegerClass) {
     obj.fields.value = args.length ? args[0] : 0;
+    return;
+  }
+  // new CountDownLatch(数)・new ReentrantLock([公平か])（ADR-023 段階 2）
+  if (cls === CountDownLatchClass) {
+    if (args[0] < 0) throw new JavaError('IllegalArgumentException', 'count < 0', loc);
+    Object.defineProperty(obj, '__latch', { value: rt.threads.newLatch(args[0]), enumerable: false });
+    obj.fields.count = args[0];
+    return;
+  }
+  if (cls === ReentrantLockClass) {
+    obj.fields.owner = null;
     return;
   }
   if (cls.builtin) {
@@ -813,7 +839,7 @@ function argDistance(v, t) {
   // ラッパー型（Integer は int の値を包む）・リスト
   if (BOXES[t]) { const d = argDistance(v, BOXES[t]); return d === 0 ? 1 : -1; }
   if (/^(ArrayList|List|LinkedList|Stack|ArrayDeque|PriorityQueue|Queue|Deque)$/.test(baseType(t))) return instanceOf(v, t) ? 0 : -1;
-  if (/^(Map|HashMap|TreeMap|LinkedHashMap)$/.test(baseType(t))) return isMap(v) ? 0 : -1;
+  if (/^(Map|HashMap|TreeMap|LinkedHashMap|ConcurrentHashMap)$/.test(baseType(t))) return isMap(v) ? 0 : -1;
   if (/^(Set|HashSet|TreeSet|LinkedHashSet)$/.test(baseType(t))) return isSet(v) ? 0 : -1;
   if (baseType(t) === 'Collection') return isList(v) || isSet(v) ? 1 : -1;   // ArrayDeque・PriorityQueue も（印は __jlist。ADR-019）
   if (baseType(t) === 'Entry') return isEntry(v) ? 0 : -1;
@@ -1043,6 +1069,187 @@ function atomicMethod(obj, name, args, rt) {
   }
   rt.threads.atomic(obj);
   return r;
+}
+
+// ── スレッドの段階 2（ADR-023 追記）：wait／notify、プール、Future、CountDownLatch、ReentrantLock ─────────
+
+const MONITOR_METHODS = new Set(['wait', 'notify', 'notifyAll']);
+const CONCURRENT_CLASSES = new Set([ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass]);
+
+/** obj.wait()・wait(ミリ秒)・notify()・notifyAll()：obj の鍵（synchronized と同じ鍵）を持っているときだけ */
+function* monitorMethod(obj, name, args, loc, rt) {
+  const lname = lockName(obj, rt);
+  if (name === 'wait') {
+    yield* rt.threads.wait(obj, lname, args.length ? Number(asLong(args[0])) : null, loc);
+    return undefined;
+  }
+  rt.threads.notify(obj, lname, name === 'notifyAll', loc);
+  return undefined;
+}
+
+/**
+ * コレクションの中身の読み書きを、データ競合の候補として知らせるときの名前（変数の列の名前と同じ：ローカル変数は名前、
+ * フィールドは Main.list・Counter.items）。名前で書いていない受け手（メソッドの戻り値など）は null（知らせない）
+ */
+function collectionLabel(o, env, rt) {
+  if (o?.type !== 'Identifier') return null;
+  if (localScope(o.name, env)) return o.name;
+  const ctx = ctxOf(env);
+  if (!ctx.cls) return null;
+  if (hasInstanceField(ctx.cls, o.name)) return ctx.thisObj ? `${ctx.thisObj.cls.name}.${o.name}` : null;
+  const sf = findStaticFieldInScope(ctx.cls, o.name, rt.classes);
+  return sf ? staticKey(sf.cls, o.name) : null;
+}
+
+/** 時間と単位（awaitTermination(1, TimeUnit.SECONDS) など）を、仮の時計のミリ秒にする */
+function unitMillis(amount, unit, loc) {
+  if (unit === null) throw new JavaError('NullPointerException', null, loc);
+  return Number(asLong(amount)) * TIME_UNITS[unit.__enum.name];
+}
+
+/** Executors.newFixedThreadPool(上限)・newSingleThreadExecutor() */
+function newPoolObject(n, rt, single) {
+  if (n <= 0) throw new JavaError('IllegalArgumentException', null);
+  const obj = makeObject(ExecutorServiceClass);
+  const pool = rt.threads.newPool(n);
+  pool.obj = obj;
+  pool.single = single;
+  Object.defineProperty(obj, '__pool', { value: pool, enumerable: false });
+  syncPool(obj);
+  return obj;
+}
+
+const poolState = (p) => (p.terminated ? 'Terminated' : p.shutdown ? 'Shutting down' : 'Running');
+
+/** プールの画面のためのフィールド（本物の toString の中身と同じ数） */
+function syncPool(obj) {
+  const p = obj.__pool;
+  noteHeapWrite();
+  obj.fields.state = makeString(poolState(p));
+  obj.fields.poolSize = p.workers.length;
+  obj.fields.queuedTasks = p.tasks.length;
+  obj.fields.completedTasks = p.completed;
+}
+
+/** Future の画面のためのフィールド（state は本物の toString の言葉、result は結果か例外） */
+function syncFuture(obj, rt) {
+  const f = obj.__future;
+  noteHeapWrite();
+  obj.fields.state = makeString(f.state === 'done' ? 'Completed normally' : f.state === 'failed' ? 'Completed exceptionally' : 'Not completed');
+  obj.fields.result = f.state === 'done' ? f.value : f.state === 'failed' ? toJavaException(f.exc) : null;
+}
+
+/** 本物の toString（プール・Future・CountDownLatch・ReentrantLock）。当てはまらなければ null */
+function concurrentString(o, rt) {
+  const at = () => `@${identityHash(o, rt).toString(16)}`;
+  if (o.cls === ExecutorServiceClass) {
+    const p = o.__pool;
+    if (p.single) return `java.util.concurrent.Executors$AutoShutdownDelegatedExecutorService${at()}`;
+    const active = p.workers.filter(w => w.job).length;
+    return `java.util.concurrent.ThreadPoolExecutor${at()}[${poolState(p)}, pool size = ${p.workers.length}, active threads = ${active}, queued tasks = ${p.tasks.length}, completed tasks = ${p.completed}]`;
+  }
+  if (o.cls === FutureClass) {
+    const f = o.__future;
+    const st = f.state === 'done' ? 'Completed normally' : f.state === 'failed' ? `Completed exceptionally: ${throwableString(toJavaException(f.exc))}` : 'Not completed';
+    return `java.util.concurrent.FutureTask${at()}[${st}]`;
+  }
+  if (o.cls === CountDownLatchClass) return `java.util.concurrent.CountDownLatch${at()}[Count = ${o.__latch.count}]`;
+  if (o.cls === ReentrantLockClass) {
+    const owner = rt.threads.lockOwner(o);
+    return `java.util.concurrent.locks.ReentrantLock${at()}[${owner ? `Locked by thread ${owner.name}` : 'Unlocked'}]`;
+  }
+  return null;
+}
+
+/** プール・Future・CountDownLatch・ReentrantLock のメソッド。当てはまらなければ undefined */
+function* concurrentMethod(obj, name, args, node, rt) {
+  const loc = node.loc;
+  const T = rt.threads;
+  if (obj.cls === ExecutorServiceClass) {
+    const p = obj.__pool;
+    switch (name) {
+      case 'submit': case 'execute': {
+        const task = args[0];
+        if (task === null) throw new JavaError('NullPointerException', null, loc);
+        // Callable（値を返す）か Runnable か：静的な検査が付けた印（ラムダ式の本体が値を返すか。javac と同じ）
+        const call = node.taskKind === 'call' ? 'call' : 'run';
+        const f = name === 'submit' ? T.newFuture() : null;
+        let fobj = null;
+        if (f) {
+          fobj = makeObject(FutureClass);
+          Object.defineProperty(fobj, '__future', { value: f, enumerable: false });
+          f.obj = fobj;
+          syncFuture(fobj, rt);
+        }
+        const job = {
+          future: f,
+          *run() {
+            const v = yield callFunctional(task, [], rt, 0, 0, loc, call);
+            return call === 'call' ? v : null;
+          },
+        };
+        if (!T.submit(p, job, loc)) {
+          throw new JavaError('RejectedExecutionException', `Task ${f ? `java.util.concurrent.FutureTask@${identityHash(fobj, rt).toString(16)}[Not completed]` : stringOf(task, rt)} rejected from ${stringOf(obj, rt)}`, loc);
+        }
+        syncPool(obj);
+        return f ? fobj : VOID;
+      }
+      case 'shutdown': T.shutdown(p); syncPool(obj); return VOID;
+      case 'isShutdown': return p.shutdown;
+      case 'isTerminated': return p.terminated;
+      case 'awaitTermination': {
+        const r = yield* T.awaitTermination(p, unitMillis(args[0], args[1], loc), loc);
+        return r;
+      }
+      // close()（JDK 19 から。try (資源) の終わりにも呼ばれる）：shutdown して、みな終わるまで待つ
+      case 'close': T.shutdown(p); syncPool(obj); yield* T.awaitTermination(p, null, loc); return VOID;
+    }
+    return undefined;
+  }
+  if (obj.cls === FutureClass) {
+    const f = obj.__future;
+    switch (name) {
+      case 'get': {
+        const r = yield* T.futureGet(f, args.length ? unitMillis(args[0], args[1], loc) : null, loc);
+        if (r.timedOut) throw new JavaError('TimeoutException', null, loc);
+        if (f.state === 'failed') {
+          const cause = toJavaException(f.exc);
+          const ee = makeThrowable(BUILTIN_CLASSES.get('ExecutionException'), throwableString(cause));
+          Object.defineProperty(ee, '__cause', { value: cause, enumerable: false });
+          throw new JThrow(ee, loc);
+        }
+        return f.value;
+      }
+      case 'isDone': return f.state === 'done' || f.state === 'failed';
+    }
+    return undefined;
+  }
+  if (obj.cls === CountDownLatchClass) {
+    const l = obj.__latch;
+    switch (name) {
+      case 'countDown': T.countDown(l); noteHeapWrite(); obj.fields.count = l.count; return VOID;
+      case 'getCount': return BigInt(l.count);
+      case 'await': {
+        const r = yield* T.await(l, args.length ? unitMillis(args[0], args[1], loc) : null, loc);
+        return args.length ? r : VOID;
+      }
+    }
+    return undefined;
+  }
+  if (obj.cls === ReentrantLockClass) {
+    const lname = lockName(obj, rt);
+    const sync = () => { noteHeapWrite(); obj.fields.owner = T.lockOwner(obj) ? makeString(T.lockOwner(obj).name) : null; };
+    switch (name) {
+      case 'lock': yield* T.rlock(obj, lname, loc); sync(); return VOID;
+      case 'unlock': T.runlock(obj, loc); sync(); return VOID;
+      case 'tryLock': { const r = T.tryLock(obj, lname); sync(); return r; }
+      case 'isLocked': return T.lockOwner(obj) !== null;
+      case 'isHeldByCurrentThread': return T.lockOwner(obj) === T.cur;
+      case 'getHoldCount': return T.lockOwner(obj) === T.cur ? T.locks.get(obj).count : 0;
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
 /** ラムダ式の本体を、新しいフレーム（名前は lambda）で実行する。とらえた変数は、フレームのローカル変数になる */
@@ -1384,7 +1591,7 @@ function* withResources(node, i, renv, rt, d, callDepth) {
     while (rec.callStack.length > savedStack) rec.popFrame();
     const s2 = rec.trace.length, e2 = rec.curEnv, k2 = rec.callStack.length;
     try {
-      closeResource(r, res, renv, rt, d, callDepth);
+      yield* closeResource(r, res, renv, rt, d, callDepth);
     } catch (err2) {
       const sup = toJavaException(err2);
       if (!sup) throw err2;
@@ -1396,7 +1603,7 @@ function* withResources(node, i, renv, rt, d, callDepth) {
     }
     throw err;
   }
-  if (r !== null) closeResource(r, res, renv, rt, d, callDepth);
+  if (r !== null) yield* closeResource(r, res, renv, rt, d, callDepth);
   return result;
 }
 
@@ -1404,10 +1611,14 @@ function* withResources(node, i, renv, rt, d, callDepth) {
  * 資源の close() を呼ぶ。呼び出しを、資源の名前の所の ResourceClose のイベントとして記録する（メソッドの呼び出しと同じく、
  * 「人」のステップが入る・戻る所に止まる。戻った所では、資源の変数が見える。ADR-020）
  */
-function closeResource(r, res, env, rt, d, callDepth) {
+function* closeResource(r, res, env, rt, d, callDepth) {
   const node = res.closeNode;
   const call = { loc: node.loc, callee: { loc: node.loc, object: res }, arguments: [] };
-  return rt.recorder.record(node, env, d, callDepth, () => drive(invokeOn(r, 'close', [], call, env, rt, d + 1, callDepth)));
+  // 入れ子の駆動役でなく、この駆動役で呼ぶ（close() の中で止まれる。ExecutorService の close() はプールの終わりを待つ。ADR-023 段階 2）
+  const tok = rt.recorder.enter(node, env, d, callDepth);
+  const v = yield invokeOn(r, 'close', [], call, env, rt, d + 1, callDepth);
+  rt.recorder.exit(tok, v);
+  return v;
 }
 
 /** 例外の抑えた例外（Throwable.addSuppressed。フィールドとしては見せない） */
@@ -1950,6 +2161,12 @@ function* evalCall(node, env, rt, d, callDepth) {
       const recv = callee.name === 'sleep' || callee.name === 'currentThread' ? ThreadClass : ctx.thisObj;
       return yield invokeOn(recv, callee.name, args, node, env, rt, d, callDepth);
     }
+    // synchronized のメソッドの中の wait()・notify()・notifyAll()：this の鍵（ADR-023 段階 2）
+    if (!cands.length && ctx.thisObj && MONITOR_METHODS.has(callee.name)) {
+      recordCallee(() => nativeValue(rt, callee.name));
+      const args = yield* evArgs();
+      return yield invokeOn(ctx.thisObj, callee.name, args, node, env, rt, d, callDepth);
+    }
     if (!cands.length) throw compileError(`メソッド ${callee.name} が見つかりません`, callee.loc, 'cannot find symbol');
     recordCallee(() => methodValue(rt, cands));
     const args = yield* evArgs();
@@ -2038,6 +2255,17 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     const sig = methodDescriptor(node);
     throw npeAt(node.loc, sig ? `Cannot invoke "${sig}"` : `Cannot invoke "${name}()"`, callee.object, env, rt);
   }
+  // wait・notify・notifyAll（Object の final のメソッド。どのオブジェクトでも、その鍵を持っているときだけ。ADR-023 段階 2）
+  if (MONITOR_METHODS.has(name) && !isClass(obj) && (name === 'wait' ? args.length <= 1 : args.length === 0)) {
+    return yield* monitorMethod(obj, name, args, node.loc, rt);
+  }
+  // ConcurrentHashMap の操作は同期として扱う（データ競合の候補にしない）。同期のないコレクション（ArrayList・HashMap など）の
+  // 中身の読み書きは、データ競合の候補（読むだけのメソッドは読み、ほかは書き。ADR-023 段階 2）
+  if (isMap(obj) && obj.kind === 'ConcurrentHashMap') rt.threads.synced(obj);
+  else if (rt.threads.flowsOn && (isList(obj) || isMap(obj) || isSet(obj))) {
+    const label = collectionLabel(callee.object, env, rt);
+    if (label) rt.threads.access(obj, '(contents)', !READ_ONLY.has(name), node.loc, label);
+  }
   if (isString(obj)) {
     let r;
     try {
@@ -2064,6 +2292,8 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     // Thread・AtomicInteger のメソッド（ADR-023）
     if (obj.__thread) { const r = yield* threadMethod(obj, name, args, node, rt, d, callDepth); if (r !== undefined) return r === VOID ? undefined : r; }
     if (obj.cls === AtomicIntegerClass) { const r = atomicMethod(obj, name, args, rt); if (r !== undefined) return r === VOID ? undefined : r; }
+    // プール・Future・CountDownLatch・ReentrantLock（ADR-023 段階 2）
+    if (CONCURRENT_CLASSES.has(obj.cls)) { const r = yield* concurrentMethod(obj, name, args, node, rt); if (r !== undefined) return r === VOID ? undefined : r; }
     // enum の定数のメソッド（ADR-008）
     if (isEnumConstant(obj)) {
       switch (name) {
@@ -2199,6 +2429,7 @@ function objectMethod(obj, name, args, rt, loc) {
     case 'equals': return obj.cls?.record ? javaEquals(obj, args[0], rt) : obj === args[0];
     case 'hashCode': return obj.cls?.record ? javaHashCode(obj, rt) : identityHash(obj, rt);
     case 'getMessage': if (isThrowable(obj)) return obj.fields.message; break;
+    case 'getCause': if (isThrowable(obj)) return obj.__cause ?? null; break;   // ExecutionException の元の例外（ADR-023 段階 2）
     case 'getSuppressed': if (isThrowable(obj)) return makeArray('Throwable', [...(obj.__suppressed ?? [])]); break;
     case 'addSuppressed':
       if (isThrowable(obj)) {

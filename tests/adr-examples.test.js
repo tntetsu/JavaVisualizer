@@ -1244,3 +1244,190 @@ test('ADR-023 例 7：組み込みのメソッドが呼ぶラムダ式の中で�
   ].join('\n'));
   assert.deepEqual(output(ok), ['t', 't', 'done']);
 });
+
+// ── ADR-023 スレッド（段階 2。追記の例。★8〜★10 は案 a） ──
+
+const concMain = (body, extra = '') => `import java.util.*;\nimport java.util.concurrent.*;\nimport java.util.concurrent.locks.*;\n${threadMain(body, extra).replace('throws InterruptedException', 'throws Exception')}`;
+const waitsOf = (trace) => {
+  const ws = new Set();
+  for (const e of trace) for (const f of e.flows ?? []) if (f.wait) ws.add(`${f.name}: ${f.wait.replace(/@[0-9a-f]+/g, '@…')}`);
+  return [...ws].sort();
+};
+
+test('ADR-023 例 8（段階 2 の例 1）：プールのスレッドは pool-1-thread-1 の名前で並び、3 つ目の仕事は先に空いたスレッドが受け取る。仕事のないスレッドの待ちは task queue', () => {
+  const src = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(2);',
+    '        for (int i = 1; i <= 3; i++) {',
+    '            int n = i;',
+    '            ex.submit(() -> {',
+    '                Thread.sleep(n == 1 ? 50 : 10);',
+    '                System.out.println(n + " " + Thread.currentThread().getName());',
+    '                return n;',
+    '            });',
+    '        }',
+    '        ex.shutdown();',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['2 pool-1-thread-2', '3 pool-1-thread-2', '1 pool-1-thread-1']);
+  const { trace } = new JavaDebugger(src);
+  assert.deepEqual([...new Set(trace.flatMap(e => (e.flows ?? []).map(f => f.name)))], ['main', 'pool-1-thread-1', 'pool-1-thread-2']);
+  // shutdown の前に仕事を待つスレッドがある形（仕事を 1 つだけ渡して、get で待つ）
+  const idle = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(1);',
+    '        Future<Integer> f = ex.submit(() -> 1);',
+    '        f.get();',
+    '        Thread.sleep(10);',
+    '        ex.shutdown();',
+  ].join('\n'));
+  assert.ok(waitsOf(new JavaDebugger(idle).trace).includes('pool-1-thread-1: WAITING (task queue of pool-1)'));
+});
+
+test('ADR-023 例 9（段階 2 の例 2）：まだ終わっていない仕事の get() で main が止まる（待ちは Future of …）。仕事の中の例外は get() で ExecutionException になる', () => {
+  const src = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(1);',
+    '        Future<Integer> f = ex.submit(() -> {',
+    '            Thread.sleep(10);',
+    '            if (true) throw new IllegalStateException("bad");',
+    '            return 1;',
+    '        });',
+    '        try {',
+    '            f.get();',
+    '        } catch (ExecutionException e) {',
+    '            System.out.println(e.getMessage() + " / " + e.getCause().getMessage());',
+    '        }',
+    '        ex.shutdown();',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['java.lang.IllegalStateException: bad / bad']);
+  assert.ok(waitsOf(new JavaDebugger(src).trace).includes('main: WAITING (Future of pool-1-thread-1)'));
+});
+
+test('ADR-023 例 10（段階 2 の例 3）：wait() は鍵を手放して止まり（WAITING (wait on …)）、notify() で起きたスレッドは鍵を取り直してから続く（BLOCKED）', () => {
+  const src = threadMain([
+    '        Thread t = new Thread(() -> {',
+    '            synchronized (LOCK) {',
+    '                while (!ready) {',
+    '                    try { LOCK.wait(); } catch (InterruptedException e) { }',
+    '                }',
+    '                System.out.println("woke");',
+    '            }',
+    '        });',
+    '        t.start();',
+    '        Thread.sleep(10);',
+    '        synchronized (LOCK) {',
+    '            ready = true;',
+    '            LOCK.notify();',
+    '            System.out.println("notified");',
+    '        }',
+    '        t.join();',
+  ].join('\n'), '    static final Object LOCK = new Object();\n    static boolean ready = false;\n');
+  assert.deepEqual(output(src), ['notified', 'woke']);
+  const ws = waitsOf(new JavaDebugger(src).trace);
+  assert.ok(ws.includes('Thread-0: WAITING (wait on Object@…)'), ws.join('\n'));
+  assert.ok(ws.includes('Thread-0: BLOCKED (lock Object@… held by main)'), ws.join('\n'));
+  // 鍵を持たずに notify() は IllegalMonitorStateException（本物と同じ文面）
+  assert.deepEqual(output(threadMain('        Object o = new Object();\n        try { o.notify(); } catch (IllegalMonitorStateException e) { System.out.println(e.getMessage()); }')),
+    ['current thread is not owner']);
+});
+
+test('ADR-023 例 11（段階 2 の例 4）：CountDownLatch の await() の待ちは latch, count = 2。countDown() で数が減り、0 になると待っていたスレッドがみな動く', () => {
+  const src = concMain([
+    '        CountDownLatch latch = new CountDownLatch(2);',
+    '        Thread w = new Thread(() -> {',
+    '            try { latch.await(); } catch (InterruptedException e) { }',
+    '            System.out.println("go " + latch.getCount());',
+    '        });',
+    '        w.start();',
+    '        Thread.sleep(10);',
+    '        latch.countDown();',
+    '        Thread.sleep(10);',
+    '        latch.countDown();',
+    '        w.join();',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['go 0']);
+  const ws = waitsOf(new JavaDebugger(src).trace);
+  assert.ok(ws.includes('Thread-0: WAITING (latch, count = 2)'), ws.join('\n'));
+  assert.ok(ws.includes('Thread-0: WAITING (latch, count = 1)'), ws.join('\n'));
+});
+
+test('ADR-023 例 12（段階 2 の例 5）：ConcurrentHashMap・ReentrantLock・CountDownLatch・Future.get を通した読み書きには競合の候補の印が付かない。HashMap を同期なしで書くと付く', () => {
+  const safe = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(2);',
+    '        List<Future<?>> fs = new ArrayList<>();',
+    '        for (int i = 0; i < 4; i++) {',
+    '            int n = i;',
+    '            fs.add(ex.submit(() -> {',
+    '                counts.merge(n % 2, 1, Integer::sum);',
+    '                lock.lock();',
+    '                try { total += n; } finally { lock.unlock(); }',
+    '                done.countDown();',
+    '            }));',
+    '        }',
+    '        done.await();',
+    '        for (Future<?> f : fs) f.get();',
+    '        System.out.println(counts + " " + total);',
+    '        ex.shutdown();',
+  ].join('\n'), '    static Map<Integer, Integer> counts = new ConcurrentHashMap<>();\n    static final Lock lock = new ReentrantLock();\n    static int total = 0;\n    static final CountDownLatch done = new CountDownLatch(4);\n');
+  const d1 = new JavaDebugger(safe);
+  assert.deepEqual(joinConsoleLines(d1.consoleLogs).map(l => l.text), ['{0=2, 1=2} 6']);
+  assert.deepEqual(d1.trace.flatMap(e => e.races ?? []).map(r => r.name), []);
+  const racy = concMain([
+    '        Thread a = new Thread(() -> map.put("a", 1));',
+    '        Thread b = new Thread(() -> map.put("b", 2));',
+    '        a.start(); b.start();',
+    '        a.join(); b.join();',
+  ].join('\n'), '    static Map<String, Integer> map = new HashMap<>();\n');
+  const races = new JavaDebugger(racy).trace.flatMap(e => e.races ?? []);
+  assert.deepEqual(races.map(r => r.name), ['Main.map']);
+});
+
+test('ADR-023 例 13（★8 案 a）：shutdown() を忘れて、プールのスレッドが仕事を待つだけになったら、本物は終わらないことを書いてエラーで止める', () => {
+  const src = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(2);',
+    '        ex.submit(() -> System.out.println("task"));',
+    '        System.out.println("main ends");',
+  ].join('\n'));
+  const e = compileError(src);
+  assert.ok(e, 'shutdown を忘れたのに止まらない');
+  assert.match(e.message, /プール pool-1 の shutdown\(\) を呼んでいないので、本物のプログラムはここで終わらず、プールのスレッドが仕事を待ち続けます/);
+  assert.match(localizeJavaError(e.message, 'en'), /the program does not terminate: pool-1 was not shut down/);
+  // shutdown() を呼べば終わる
+  assert.deepEqual(output(src.replace('System.out.println("main ends");', 'System.out.println("main ends");\n        ex.shutdown();')), ['main ends', 'task']);
+});
+
+test('ADR-023 例 14（★9 案 a）：notifyAll() で起きたスレッドは、待ち始めた順に鍵を取って動く', () => {
+  const src = threadMain([
+    '        Thread[] ts = new Thread[4];',
+    '        for (int i = 0; i < 4; i++) {',
+    '            String n = "w" + i;',
+    '            ts[i] = new Thread(() -> {',
+    '                synchronized (LOCK) {',
+    '                    while (!go) { try { LOCK.wait(); } catch (InterruptedException e) { } }',
+    '                    System.out.println(n);',
+    '                }',
+    '            });',
+    '            ts[i].start();',
+    '            Thread.sleep(10);',
+    '        }',
+    '        synchronized (LOCK) { go = true; LOCK.notifyAll(); }',
+    '        for (Thread t : ts) t.join();',
+  ].join('\n'), '    static final Object LOCK = new Object();\n    static boolean go = false;\n');
+  assert.deepEqual(output(src), ['w0', 'w1', 'w2', 'w3']);
+});
+
+test('ADR-023 例 15：submit のラムダ式は、本体が値を返せば Callable（中で検査例外を投げてよい）、返さなければ Runnable（投げられない）。javac と同じ', () => {
+  const ok = concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(1);',
+    '        Future<Integer> f = ex.submit(() -> { Thread.sleep(10); return 7; });',
+    '        System.out.println(f.get());',
+    '        ex.shutdown();',
+  ].join('\n'));
+  assert.deepEqual(output(ok), ['7']);
+  const bad = compileError(concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(1);',
+    '        ex.submit(() -> Thread.sleep(10));',
+    '        ex.shutdown();',
+  ].join('\n')));
+  assert.equal(bad.javac, 'unreported exception InterruptedException; must be caught or declared to be thrown');
+  // Runnable のラムダ式の本体は、外側のメソッドの throws に関係なく、検査例外を投げられない（段階 1 からの誤りを直した）
+  const bad2 = compileError(threadMain('        new Thread(() -> Thread.sleep(10)).start();'));
+  assert.equal(bad2.javac, 'unreported exception InterruptedException; must be caught or declared to be thrown');
+});

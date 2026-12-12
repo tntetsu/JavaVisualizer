@@ -151,6 +151,14 @@
           "Threads & synchronized"
         ],
         [
+          "37_producer_consumer",
+          "Producer & consumer (wait/notify)"
+        ],
+        [
+          "38_thread_pool",
+          "Thread pool & Future"
+        ],
+        [
           "28_hash_map",
           "HashMap & HashSet"
         ]

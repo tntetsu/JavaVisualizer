@@ -13,6 +13,11 @@
  * - 表の容量は 16 から（new HashMap<>(n) は n 以上の 2 の累乗）。要素の数が容量の 0.75 倍を超えたら 2 倍にする
  * - 位置は (容量 - 1) & (h ^ (h >>> 16))（h は hashCode）。同じ位置の組は入れた順に並ぶ（2 倍にしても順は保たれる）
  * - 1 つの位置に 9 個目の組が入ると、容量が 64 未満なら 2 倍にする（treeifyBin）。64 以上で木にする場合の順序は再現しない
+ * ConcurrentHashMap（ADR-023 段階 2・★10 案 a）も表は同じだが、本物の手順が違うので順も違う：
+ * - 要素の数が容量の 0.75 倍「に達したら」2 倍にする（HashMap は「超えたら」）
+ * - 2 倍にするとき（transfer）、同じ位置の組を新しい 2 つの位置に分けるとき、終わりの「同じ側に行く組の続き」はそのままの順で、
+ *   その前の組は 1 つずつ先頭に足す（順が逆になる）
+ * - 9 個目の組で容量が 64 未満なら tryPresize(容量の 2 倍)（必要な大きさまで何度か 2 倍にする）。null のキー・値は NullPointerException
  * LinkedHashMap・LinkedHashSet は入れた順、TreeMap・TreeSet は自然な順序（compareTo）。
  * Map.of・Set.of は本物では実行のたびに順序が変わる（乱数で決まる）ので、ここでは書いた順にする。
  */
@@ -24,7 +29,7 @@ const S = (s) => makeString(s);
 const unsupported = () => new JavaError('UnsupportedOperationException', null);
 
 /** マップの種類 → 順序の決め方 */
-const ORDER = { HashMap: 'hash', LinkedHashMap: 'linked', TreeMap: 'tree', Map: 'linked' };
+const ORDER = { HashMap: 'hash', LinkedHashMap: 'linked', TreeMap: 'tree', Map: 'linked', ConcurrentHashMap: 'chm' };
 /** 集合の種類 → 裏のマップの種類 */
 const SET_BACKING = { HashSet: 'HashMap', LinkedHashSet: 'LinkedHashMap', TreeSet: 'TreeMap', Set: 'Map' };
 export const MAP_KINDS = new Set(Object.keys(ORDER));
@@ -68,7 +73,9 @@ export function immutableEntry(key, value) {
   return e;
 }
 
-const order = (m) => ORDER[m.kind];
+/** 'chm'（ConcurrentHashMap）は、探し方・並べ方は 'hash' と同じ（2 倍にするときの順だけが違う） */
+const order = (m) => (ORDER[m.kind] === 'chm' ? 'hash' : ORDER[m.kind]);
+const isChm = (m) => m.kind === 'ConcurrentHashMap';
 const binOf = (m, e) => e.__h & (m.__t.cap - 1);
 
 /** 表の並び（entries）を、繰り返しの順に並べ直す */
@@ -78,6 +85,7 @@ function reorder(m) {
 
 /** キー k の組（なければ null）。HashMap は同じ位置・同じハッシュの組だけを、本物と同じく key.equals(相手) で比べる */
 function findEntry(m, k, ctx, hash) {
+  if (k === null && isChm(m)) throw new JavaError('NullPointerException', null);   // ConcurrentHashMap は null のキーを持てない
   if (order(m) === 'tree') {
     if (k === null && !m.__t.cmp) throw new JavaError('NullPointerException', null);
     return m.entries.find(e => cmpWith(m.__t.cmp, k, e.key, ctx) === 0) ?? null;
@@ -109,7 +117,17 @@ export function mapPut(m, k, v, ctx, { ifAbsent = false } = {}) {
     if (!ifAbsent || old === null) found.value = v;
     return old;
   }
+  if (isChm(m) && v === null) throw new JavaError('NullPointerException', null);
   const e = newEntry(k, v, h, t.seq++);
+  if (isChm(m)) {
+    const binCount = m.entries.filter(x => binOf(m, x) === binOf(m, e)).length;
+    m.entries.push(e);
+    reorder(m);
+    if (binCount >= 8 && t.cap < 64) chmPresize(m, t.cap * 2);
+    while (m.entries.length >= t.cap - (t.cap >>> 2)) chmTransfer(m);
+    t.modCount++;
+    return null;
+  }
   if (kind === 'tree') {
     // TreeMap：大きい方の最初の位置に入れる（はじめの 1 つも compare(key, key) で型を確かめる）
     if (m.entries.length === 0) cmpWith(m.__t.cmp, k, k, ctx);
@@ -126,6 +144,44 @@ export function mapPut(m, k, v, ctx, { ifAbsent = false } = {}) {
   }
   t.modCount++;
   return null;
+}
+
+/** ConcurrentHashMap の transfer：容量を 2 倍にし、各位置の組を本物と同じ順で 2 つの位置に分ける */
+function chmTransfer(m) {
+  const t = m.__t, n = t.cap;
+  const bins = new Map();
+  for (const e of m.entries) {
+    const i = binOf(m, e);
+    if (!bins.has(i)) bins.set(i, []);
+    bins.get(i).push(e);
+  }
+  let seq = 0;
+  const placed = [];
+  for (const bin of bins.values()) {
+    // 終わりの、同じ側（e.__h & n）に行く組の続き（lastRun）は、そのままの順
+    let runBit = bin[0].__h & n, last = 0;
+    for (let j = 1; j < bin.length; j++) {
+      const b = bin[j].__h & n;
+      if (b !== runBit) { runBit = b; last = j; }
+    }
+    let ln = runBit === 0 ? bin.slice(last) : [], hn = runBit !== 0 ? bin.slice(last) : [];
+    // その前の組は、1 つずつ先頭に足す
+    for (let j = 0; j < last; j++) {
+      if ((bin[j].__h & n) === 0) ln = [bin[j], ...ln];
+      else hn = [bin[j], ...hn];
+    }
+    placed.push(...ln, ...hn);
+  }
+  for (const e of placed) e.__seq = seq++;
+  t.seq = seq;
+  t.cap = n * 2;
+  reorder(m);
+}
+
+/** ConcurrentHashMap の tryPresize(size)：容量が tableSizeFor(size * 1.5 + 1) 以上になるまで 2 倍にする */
+function chmPresize(m, size) {
+  const c = tableSizeFor(size + (size >>> 1) + 1);
+  while (c > m.__t.cap - (m.__t.cap >>> 2)) chmTransfer(m);
 }
 
 /** キー k の組を除く。除いた値（なければ null）を返す */
@@ -159,6 +215,18 @@ const copyCapacity = (n) => (n === 0 ? 16 : tableSizeFor(Math.ceil(n / 0.75)));
 export function constructMap(kind, args, types, ctx) {
   const a0 = args[0];
   if (args.length === 0) return newMap(kind, types);
+  // ConcurrentHashMap(容量)：本物は tableSizeFor(1 + 容量 / 0.75)。ConcurrentHashMap(マップ)：16 から tryPresize(要素の数) して入れる
+  if (kind === 'ConcurrentHashMap') {
+    if (isInt(a0)) {
+      if (a0 < 0) throw new JavaError('IllegalArgumentException', null);
+      return newMap(kind, { ...types, cap: tableSizeFor(Math.floor(1 + a0 / 0.75)) });
+    }
+    if (a0 === null) throw new JavaError('NullPointerException', null);
+    const m = newMap(kind, types);
+    chmPresize(m, a0.entries.length);
+    putAll(m, a0, ctx);
+    return m;
+  }
   if (isInt(a0)) {
     if (a0 < 0) throw new JavaError('IllegalArgumentException', `Illegal initial capacity: ${a0}`);
     return newMap(kind, { ...types, cap: tableSizeFor(a0) });

@@ -112,6 +112,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-12（台帳 XR-053）**：スレッドの段階 1 を実装した（★5〜★7 は案 a）。スレッドごとに駆動役を持ち、止まる所（`join`・`sleep`・取れない鍵・終わり）で切り替える（`src/engine/threads.js`）。記録は共通コアの `FlowRecorder`、競合の候補は GoVisualizer の `race.js` の写し。`synchronized`（メソッド・文）・`AtomicInteger`・スレッドの中の例外・デッドロックの説明。組み込みのメソッドが呼ぶラムダ式の中では止まれない（エラーにする）。本物との比べ方は、出力（`_anyorder` は並べ替え、ほかのスレッドの例外の 1 行も）と、スレッドごとの変数の状態の変化（JDI）。サンプル `36_threads`。画面の言葉の差し替え（`messages`）は作業ブランチに頼む（[ADR-023](adr/ADR-023-threads.md) 追記）
 
+**2026-12-12（台帳 XR-053）**：スレッドの段階 2 を実装した（★8〜★10 は案 a）。`ExecutorService`（`newFixedThreadPool`・`newSingleThreadExecutor`・`submit`・`execute`・`shutdown`・`awaitTermination`・`close`）と `Future`、`wait`／`notify`／`notifyAll`、`CountDownLatch`、`ReentrantLock`、`ConcurrentHashMap`（繰り返しの順は本物の表の写し。`tests/chm.test.js`）。`shutdown()` を忘れたプールはエラーで止める（★8）。`notifyAll()` で起きたスレッドは待ち始めた順（★9）。コレクションのメソッドの呼び出しも競合の候補に数える。あわせて、ラムダ式の本体の検査例外を外側の `throws` で許していた誤りと、比べる道具が最初の `start()` の前を流れ 0 と数えていた誤りを直した。サンプル `37_producer_consumer`・`38_thread_pool`（[ADR-023](adr/ADR-023-threads.md) 段階 2 の追記）
+
 **2026-12-12**：`Arrays.asList`（本物と同じく配列のビュー。メモリのビューでは、リストの箱から配列の箱へ矢印 1 本）と `Arrays.deepToString` を足した（[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）
 
 **2026-12-12**：`new Scanner("10 20 30")` は、入力欄でなく、その文字列を Scanner ごとの位置で読むようにした（前は引数を見ずに入力欄を読んでいた）。`new Scanner()`・`new Scanner(5)` はコンパイルエラー（[ADR-005](adr/ADR-005-scanner-input.md) の追記）

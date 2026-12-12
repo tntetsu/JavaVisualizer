@@ -2,13 +2,13 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-12。スレッドの段階 1 と画面の `messages`（★6）は push 済み。スレッドの段階 2（★8〜★10 は案 a）を実装した。**コミットしていない**）
+## 0. 最新（2026-12-12。スレッドの段階 1 と画面の `messages`（★6）は push 済み。スレッドの段階 2（★8〜★10 は案 a）を実装してコミットした（`984e301`）。**push していない**）
 
 ### 今の状態
 
 - **push 済み**：`76db90f`（段階 1。公開済み：run 48968731607）、`66bd790`・`59d1590`・`de236e6`（deploy.yml の VISUALIZER_REF を `multilang-2026.12.12` に）。作業ブランチ `../JSVisualizer-multilang` の `dfecb39` とタグ `multilang-2026.12.12` も push 済み。CI run 48982611205 は build 成功。**`de236e6` 以後は公開していない**（公開すると `36_threads` の文言が「ゴルーチン」から「スレッド」の言葉になる）
 - **CppVisualizer の `scripts/siblings-accepted.json`** は、`check-siblings --accept` が比べる相手 `.12.11` 用に書き直した（コミットしていない。扱いは CppVisualizer のセッションで決めてもらう、と田中さんに伝えた）
-- **スレッドの段階 2（田中さん「このセッションで進めてください。★8〜★10 は案 a で」）＝ 実装した。コミットしていない**：
+- **スレッドの段階 2（田中さん「このセッションで進めてください。★8〜★10 は案 a で」）＝ 実装してコミットした（`984e301`。push していない）**：
   - `src/engine/threads.js`：`wait`／`notify`、`ReentrantLock`（`rlock`・`tryLock`・`runlock`）、`CountDownLatch`、`Future`、プール（`newPool`・`submit`・仕事を待つスレッド・`execute` の例外で代わりのスレッド・`shutdown`・`awaitTermination`）、★8 `PoolNotShutdownError`。`Future` の待ちは、仕事が始まった時点で `WAITING (Future of pool-1-thread-1)` に書き換える
   - `objects.js`（`Lock`・`Callable`・`ExecutorService`・`Future`・`CountDownLatch`・`ReentrantLock`・`TimeUnit`・例外 4 つ）、`interpreter.js`（`concurrentMethod`・`monitorMethod`・プールと Future の箱の欄・`closeResource` をジェネレーターに・コレクションのメソッドを競合の候補に）、`check.js`（`Callable`・FI の `throws`・`java.util.concurrent(.locks)` の import・表 7 つ・`Object.hasOwn`）、`maps.js`（★10 `ConcurrentHashMap` の `transfer`・`tryPresize`）、`java-debugger.js`（★8 の文面と英語）
   - **段階 1 からの誤りを 2 つ直した**：ラムダ式の本体の検査例外を外側の `throws` で許していた（`new Thread(() -> Thread.sleep(10))` は本物ではコンパイルエラー）。`tests/tools/state-changes.js` が最初の `start()` の前のイベントを流れ 0 と数えていた
@@ -21,8 +21,8 @@
 
 ### 次にやること
 
-1. 3 つの確認を流し直している（1 回目は test:dom が 33 本・2343 件同じ、わざと壊す確認（mutation）は 43 通りすべて検出、coverage:check だけ上の 20 行で落ちた）。通ったらコミット（test:dom の違いは新しいサンプル 2 本のほかに出ないはず。出たら読む。コミットのメッセージに test:dom と、段階 1 の比べる道具の誤りを直したことを書く）
-2. push・公開は田中さんに尋ねてから
+1. 3 つの確認は通った：coverage:check（行 99.5%・分岐 92.1%。理由のない行なし）、test:dom（33 本・2343 件が変更前と同じ。新しいサンプル 2 本は比べる相手なし）、わざと壊す確認（mutation）（変わった通りすべて検出）
+2. **push・公開は田中さんに尋ねてから**（push すると CI が走る。公開すると、段階 1 の画面の文言（★6）と段階 2 がまとめて出る）
 3. 次にタグを上げる依頼が来たら、CLAUDE.md の決まりに従う（コミットまで尋ねずに進め、push はしない）
 
 ### 利用者とのやり取りで決まっていること

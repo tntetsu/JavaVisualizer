@@ -1136,6 +1136,7 @@ function instanceOf(v, t) {
   if (SET_KINDS.has(t)) return isSet(v) && (v.__jset === t || (t === 'HashSet' && v.__jset === 'LinkedHashSet'));
   if (t === 'StringBuilder') return isStringBuilder(v);
   if (BOXES[t]) return argDistance(v, BOXES[t]) === 0;
+  if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
   if (isArrayType(t)) return isArray(v);
   if (isJObject(v)) return isSubtypeName(v.cls, t);

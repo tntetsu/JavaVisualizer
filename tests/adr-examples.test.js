@@ -1040,3 +1040,73 @@ test('ADR-025 例 3：型引数と合わない実装・値・引数は、javac �
   assert.equal(compileError(IFACES('        Box<Integer> b = new Holder<>("x");'))?.javac, 'incompatible types: cannot infer type arguments for Holder<>');
   assert.equal(compileError(IFACES('        Transformer<String, Integer> len = s -> s.length();\n        len.apply(3);'))?.javac, 'method apply in interface Transformer<A,B> cannot be applied to given types;');
 });
+
+// ── ADR-026：ワイルドカードの型引数 ──
+
+const WILD = (body) => `import java.util.*;
+public class Main {
+    static double sum(List<? extends Number> xs) {
+        double s = 0;
+        for (Number x : xs) s += x.doubleValue();
+        return s;
+    }
+    static void printAll(List<?> xs) {
+        for (Object x : xs) System.out.print(x + " ");
+        System.out.println(xs.size());
+    }
+    static void addOnes(List<? super Integer> out, int n) {
+        for (int i = 0; i < n; i++) out.add(1);
+    }
+    static <T extends Comparable<? super T>> T maxOf(List<? extends T> xs) {
+        T best = xs.get(0);
+        for (T x : xs) if (x.compareTo(best) > 0) best = x;
+        return best;
+    }
+    public static void main(String[] args) {
+${body}
+    }
+}
+`;
+
+test('ADR-026 例 1：? extends・?・? super・Comparable<? super T> が動き、変数の型は書いたとおり（List<? extends Number> xs）見せる', async () => {
+  const src = WILD([
+    '        System.out.println(sum(List.of(1, 2, 3)) + " " + sum(List.of(1.5, 2.5)));',
+    '        printAll(List.of("x", "y"));',
+    '        List<Number> nums = new ArrayList<>();',
+    '        addOnes(nums, 2);',
+    '        System.out.println(nums);',
+    '        System.out.println(maxOf(List.of(1, 2, 3)) + " " + maxOf(List.of("b", "c", "a")));',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['6.0 4.0', 'x y 2', '[1, 1]', '3 c']);
+  assert.equal((await frameView(src, 'sum')).xs, 'List<? extends Number> xs');
+  assert.equal((await frameView(src, 'printAll')).xs, 'List<?> xs');
+  assert.equal((await frameView(src, 'addOnes')).out, 'List<? super Integer> out');
+});
+
+test('ADR-026 例 2：? extends から読んだ値は上限の型、? と ? super は Object。? extends・? には null のほかは足せない。? super Integer には Integer を足せる', () => {
+  assert.deepEqual(output(WILD([
+    '        List<? extends Number> ro = List.of(1, 2);',
+    '        Number n = ro.get(0);',
+    '        List<?> any = new ArrayList<>(List.of("a"));',
+    '        Object o = any.get(0);',
+    '        any.add(null);',
+    '        List<? super Integer> sink = new ArrayList<Number>();',
+    '        sink.add(5);',
+    '        Object s = sink.get(0);',
+    '        System.out.println(n + " " + o + " " + any + " " + s);',
+  ].join('\n'))), ['1 a [a, null] 5']);
+  const javac = (body) => compileError(WILD(body))?.javac;
+  assert.equal(javac('        List<? extends Number> xs = new ArrayList<Integer>();\n        xs.add(1);'), 'no suitable method found for add(int)');
+  assert.equal(javac('        List<?> xs = new ArrayList<String>();\n        xs.add("a");'), 'no suitable method found for add(String)');
+  assert.equal(javac('        List<? extends Number> xs = List.of(1);\n        Integer v = xs.get(0);'), 'incompatible types: CAP#1 cannot be converted to Integer');
+  assert.equal(javac('        List<? super Integer> xs = new ArrayList<Number>();\n        Integer v = xs.get(0);'), 'incompatible types: CAP#1 cannot be converted to Integer');
+  assert.equal(javac('        List<? super Integer> xs = new ArrayList<Number>();\n        xs.add(1.5);'), 'no suitable method found for add(double)');
+});
+
+test('ADR-026 例 3：List<Number> に ArrayList<Integer> は入らない。javac と同じ文面で、日本語の説明はワイルドカードを勧める', async () => {
+  const { localizeJavaError } = await import('../src/lang/java.js');
+  const e = compileError(WILD('        List<Number> xs = new ArrayList<Integer>();'));
+  assert.equal(e.javac, 'incompatible types: ArrayList<Integer> cannot be converted to List<Number>');
+  assert.match(e.message, /ArrayList<Integer> は List<Number> に入れられません（型引数が違う総称の型は、親子の関係になりません）。読むだけなら List<\? extends Number> と書きます/);
+  assert.match(localizeJavaError(e.message, 'en'), /incompatible types: ArrayList<Integer> cannot be converted to List<Number>$/);
+});

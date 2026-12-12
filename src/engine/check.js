@@ -17,7 +17,75 @@ import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unbo
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
 import { substType, classTypeMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
-const err = (ja, loc, javac) => new JavaCompileError(ja, loc, javac);
+const err = (ja, loc, javac) => new JavaCompileError(capText(ja, true), loc, capText(javac, false));
+
+// ── ワイルドカードとキャプチャ（ADR-026） ─────────────────────────────────────
+// 本物と同じく、ワイルドカードの型（List<? extends Number>）の式は、読んだ所で ? を名前のない型 CAP#n（上限・下限つき）に置き換える。
+// 型の文字列には通し番号の CAP#n を使い、誤りの文面を作るときに、文面の中で出てきた順に CAP#1・CAP#2 と振り直す（javac と同じ）
+
+/** ワイルドカードの型引数なら { kind: 'extends'|'super'|null, bound } */
+const wildOf = (a) => {
+  const m = typeof a === 'string' && a.match(/^\?(?: (extends|super) (.+))?$/);
+  return m ? { kind: m[1] ?? null, bound: m[2] ?? null } : null;
+};
+/** CAP#n → { upper, lower, wild }（検査のたびに作り直す） */
+let captures = new Map();
+let capCount = 0;
+const isCap = (t) => typeof t === 'string' && captures.has(t);
+/** 誤りの文面の CAP#n を、出てきた順に振り直す。日本語の説明では、もとのワイルドカードも書き添える */
+function capText(text, ja) {
+  if (typeof text !== 'string' || !text.includes('CAP#')) return text;
+  const order = new Map();
+  return text.replace(/CAP#\d+/g, (c) => {
+    if (!order.has(c)) order.set(c, order.size + 1);
+    const w = captures.get(c)?.wild;
+    return `CAP#${order.get(c)}${ja && w ? `（${w}）` : ''}`;
+  });
+}
+/** 型 t の一番外の型引数のワイルドカードを、新しい CAP#n に置き換える（キャプチャ）。境界は、自作の総称クラスなら型パラメータの境界も使う */
+function captureType(t, classes) {
+  if (typeof t !== 'string' || !t.includes('?') || /^(class|builtin):/.test(t) || t.endsWith(']')) return t;
+  const ta = typeArgs(t);
+  if (!ta.some(wildOf)) return t;
+  const tps = classes?.get(baseType(t))?.typeParams ?? [];
+  return `${baseType(t)}<${ta.map((a, i) => {
+    const w = wildOf(a);
+    if (!w) return a;
+    const name = `CAP#${++capCount}`;
+    const declared = tps[i]?.bound ?? null;
+    captures.set(name, { upper: (w.kind === 'extends' ? w.bound : declared) ?? 'Object', lower: w.kind === 'super' ? w.bound : null, wild: a });
+    return name;
+  }).join(',')}>`;
+}
+/** キャプチャを戻す（var の型・評価器への印に使う）：一番外の CAP#n は上限、型引数の中の CAP#n はもとのワイルドカード */
+function uncapture(t, top = true) {
+  if (typeof t !== 'string' || !t.includes('CAP#')) return t;
+  if (isCap(t)) return top ? uncapture(captures.get(t).upper, true) : captures.get(t).wild;
+  const ta = typeArgs(t);
+  return ta.length ? `${baseType(t)}<${ta.map(a => uncapture(a, false)).join(',')}>` : t;
+}
+/** ワイルドカードの型引数を外した型（List<? super Integer> → List<Integer>。new の <> の推論・ラムダ式の入れる先に使う。JLS 9.9） */
+function dewild(t) {
+  if (typeof t !== 'string' || !t.includes('?')) return t;
+  const ta = typeArgs(t);
+  if (!ta.length) return t;
+  return `${baseType(t)}<${ta.map(a => { const w = wildOf(a); return w ? (w.bound ?? 'Object') : a; }).join(',')}>`;
+}
+/** 型引数 f が、型引数 t（ワイルドカードかもしれない）に含まれるか（List<Integer> は List<? extends Number> に入る。JLS 4.5.1） */
+function argContained(f, t, classes) {
+  if (f === t) return true;
+  const w = wildOf(t);
+  if (!w) return false;
+  if (!w.kind) return true;
+  const fw = wildOf(f);
+  if (w.kind === 'extends') {
+    if (fw) return fw.kind === 'extends' ? assignable(fw.bound, w.bound, classes) : w.bound === 'Object';
+    return assignable(f, w.bound, classes);
+  }
+  if (fw) return fw.kind === 'super' && assignable(w.bound, fw.bound, classes);
+  return assignable(w.bound, f, classes);
+}
+const argsContained = (fa, ta, classes) => fa.length === ta.length && fa.every((f, i) => argContained(f, ta[i], classes));
 
 /** いま調べているメソッドで使える型パラメータ：名前 → 境界の型（なければ null）。ADR-015 */
 let tvars = new Map();
@@ -120,8 +188,9 @@ const FUNCTIONAL_DEFAULTS = {
  * 型 t が関数型インターフェースなら、その抽象メソッドの { name, params, ret }。そうでなければ null。
  * 自作のインターフェースは、抽象メソッドがちょうど 1 つのもの
  */
-function fiDescriptor(t, classes) {
-  if (!t || typeof t !== 'string') return null;
+function fiDescriptor(t0, classes) {
+  if (!t0 || typeof t0 !== 'string') return null;
+  const t = dewild(t0);   // Function<? super T, ? extends R> のラムダ式は Function<T, R> として調べる（JLS 9.9。ADR-026）
   const base = baseType(t);
   // 型引数の _ は「分からない」（Stream の map(x -> …) の戻り値の型など。ADR-011）
   if (FUNCTIONAL[base] && !classes.has(base)) return FUNCTIONAL[base](typeArgs(t).map(x => (x === '_' ? null : x ?? null)));
@@ -150,6 +219,9 @@ function assignable(from, to, classes, node) {
   if (from === '<lambda>') return to === null || fiDescriptor(to, classes) !== null;   // ラムダ式は関数型インターフェースに入る
   if (from === null || to === null || to === 'var') return true;
   if (from === to) return true;
+  // キャプチャ（ADR-026）：CAP#n の値は上限の型として入る。CAP#n に入るのは、下限（? super X の X）に入るものと null だけ
+  if (isCap(from)) return to === 'Object' || (!isPrimitiveType(to) && assignable(captures.get(from).upper, to, classes));
+  if (isCap(to)) return from === 'null' || (!!captures.get(to).lower && assignable(from, captures.get(to).lower, classes));
   // 型パラメータ（ADR-015）：T の値は Object と境界の型に入る。T の変数に入るのは T と null だけ
   if (tvars.has(from)) {
     if (to === 'Object') return true;
@@ -171,6 +243,8 @@ function assignable(from, to, classes, node) {
   }
   if (from === 'null') return true;
   if (to === 'Object') return true;
+  // Number には、数のラッパー型と、包めば数のラッパー型になるプリミティブ型が入る（ADR-026）
+  if (to === 'Number') return NUMBER_BOXES.has(from) || NUMBER_BOXES.has(boxType(from));
   if (isPrimitiveType(from)) return boxType(from) === to;   // ボクシング（int → Integer）
   if (isArrayType(from) || isArrayType(to)) return from === to;
   // ジェネリクス：型の名前が継承の関係にあり、型引数が同じ（<> や型引数なしはどれとも合う）
@@ -180,12 +254,12 @@ function assignable(from, to, classes, node) {
   if (ucls && fb !== tb && !COLL_SUPER[fb]) {
     if (!isSubtypeName(ucls, tb)) return false;
     const ta = typeArgs(to), fa = declaredSuperArgs(ucls, tb, from);
-    return !ta.length || !fa || fa.join(',') === ta.join(',');
+    return !ta.length || !fa || argsContained(fa, ta, classes);
   }
   if (fb !== from || tb !== to || COLL_SUPER[fb]) {
     if (!(fb === tb || (COLL_SUPER[fb] ?? []).includes(tb))) return false;
     const fa = typeArgs(from), ta = typeArgs(to);
-    return fa.length === 0 || ta.length === 0 || fa.join(',') === ta.join(',');
+    return fa.length === 0 || ta.length === 0 || argsContained(fa, ta, classes);
   }
   // クラスの継承・インターフェースの実装（Comparable<Student> は Comparable として見る）
   const fc = classes.get(baseType(from)) ?? BUILTIN_CLASSES.get(baseType(from));
@@ -229,6 +303,11 @@ function incompatibleValue(from, to, node) {
   if (name === 'collect' && from && baseType(from) === baseType(to)) {
     return err(`集めた結果（${from}）は ${to} の変数に入れられません（要素の型が違います）`, node.loc, 'incompatible types: inference variable T has incompatible bounds');
   }
+  // List.of(…)・Set.of(…) の要素の型が、入れる先の要素の型と合わない（ADR-026）
+  if (name === 'of' && /^(List|Set)$/.test(node.callee.object.name ?? '') && from && baseType(from) === baseType(to)) {
+    return err(`${node.callee.object.name}.of(…) の結果（${from}）は ${to} の変数に入れられません（要素の型が違います）`, node.loc,
+      'incompatible types: inference variable E has incompatible bounds');
+  }
   // Arrays.asList(…) の要素の型が、入れる先のリストの要素の型と合わない（ADR-024）
   if (name === 'asList' && node.callee.object.name === 'Arrays' && from && baseType(from) === baseType(to)) {
     return err(`Arrays.asList(…) の結果（${from}）は ${to} の変数に入れられません（要素の型が違います。int[] は 1 つの要素になります）`, node.loc,
@@ -241,6 +320,12 @@ function incompatible(from, to, loc) {
   if (isNumericType(from) && isNumericType(to)) {
     return err(`${from} の値を ${to} の変数に入れると、値が失われるおそれがあります（入れるなら (${to}) でキャストします）`, loc,
       `incompatible types: possible lossy conversion from ${from} to ${to}`);
+  }
+  // 型引数だけが違う総称の型（List<Integer> → List<Number>）。総称の型は不変なので、読むだけならワイルドカードを勧める（ADR-026）
+  const fa = typeArgs(from ?? ''), ta = typeArgs(to ?? '');
+  if (fa.length === 1 && ta.length === 1 && !wildOf(ta[0]) && fa[0] !== ta[0] && !isCap(fa[0]) && assignableType(fa[0], ta[0])) {
+    return err(`${from} は ${to} に入れられません（型引数が違う総称の型は、親子の関係になりません）。読むだけなら ${baseType(to)}<? extends ${ta[0]}> と書きます`, loc,
+      `incompatible types: ${from} cannot be converted to ${to}`);
   }
   return err(`${from} の値は ${to} の変数に入れられません`, loc, `incompatible types: ${from} cannot be converted to ${to}`);
 }
@@ -346,6 +431,16 @@ const SB_METHODS = {
 };
 
 /** ラッパー型（Integer など）のインスタンスのメソッドの戻り値の型（ADR-007） */
+/** addAll を書いてあるクラス（javac の文面に出る。HashSet は AbstractCollection のものを使う。ADR-026） */
+const ADDALL_OWNER = {
+  HashSet: 'class AbstractCollection<E#1>', LinkedHashSet: 'class AbstractCollection<E#1>', PriorityQueue: 'class AbstractQueue<E#1>', Queue: 'interface Collection<E#1>',
+};
+/** Number に入るラッパー型（ADR-026） */
+const NUMBER_BOXES = new Set(['Integer', 'Long', 'Double', 'Short', 'Byte']);
+/** Number のメソッドの戻り値の型（ADR-026） */
+const NUMBER_METHODS = {
+  intValue: 'int', longValue: 'long', doubleValue: 'double', shortValue: 'short', byteValue: 'byte', equals: 'boolean', toString: 'String', hashCode: 'int',
+};
 const WRAPPER_METHODS = {
   equals: 'boolean', compareTo: 'int', intValue: 'int', longValue: 'long', doubleValue: 'double', charValue: 'char',
   booleanValue: 'boolean', toString: 'String', hashCode: 'int',
@@ -654,7 +749,14 @@ let assignableType = () => true;
 
 /** 式に静的な型の印を付ける（NullPointerException の詳しいメッセージで使う。ADR-006） */
 function markType(n, key, t) {
-  if (t) Object.defineProperty(n, key, { value: t, enumerable: false, configurable: true });
+  if (t) Object.defineProperty(n, key, { value: uncaptureDeep(t), enumerable: false, configurable: true });
+}
+/** 印の値（型の文字列・その配列・型引数の表）から、キャプチャを戻す（評価器・画面は CAP#n を知らない。ADR-026） */
+function uncaptureDeep(t) {
+  if (typeof t === 'string') return uncapture(t);
+  if (Array.isArray(t)) return t.map(uncaptureDeep);
+  if (t && typeof t === 'object' && Object.getPrototypeOf(t) === Object.prototype) return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, uncaptureDeep(v)]));
+  return t;
 }
 
 /** javac のメッセージの、クラスの種類の書き方（constructor P in record P） */
@@ -696,6 +798,8 @@ class Locals {
  */
 export function check(ast, classes) {
   assignableType = (from, to) => assignable(from, to, classes);
+  captures = new Map();
+  capCount = 0;
   /**
    * 抽象クラスでないクラス・enum が、上のクラス・インターフェースの抽象メソッドをすべて実装しているか（ADR-008）。
    * Comparable<T> の compareTo は、引数 1 つの compareTo があればよい
@@ -745,11 +849,13 @@ export function check(ast, classes) {
     if (tvars.has(t)) return assignable(t, bound, classes);
     if (baseType(bound) === 'Comparable') {
       const want = typeArgs(bound)[0];
-      if (t === 'String' || BOXES[t]) return !want || want === t;
+      // Comparable<? super T> も（ADR-026）
+      const ok = (x) => !want || argContained(x, want, classes);
+      if (t === 'String' || BOXES[t]) return ok(t);
       const cls = classes.get(baseType(t));
       for (const k of cls ? lookupOrder(cls) : []) {
         const i = (k.node?.interfaces ?? []).find(x => baseType(x) === 'Comparable');
-        if (i) return !want || typeArgs(i).length === 0 || typeArgs(i)[0] === want;
+        if (i) return typeArgs(i).length === 0 || ok(typeArgs(i)[0]);
       }
       return false;
     }
@@ -763,6 +869,12 @@ export function check(ast, classes) {
    */
   function unify(p, a, vars, found) {
     if (!p || a === null || a === undefined || a === '<lambda>' || a === 'null') return;
+    // List<? extends T> に List<Integer> を渡したら T は Integer（ADR-026）。渡した側のワイルドカードは境界で照らす
+    const pw = wildOf(p);
+    if (pw) { if (!pw.bound) return; p = pw.bound; }
+    const aw = wildOf(a);
+    if (aw) { if (!aw.bound) return; a = aw.bound; }
+    if (isCap(a) && !vars.has(p)) a = captures.get(a).upper;
     if (vars.has(p)) { (found[p] ??= []).push(isPrimitiveType(a) ? boxType(a) : a); return; }
     if (isArrayType(p)) {
       if (!isArrayType(a)) return;
@@ -874,7 +986,8 @@ export function check(ast, classes) {
   }
 
   /** new ArrayList<>() の <> を、代入先の型（List<Integer>・Map<String,Integer>）から決める（要素の型の印に使う） */
-  function inferDiamond(init, target) {
+  function inferDiamond(init, target0) {
+    const target = dewild(target0);   // new ArrayList<>() を List<? super Integer> に入れるなら ArrayList<Integer>（ADR-026）
     if (init?.type === 'NewExpression' && init.genericType?.endsWith('<>') && target && typeArgs(target).length) {
       markType(init, 'elemType', typeArgs(target)[0]);
       markType(init, 'typeArgs', typeArgs(target));
@@ -969,7 +1082,10 @@ export function check(ast, classes) {
   function knownType(t, loc) {
     const base = baseType(t.replace(/(\[\])+$/, ''));
     const targs = typeArgs(t.replace(/(\[\])+$/, ''));
-    for (const a of targs) {
+    for (const a0 of targs) {
+      const w = wildOf(a0);
+      if (w && !w.bound) continue;
+      const a = w ? w.bound : a0;
       if (isPrimitiveType(a)) throw err(`型引数にはプリミティブ型（${a}）は使えません（${boxType(a)} を使います）`, loc, 'unexpected type');
       knownType(a, loc);
     }
@@ -996,7 +1112,7 @@ export function check(ast, classes) {
       });
     }
     if (base === 'float') throw err('float はまだ対応していません（小数は double を使います）', loc, 'float is not supported yet');
-    if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object') return;
+    if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object' || base === 'Number') return;
     if (base === 'Scanner' || base === 'Random' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
     if (base === 'StringBuilder') return;
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
@@ -1182,7 +1298,7 @@ export function check(ast, classes) {
               throw err(`var の変数 ${d.id.name} にはラムダ式を入れられません（Function<Integer, Integer> などの型を書きます）`, d.loc, `cannot infer type for local variable ${d.id.name}`);
             }
             const vt = exprT(d.init, t, locals, ctx);
-            if (t === 'var') t = vt;
+            if (t === 'var') t = uncapture(vt);   // var の型は、キャプチャを戻した型（List<? extends Number>・Number。ADR-026）
             else if (!assignable(vt, t, classes, d.init)) throw incompatibleValue(vt, t, d.init);
             markUnbox(d.init, vt, t);
           }
@@ -1214,7 +1330,7 @@ export function check(ast, classes) {
         if (ct !== null && !isArrayType(ct) && !isListType && userElem === undefined) throw err('拡張 for 文（for (型 変数 : …)）で繰り返せるのは配列とリストだけです', s.right.loc, 'for-each not applicable to expression type');
         const inner = new Locals(locals);
         const et = ct === null ? null : isListType ? (typeArgs(ct)[0] ?? 'Object') : userElem !== undefined ? userElem : elemTypeOf(ct);
-        const vt = s.varType === 'var' ? et : s.varType;
+        const vt = s.varType === 'var' ? uncapture(et) : s.varType;
         if (s.varType !== 'var' && !assignable(et, vt, classes)) throw incompatible(et, vt, s.left.loc);
         if (locals.get(s.left.name) !== undefined) throw redeclared(s.left.name, s.left.loc, ctx);
         inner.vars.set(s.left.name, vt);
@@ -1660,9 +1776,25 @@ export function check(ast, classes) {
     throw err(`マップ（${baseType(ot)}）に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
   }
 
+  /**
+   * addAll(コレクション) の引数は Collection<? extends E>（List<Integer> に List<String> は足せない。? extends Number のリストには
+   * 何も足せない。ADR-026）。List は addAll(位置, …) もあるので javac は「当てはまるメソッドがない」、ほかは「渡せない」と書く
+   */
+  function collAllArg(n, ot, E, argTypes, i) {
+    const a = argTypes[i], arg = n.arguments[i];
+    // 空の List.of()・Set.of() は、要素の型が渡す先から決まる
+    if (arg?.type === 'CallExpression' && arg.callee.property?.name === 'of' && arg.arguments.length === 0) return;
+    if (!a || !E || assignable(a, `Collection<? extends ${E}>`, classes)) return;
+    const b = baseType(ot);
+    const javac = LIST_TYPES.has(b) ? `no suitable method found for addAll(${argTypes.join(',')})`
+      : `method addAll in ${ADDALL_OWNER[b] ?? ownerText(b).replace('<E>', '<E#1>')} cannot be applied to given types;`;
+    throw err(`${E} の要素の入れ物に、${a} の要素は足せません`, n.loc, javac);
+  }
+
   /** Set・Collection のメソッドの戻り値の型（ADR-009） */
   function setCallType(n, name, ot, argTypes, loc) {
     const E = typeArgs(ot)[0] ?? 'Object';
+    if (name === 'addAll') collAllArg(n, ot, E, argTypes, 0);
     switch (name) {
       case 'size': case 'hashCode': return 'int';
       // remove は Collection.remove(Object)：受け手が ArrayList・LinkedList でも、値で除く（ADR-019）
@@ -1746,6 +1878,7 @@ export function check(ast, classes) {
       }
     }
     if (LIST_TYPES.has(b)) return undefined;
+    if (name === 'addAll') collAllArg(n, ot, E, argTypes, 0);
     switch (name) {
       case 'size': case 'hashCode': return 'int';
       case 'remove': markType(n, 'argTypes', ['Object']); return 'boolean';   // Collection.remove(Object)
@@ -1765,8 +1898,12 @@ export function check(ast, classes) {
       inferDiamond(n.arguments[i], E);
       if (!assignable(argTypes[i], E, classes)) {
         // add は add(E) と add(int, E) の 2 つの形があるので、javac は「当てはまるメソッドがない」と書く
-        const javac = name === 'add' ? `no suitable method found for add(${argTypes.join(',')})` : `incompatible types: ${argTypes[i]} cannot be converted to ${E}`;
-        throw err(`${E} のリストに ${argTypes[i]} の値は入れられません`, n.loc, javac);
+        // 要素の型がキャプチャ（List<? extends Number> の set）なら、javac は「このメソッドには渡せない」と書く（ADR-026）
+        const javac = name === 'add' ? `no suitable method found for add(${argTypes.join(',')})`
+          : isCap(E) ? `method ${name} in ${ownerText(baseType(ot))} cannot be applied to given types;`
+            : `incompatible types: ${argTypes[i]} cannot be converted to ${E}`;
+        const why = isCap(E) ? `（${captures.get(E).wild} のリストには、何の型が入っているか分からないので、null のほかは入れられません）` : '';
+        throw err(`${E} のリストに ${argTypes[i]} の値は入れられません${why}`, n.loc, javac);
       }
     };
     const indexArg = (i) => {
@@ -1777,7 +1914,7 @@ export function check(ast, classes) {
     switch (name) {
       case 'size': case 'indexOf': case 'lastIndexOf': case 'hashCode': return 'int';
       case 'isEmpty': case 'contains': case 'equals': return 'boolean';
-      case 'addAll': if (argTypes.length === 2) indexArg(0); return 'boolean';   // addAll(コレクション)・addAll(位置, コレクション)
+      case 'addAll': if (argTypes.length === 2) indexArg(0); collAllArg(n, ot, E, argTypes, argTypes.length - 1); return 'boolean';   // addAll(コレクション)・addAll(位置, コレクション)
       case 'clear': case 'sort': return 'void';
       case 'toString': return 'String';
       case 'iterator': return `Iterator<${E}>`;
@@ -1875,7 +2012,8 @@ export function check(ast, classes) {
     }
     const name = c.property.name;
     if (c.object.type === 'Super') return ctx.cls.superClass?.builtin ? null : userCall(ctx.cls.superClass, name);
-    const ot = pre ? pre.ot : expr(c.object, locals, ctx);
+    let ot = pre ? pre.ot : expr(c.object, locals, ctx);
+    while (isCap(ot)) ot = captures.get(ot).upper;   // CAP#n の値のメソッドは、上限の型のメソッド（ADR-026）
     markType(n, 'recvType', ot?.startsWith('class:') ? ot.slice(6) : ot);
     if (ot === null) return null;
     if (ot.startsWith('builtin:')) {
@@ -1967,6 +2105,10 @@ export function check(ast, classes) {
       if (!(name in SB_METHODS)) throw err(`StringBuilder に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
       return SB_METHODS[name];
     }
+    if (ot === 'Number') {
+      if (!(name in NUMBER_METHODS)) throw err(`Number に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
+      return NUMBER_METHODS[name];
+    }
     if (BOXES[ot]) {
       if (!(name in WRAPPER_METHODS)) throw err(`${ot} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
       return WRAPPER_METHODS[name];
@@ -1995,7 +2137,9 @@ export function check(ast, classes) {
   function tvarCallType(n, ot, name, argTypes, loc) {
     const b = tvars.get(ot);
     if (b && baseType(b) === 'Comparable' && name === 'compareTo') {
-      const want = typeArgs(b)[0];
+      const want0 = typeArgs(b)[0], w = wildOf(want0);
+      // Comparable<? super T> の compareTo には T を渡せる（キャプチャの下限。ADR-026）
+      const want = w ? (w.kind === 'super' ? w.bound : 'null') : want0;
       // javac は Comparable の型パラメータ T を、同じ名前の型パラメータと区別して T#2 と書く
       const javac = `method compareTo in interface Comparable<${ot === 'T' ? 'T#2' : 'T'}> cannot be applied to given types;`;
       if (argTypes.length !== 1 || (want && !assignable(argTypes[0], want, classes))) {
@@ -2058,7 +2202,11 @@ export function check(ast, classes) {
     return type;
   }
 
+  /** 式の型。ワイルドカードの型引数はキャプチャする（ADR-026） */
   function expr(n, locals, ctx) {
+    return captureType(exprRaw(n, locals, ctx), classes);
+  }
+  function exprRaw(n, locals, ctx) {
     if (!n) return null;
     switch (n.type) {
       case 'Literal':
@@ -2112,7 +2260,7 @@ export function check(ast, classes) {
         return t;
       }
       case 'AssignmentExpression': {
-        const lt = expr(n.left, locals, ctx);
+        const lt = exprRaw(n.left, locals, ctx);   // 入れる先は、宣言した型（キャプチャしない）
         requireAssignable(n.left, locals, ctx, n.operator !== '=');
         if (n.operator === '=') inferDiamond(n.right, lt);
         const rt = exprT(n.right, lt, locals, ctx);
@@ -2159,7 +2307,8 @@ export function check(ast, classes) {
         }
         const name = n.property.name;
         if (n.object.type === 'Super') return instanceFields(ctx.cls.superClass).find(f => f.name === name)?.type ?? null;
-        const ot = expr(n.object, locals, ctx);
+        let ot = expr(n.object, locals, ctx);
+        while (isCap(ot)) ot = captures.get(ot).upper;
         markType(n, 'objType', ot);
         if (ot === null) return null;
         if (isArrayType(ot)) {

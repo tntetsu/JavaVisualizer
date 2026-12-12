@@ -291,8 +291,12 @@ export function parse(src) {
         // ArrayList<Integer> → 'ArrayList<Integer>'、ArrayList<> → 'ArrayList<>'（型引数は静的な検査で使う。ADR-007）
         const [base, targs] = kids(n);
         const list = targs ? kids(targs).filter(c => c.name !== '<' && c.name !== '>' && c.name !== ',') : [];
-        if (list.some(c => c.name === 'Wildcard')) unsupported('ワイルドカード（?）の型引数', n);
         return `${typeOf(base)}<${list.map(typeOf).join(',')}>`;
+      }
+      case 'Wildcard': {
+        // ? ・ ? extends Number ・ ? super Integer（ADR-026）
+        const [kw, bound] = kids(n);
+        return kw ? `? ${kw.name} ${typeOf(bound)}` : '?';
       }
       case 'ArrayType': {
         const [base, ...dims] = kids(n);
@@ -331,7 +335,7 @@ export function parse(src) {
   }
   /** 型引数の並び（Main.<Integer>max(…) の <Integer>）→ 型の文字列の配列 */
   const typeArgList = (ta) => kids(ta).filter(c => c.name !== '<' && c.name !== '>' && c.name !== ',').map(c => {
-    if (c.name === 'Wildcard') unsupported('ワイルドカード（?）の型引数', c);
+    if (c.name === 'Wildcard') unsupported('ワイルドカード（?）の型引数', c);   // Main.<?>m() は Java でも書けない
     return typeOf(c);
   });
 

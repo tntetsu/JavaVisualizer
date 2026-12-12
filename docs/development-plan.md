@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-025 -->
+<!-- 反映済み: ADR-026 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -117,6 +117,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-12**：ストリームの `flatMap` を足した（本物と同じく要素ごとに進む）。あわせて `List.of(List.of(1, 2), List.of())` の型と `List::stream` のメソッド参照を直した（[ADR-011](adr/ADR-011-streams.md) の追記）
 
 **2026-12-12**：総称のインターフェース（`interface Box<T>`・`interface Transformer<A, B>`）と、総称クラスの継承（`class Square extends Shape<Integer>`）を足した。親の型引数で親のメソッドの型を置き換えて、呼び出し・実装・推論を調べる。あわせて、自作のインターフェースのラムダ式の値で `default` メソッドを呼ぶと本体を呼んでいた誤りを直した（[ADR-025](adr/ADR-025-generic-interfaces.md)）
+
+**2026-12-12**：ワイルドカードの型引数（`List<? extends Number>`・`List<?>`・`List<? super Integer>`）と `Number` 型を足した。本物と同じく、読んだ所でワイルドカードを名前のない型（`CAP#1`）に置き換えて調べるので、`? extends` に足せない・`? super` から読んだ値は `Object` などの誤りが javac と同じ文面になる。`List<Number> xs = new ArrayList<Integer>()` の誤りも本物と同じ文面にし、`addAll` の引数の型も調べるようにした（[ADR-026](adr/ADR-026-wildcards.md)）
 
 ## 5. MVP の対象範囲（Phase 2）
 

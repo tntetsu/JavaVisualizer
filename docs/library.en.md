@@ -283,7 +283,6 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | `assert` | `assert 1 > 0;` | SyntaxError (not supported) |
 | Anonymous classes | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError (not supported) |
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
-| Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |
 | Threads | `Thread t = new Thread(() -> { });` | CompileError (cannot find symbol) |

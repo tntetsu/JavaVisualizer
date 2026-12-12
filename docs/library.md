@@ -283,7 +283,6 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `assert` | `assert 1 > 0;` | SyntaxError（not supported） |
 | 匿名クラス | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError（not supported） |
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
-| ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |
 | スレッド | `Thread t = new Thread(() -> { });` | CompileError（cannot find symbol） |

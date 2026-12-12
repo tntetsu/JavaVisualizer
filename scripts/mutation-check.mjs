@@ -87,6 +87,11 @@ const MUTATIONS = [
     from: '    const asOwner = recv && recvCls && m.cls && recvCls !== m.cls ? superView(recvCls, m.cls, recv) : recv;', to: '    const asOwner = recv;', test: 'tests/adr-examples.test.js' },
   { name: '総称のインターフェース：ラムダ式の値で default メソッドを呼ぶと、ラムダ式の本体を呼ぶ（ADR-025）', file: 'src/engine/interpreter.js',
     from: '    const defs = iface ? findMethods(iface, name).filter(x => !x.static && x.body) : [];', to: '    const defs = [];', test: 'tests/adr-examples.test.js' },
+  { name: 'ワイルドカード：? super Integer のリストに Integer を足せない（下限を見ない。ADR-026）', file: 'src/engine/check.js',
+    from: "  if (isCap(to)) return from === 'null' || (!!captures.get(to).lower && assignable(from, captures.get(to).lower, classes));",
+    to: "  if (isCap(to)) return from === 'null';", test: 'tests/adr-examples.test.js' },
+  { name: 'ワイルドカード：? extends Number に List<String> も入る（境界を見ない。ADR-026）', file: 'src/engine/check.js',
+    from: "  if (!w.kind) return true;", to: "  return true;", test: 'tests/oracle.test.js' },
   { name: 'Random：Collections.shuffle(list, rnd) で、交換する相手を nextInt(i) でなく nextInt(i + 1) で選ぶ（ADR-022）', file: 'src/engine/collections.js',
     from: '          const j = rnd.members.nextInt([i]);', to: '          const j = rnd.members.nextInt([i + 1]) % i;', test: 'tests/adr-examples.test.js' },
 

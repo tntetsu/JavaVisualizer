@@ -45,3 +45,44 @@ public class Main {
 - 本物の Java と、入力つきの 5 本（`tests/cases/scanner_*.java`・`uncaught_*` と同じ名前の `.stdin`）の出力・例外が一致
 - 変数の状態の変化の列も JDI と一致（`tests/tools/TraceStates.java` に入力を渡せるようにした。JDK のクラスのオブジェクトは型名だけで比べる）
 - `import` の忘れ・`Scanner` の戻り値の型の誤りのコンパイルエラー 3 種が、`javac` と同じ行・同じ文面
+
+## 追記（2026-12-12、採用：田中さんが案のとおりに決めた）：`new Scanner("1 2")`（文字列から読む）
+
+### 背景
+
+`new Scanner("10 20 30")` は、文字列を区切って読む書き方として、授業の例（入力欄を使わずに試す）でも開発（1 行を分けて読む）でも使う。いまは、**引数を見ずに入力欄を読む**ので、本物と違う結果を黙って出す（入力欄が空なら `NoSuchElementException`）。`new Scanner()`・`new Scanner(5)` も、本物はコンパイルエラーなのに通ってしまう。
+
+### 利用者に見える例（本物の Java で確かめた）
+
+```java
+Scanner a = new Scanner("1 2\nhello world\n3.5");
+int x = a.nextInt();                 // 1
+int y = a.nextInt();                 // 2
+a.nextLine();                        // 行の残り ""（入力欄のときと同じ）
+String line = a.nextLine();          // "hello world"
+double d = a.nextDouble();           // 3.5
+System.out.println(a.hasNext());     // false
+Scanner b = new Scanner("10 20 30");
+int sum = 0;
+while (b.hasNextInt()) sum += b.nextInt();   // 60
+Scanner in = new Scanner(System.in);         // 入力欄（7）を読む。a・b とは別に読み進める
+System.out.println(in.nextInt());            // 7
+new Scanner("x").nextInt();                  // InputMismatchException（入力欄のときと同じ文面）
+```
+
+1. **文字列の Scanner は、その文字列だけを読む**。読む位置は Scanner ごと（入力欄の Scanner とも、ほかの文字列の Scanner とも別）。メソッド・区切り・例外は入力欄のときと同じ
+2. `new Scanner(System.in)` は今のまま（どれも 1 つの入力欄を読み進める）
+3. **メモリのビュー**：今のまま `Scanner` の 1 語（どこまで読んだかは見せない。入力欄の Scanner と同じ）
+4. **誤り**：`new Scanner()` は `no suitable constructor found for Scanner(no arguments)`、`new Scanner(5)` は `no suitable constructor found for Scanner(int)`、`new Scanner(null)` は `reference to Scanner is ambiguous`（javac と同じ文面）。`null` の入った `String` の変数を渡すと、本物と同じ `NullPointerException: Cannot invoke "String.length()" because "s" is null`
+
+### 決定
+
+- `createScanner` に読む元（入力欄の `{ text, pos }` か、文字列から作った新しい `{ text, pos }`）を渡す。`new Scanner(文字列)` は Scanner ごとに新しい元を作る
+- 静的な検査：`new Scanner(…)` の引数は `System.in`（`InputStream`）か `String` の 1 つだけ
+- 見せ方（3）は、どこまで読んだかを見せる案（例：`Scanner("1 2|hello…")`）もあるが、入力欄の Scanner と見せ方が分かれ、画面の値の書き方を足すことになるので、今のままを勧める
+- まだ扱わないもの：`useDelimiter`・`findInLine`・`new Scanner(File)`（ファイルは読めない）
+
+### 確かめ方
+
+- 上の例を `tests/adr-examples.test.js` に「ADR-005 追記 例」として足した（直す前のコードで 3 つとも失敗を確かめた）
+- `tests/cases/scanner_from_string.java`（入力欄の Scanner と混ぜたもの・`.stdin` つき）・`uncaught_scanner_null_string.java`、`tests/compile-errors/` に `scanner_no_args`・`scanner_int_arg`・`scanner_null_ambiguous`。出力・例外・変数の状態の変化が本物と一致

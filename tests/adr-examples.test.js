@@ -893,3 +893,35 @@ test('ADR-024 例 4：Arrays.deepToString は入れ子の配列を何段でも�
   ].join('\n'));
   assert.deepEqual(output(src), ['[[1, 2], [3, 4]]', '[1, [2, 3], [x], null]']);
 });
+
+// ── ADR-005 追記：new Scanner("1 2")（文字列から読む） ──
+
+test('ADR-005 追記 例 1・2：文字列の Scanner はその文字列だけを、Scanner ごとの位置で読む。入力欄の Scanner とは別に読み進める', () => {
+  const src = 'import java.util.*;\n' + main([
+    '        Scanner a = new Scanner("1 2\\nhello world\\n3.5");',
+    '        int x = a.nextInt();',
+    '        int y = a.nextInt();',
+    '        a.nextLine();',
+    '        String line = a.nextLine();',
+    '        double d = a.nextDouble();',
+    '        System.out.println(x + " " + y + " [" + line + "] " + d + " " + a.hasNext());',
+    '        Scanner b = new Scanner("10 20 30");',
+    '        int sum = 0;',
+    '        while (b.hasNextInt()) sum += b.nextInt();',
+    '        Scanner in = new Scanner(System.in);',
+    '        System.out.println(sum + " " + in.nextInt());',
+  ].join('\n'));
+  const dbg = new JavaDebugger(src, { stdin: '7\n' });
+  assert.deepEqual(joinConsoleLines(dbg.consoleLogs).map(l => l.text), ['1 2 [hello world] 3.5 false', '60 7']);
+});
+
+test('ADR-005 追記 例 3：メモリのビューで、文字列の Scanner も Scanner の 1 語', () => {
+  const s = stops('import java.util.*;\n' + main('        Scanner b = new Scanner("10 20");\n        int x = b.nextInt();'));
+  const vars = s.find(x => x.vars.x !== undefined).vars;
+  assert.equal(javaValueModel.literal(vars.b), 'Scanner');
+});
+
+test('ADR-005 追記 例 4：new Scanner()・new Scanner(5) は javac と同じコンパイルエラー', () => {
+  assert.equal(compileError('import java.util.*;\n' + main('        Scanner sc = new Scanner();'))?.javac, 'no suitable constructor found for Scanner(no arguments)');
+  assert.equal(compileError('import java.util.*;\n' + main('        Scanner sc = new Scanner(5);'))?.javac, 'no suitable constructor found for Scanner(int)');
+});

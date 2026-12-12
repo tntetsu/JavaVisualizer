@@ -112,6 +112,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-12**：`Arrays.asList`（本物と同じく配列のビュー。メモリのビューでは、リストの箱から配列の箱へ矢印 1 本）と `Arrays.deepToString` を足した（[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）
 
+**2026-12-12**：`new Scanner("10 20 30")` は、入力欄でなく、その文字列を Scanner ごとの位置で読むようにした（前は引数を見ずに入力欄を読んでいた）。`new Scanner()`・`new Scanner(5)` はコンパイルエラー（[ADR-005](adr/ADR-005-scanner-input.md) の追記）
+
 ## 5. MVP の対象範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`public class Main { public static void main(String[] args) { … } }` と、同じファイルの中のほかのクラス。`import java.util.*;`（`Scanner` など）は読み飛ばす（使えるクラスは用意したものだけ）

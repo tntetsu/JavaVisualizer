@@ -235,6 +235,7 @@
       <p>JavaVisualizer は、プログラムを最後まで一気に実行してから、ステップ実行で様子を見せます。そのため、実行の途中でキーボードから入力することはできません。<code>Scanner</code> で読む値は、ソースの下の<strong>「入力」の欄</strong>に書いておいてから「▶ 実行」を押します。</p>
       <ul>
         <li><code>import java.util.Scanner;</code> を書き、<code>Scanner sc = new Scanner(System.in);</code> で作ります</li>
+        <li><code>new Scanner("10 20 30")</code> のように文字列を渡すと、入力欄ではなく、その文字列を区切って読みます（本物の Java と同じ）</li>
         <li><code>sc.nextInt()</code>・<code>sc.nextDouble()</code>・<code>sc.next()</code> は、空白や改行で区切った次の値を読みます。<code>sc.nextLine()</code> は行の残りを読みます（<code>nextInt()</code> のあとの <code>nextLine()</code> は、その行の残り（空の文字列）を返します。本物の Java と同じです）</li>
         <li>値が足りないと <code>NoSuchElementException</code>、数として読めないと <code>InputMismatchException</code> になります</li>
       </ul>

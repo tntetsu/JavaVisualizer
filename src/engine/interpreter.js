@@ -1690,8 +1690,10 @@ function* _eval(node, env, rt, depth, callDepth) {
         }
       }
       if (name === 'Scanner' && !rt.classes.has('Scanner')) {
-        // new Scanner(System.in)：入力欄の内容を読む（ADR-005）
-        yield* evAll(node.arguments);
+        // new Scanner(System.in)：入力欄の内容を読む。new Scanner(文字列)：その文字列だけを、Scanner ごとの位置で読む（ADR-005・追記）
+        const args = yield* evAll(node.arguments);
+        if (isString(args[0])) return createScanner({ text: args[0].s.replace(/\r\n?/g, '\n'), pos: 0 });
+        if (args[0] === null) throw new JavaError('NullPointerException', 'Cannot invoke "String.length()" because "s" is null', node.loc);   // 本物は StringReader の中で落ちる
         return createScanner(rt.input);
       }
       if (name === 'Random' && !rt.classes.has('Random')) {

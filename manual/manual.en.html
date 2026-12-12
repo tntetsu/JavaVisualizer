@@ -234,6 +234,7 @@
       <p>JavaVisualizer runs the whole program first and then lets you step through it, so you cannot type input while it is running. Write the values that <code>Scanner</code> reads in the <strong>“Input” box</strong> below the source before pressing “▶ Run”.</p>
       <ul>
         <li>Write <code>import java.util.Scanner;</code> and create it with <code>Scanner sc = new Scanner(System.in);</code></li>
+        <li>If you pass a string, as in <code>new Scanner("10 20 30")</code>, it reads that string instead of the input box (as in real Java)</li>
         <li><code>sc.nextInt()</code>, <code>sc.nextDouble()</code> and <code>sc.next()</code> read the next value separated by spaces or new lines. <code>sc.nextLine()</code> reads the rest of the line (a <code>nextLine()</code> right after <code>nextInt()</code> returns the rest of that line — an empty string — as in real Java)</li>
         <li>If there are not enough values you get a <code>NoSuchElementException</code>; if a value cannot be read as a number, an <code>InputMismatchException</code></li>
       </ul>

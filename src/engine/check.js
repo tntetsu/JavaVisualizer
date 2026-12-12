@@ -2183,6 +2183,17 @@ export function check(ast, classes) {
           checkFnArgs([K ? `Comparator<${K}>` : 'Comparator']);
           return diamondFromArg(n, argTypes, MAP_TYPES.has(name)) ?? n.genericType ?? name;
         }
+        // new Scanner(System.in)・new Scanner(文字列)（ADR-005・追記）
+        if (name === 'Scanner' && !classes.has(name)) {
+          if (argTypes.length === 1 && argTypes[0] === 'null') {
+            throw err('new Scanner(null) は、System.in と文字列のどちらの形か決まりません', n.loc, 'reference to Scanner is ambiguous');
+          }
+          if (!(argTypes.length === 1 && (argTypes[0] === null || argTypes[0] === 'String' || argTypes[0] === 'InputStream'))) {
+            throw err('Scanner を作るときに渡せるのは、System.in か文字列（String）の 1 つだけです', n.loc,
+              `no suitable constructor found for Scanner(${argTypes.length ? argTypes.join(',') : 'no arguments'})`);
+          }
+          return 'Scanner';
+        }
         // new Random()・new Random(種)（ADR-022）
         if (name === 'Random' && !classes.has(name)) {
           if (!(argTypes.length === 0 || (argTypes.length === 1 && (argTypes[0] === null || widens(unboxType(argTypes[0]), 'long'))))) {

@@ -69,7 +69,7 @@ const MUTATIONS = [
     to: String.raw`    { cls: 'tok-comment', re: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g },
     { cls: 'tok-string',  re: /("""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/g },`, test: 'tests/adr-examples.test.js' },
   { name: 'ラムダ式：forEach などがラムダ式を呼ぶ 1 回で「人」のステップが止まらない（ADR-010）', file: 'src/engine/java-debugger.js',
-    from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall'],", to: "  call:       ['CallExpression', 'NewExpression'],", test: 'tests/adr-examples.test.js' },
+    from: "  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose'],", to: "  call:       ['CallExpression', 'NewExpression', 'ResourceClose'],", test: 'tests/adr-examples.test.js' },
   { name: '書式：printf の小数を HALF_UP でなく切り捨てで丸める', file: 'src/engine/builtins.js',
     from: "  const roundUp = fracDigits[prec] >= '5';", to: "  const roundUp = false;", test: 'tests/format.test.js' },
 
@@ -147,7 +147,7 @@ const MUTATIONS = [
 
   // 文書の約束（tests/docs.test.js・tests/manual.test.js）
   { name: 'マニュアル：日本語版だけ「まだ使えないもの」を直し忘れる（Cpp-HAR-019）', file: 'manual/manual.html',
-    from: '<code>float</code>、<code>record</code>、', to: '<code>float</code>、', test: 'tests/manual.test.js' },
+    from: '<code>float</code>、レコードのパターン（<code>case Point(int x, int y)</code>）・<code>sealed</code>・ジェネリクスの <code>record</code>、', to: '<code>float</code>、', test: 'tests/manual.test.js' },
   { name: '文書：例のテストのない ADR', file: 'docs/adr/ADR-099-probe.md', from: null, to: '# ADR-099\n\n## 利用者に見える例\n', test: 'tests/docs.test.js' },
   { name: '文書：索引にない HAR', file: 'docs/harness/HAR-099-probe.md', from: null, to: '# HAR-099\n', test: 'tests/docs.test.js' },
   { name: '文書：台帳の番号のない、他のリポジトリに回した課題（Cpp-HAR-016）', file: 'docs/adr/ADR-098-probe.md', from: null,

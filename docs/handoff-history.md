@@ -2,6 +2,20 @@
 
 [handoff.md](handoff.md) の古い「0. 最新」を、新しいものを上にして移しておく所。毎回は読まない（今の状態は handoff.md だけ）。
 
+## 2026-12-12。XR-049 キュー・スタック（ADR-019）を実装し、コミット・push・公開した
+
+#### 今の状態
+
+- **XR-049（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue` と `Queue`・`Deque` の型）＝ 実装済み・コミット `aa20108`・push 済み（田中さんの指示。`fd524ff..aa20108`、`21c994e` も一緒に出た）・CI run 48915864138 成功（build 成功、deploy は push なので走らない）。公開 run 48925004790 成功**（build・deploy とも。田中さん「公開してください」。公開版の index.html と app.bundle.js が 200 で、本体にサンプル 35_queue_bfs と PriorityQueue が入っている）（田中さん「XR-049 から始めてください」→ ADR-019 の案 →「この案のとおり実装してください」）
+  - 新しい `src/engine/queues.js`（`ArrayDeque` は本物の環状の配列、`PriorityQueue` は本物のヒープ。並べ替えは写しの上で行って書き戻す。種類ごとの本物のイテレーター）。`check.js`（型の表・`queueCallType`・`checkQueueCtor`・`Collections.sort` は List だけ）、`interpreter.js`（`new`・メソッド・拡張 `for`・`instanceof`・`equals`/`hashCode`）、`iterators.js`、`collections.js`（変えられるかの判定）、`objects.js`（`EmptyStackException`）、`values.js`・`builtins.js`（型・クラスの名前）
+  - 中身の持ち方は、案の新しい印 `__jqueue` ではなくリストと同じ `__jlist` に種類を入れた（ADR に理由。利用者に見える違いはない）
+  - 途中で見つけた前からの抜け：`Collection<Integer>` の変数の `remove(int の値)` が位置で除いていた → 値で除くように直した
+  - テスト：`tests/cases/queues_{basic,algorithms,cme,exceptions,more}.java`・`uncaught_empty_stack.java`、`tests/compile-errors/` に 10 種、ADR-019 例 1〜4（直す前のコードで 4 つとも失敗を確かめた）、`TraceStates.java` に 4 クラスの読み方。サンプル `samples/35_queue_bfs.java`（Data Structures のグループ）
+  - 文書：ADR-019（採用）、写し 6 つの印を ADR-019 に（README 日英・マニュアル日英（サンプル 32 種・データ構造の行・見せ方の注意）・計画（Phase 5 の行と 2026-12-12 の段落）・CLAUDE.md の「Java で分かったこと」1 行）。`library.md`・`en` の Known Limitations から 1 行を外し、値の JSON に 1 行
+  - `npm test` 694 件通過、test:dom 31 本・2201 件すべて同じ（新しいサンプルは比べる相手なし）、わざと壊す確認（mutation）19 通りすべて検出、coverage:check は `queues_more.java` を足し、守りの 3 行を理由つきで登録して通過
+- 範囲の外で気づいたこと：`Arrays.deepToString` がまだない（サンプルで使おうとして気づいた。開発でよく使う）
+- 次の作業（田中さん「順にお願いします」：XR-052 → XR-048 → XR-051 → `Arrays.deepToString`）。台帳 XR-049 への書き足しは田中さんが agentic-coding-notes でやる
+
 ## 2026-12-11。ADR-018 エンジンの抜けを直す・java-interpreter 0.1.1 の Release・公開。前は ADR-017 の実装
 
 #### 今の状態

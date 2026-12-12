@@ -23,7 +23,8 @@ import { registerEnglish } from './messages-en.js';
 export const JAVA_NODE_CATEGORIES = Object.freeze({
   stopOnExit: ['VariableDeclaration', 'AssignmentExpression', 'UpdateExpression', 'ReturnStatement', 'ThrowStatement',
     'LoopBinding', 'CatchBinding', 'CaseMatch', 'FieldDeclaration'],
-  call:       ['CallExpression', 'NewExpression', 'LambdaCall'],   // LambdaCall：forEach などがラムダ式を呼ぶ 1 回（ADR-010）
+  // LambdaCall：forEach などがラムダ式を呼ぶ 1 回（ADR-010）。ResourceClose：try (資源) が資源の close() を呼ぶ 1 回（ADR-020）
+  call:       ['CallExpression', 'NewExpression', 'LambdaCall', 'ResourceClose'],
   block:      ['BlockStatement'],
   branch:     ['IfStatement', 'ConditionalExpression'],
   condLoop:   ['WhileStatement', 'DoWhileStatement'],

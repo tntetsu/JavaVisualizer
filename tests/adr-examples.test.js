@@ -640,3 +640,80 @@ test('ADR-019 例 4：Queue の変数に push はコンパイルエラー（java
   assert.equal(e.line, 5);
   assert.equal(e.javac, 'cannot find symbol');
 });
+
+// ── ADR-020：record・可変長引数・try-with-resources・switch の型パターン ──
+
+const RECORD_SRC = main([
+  '        Point p = new Point(1, 2);',
+  '        System.out.println(p + " " + p.x() + " " + p.equals(new Point(1, 2)));',
+].join('\n')).replace('public class Main {\n', 'public class Main {\n    record Point(int x, int y) {}\n');
+
+test('ADR-020 例 1：record は toString・equals・読み出しが本物と同じ。メモリのビューではクラスのインスタンスと同じ形。成分への代入はコンパイルエラー', () => {
+  assert.deepEqual(output(RECORD_SRC), ['Point[x=1, y=2] 1 true']);
+  const p = stops(RECORD_SRC).find(s => s.vars.p).vars.p;
+  assert.equal(javaValueModel.label(p), 'Point');
+  assert.deepEqual({ x: p.fields.x, y: p.fields.y }, { x: 1, y: 2 });
+  const e = compileError(RECORD_SRC.replace('        System.out.println', '        p.x = 3;\n        System.out.println'));
+  assert.equal(e?.javac, 'cannot assign a value to final variable x');
+});
+
+test('ADR-020 例 2：可変長引数は配列。sum(1, 2, 3) の xs は int[3]、sum() は長さ 0、配列もそのまま渡せる', () => {
+  const src = withMethod([
+    '    static int sum(int... xs) {',
+    '        int s = 0;',
+    '        for (int x : xs) s += x;',
+    '        return s;',
+    '    }',
+  ].join('\n'), 'System.out.println(sum() + " " + sum(1, 2, 3) + " " + sum(new int[]{4, 5}));');
+  assert.deepEqual(output(src), ['0 6 9']);
+  const xs = stops(src).filter(s => s.vars.xs).map(s => s.vars.xs);
+  assert.deepEqual([...new Set(xs)].map(a => [...a]), [[], [1, 2, 3], [4, 5]]);
+  assert.equal(javaValueModel.label(xs.find(a => a.length === 3)), 'int[3]');
+});
+
+test('ADR-020 例 3：try (資源) は本体のあとで逆の順に close() する。自作の close() に「人」のステップが入る。本体の例外が残り、close() の例外は getSuppressed()', () => {
+  const RES = [
+    '    static class Res implements AutoCloseable {',
+    '        String n;',
+    '        Res(String n) { this.n = n; System.out.println("open " + n); }',
+    '        public void close() {',
+    '            System.out.println("close " + n);',
+    '            if (n.equals("x")) throw new IllegalStateException("close " + n);',
+    '        }',
+    '    }',
+  ].join('\n');
+  const src = withMethod(RES, [
+    'try (Res a = new Res("a"); Res b = new Res("b")) {',
+    '            System.out.println("body");',
+    '        }',
+    '        try (Res x = new Res("x")) {',
+    '            throw new RuntimeException("body");',
+    '        } catch (RuntimeException e) {',
+    '            System.out.println(e.getMessage() + " " + e.getSuppressed()[0].getMessage());',
+    '        }',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['open a', 'open b', 'body', 'close b', 'close a', 'open x', 'close x', 'body close x']);
+  // 「人」のステップが close() の本体（6 行目）に入る
+  assert.ok(stops(src).some(s => s.line === 6));
+});
+
+test('ADR-020 例 4：switch の型パターン。当てはまった case で止まり、パターンの変数が見える。default がなければコンパイルエラー', () => {
+  const KIND = [
+    '    static String kind(Object o) {',
+    '        return switch (o) {',
+    '            case null -> "null";',
+    '            case Integer i when i > 10 -> "big " + i;',
+    '            case Integer i -> "int " + i;',
+    '            case String s -> "str " + s.length();',
+    '            default -> "other";',
+    '        };',
+    '    }',
+  ].join('\n');
+  const src = withMethod(KIND, 'System.out.println(kind(42) + " " + kind(3) + " " + kind("hey") + " " + kind(null) + " " + kind(2.5));');
+  assert.deepEqual(output(src), ['big 42 int 3 str 3 null other']);
+  // case String s の行（7 行目）で止まり、変数のビューに s が出る
+  const s = stops(src).find(x => x.line === 7 && x.vars.s);
+  assert.equal(s?.vars.s.s, 'hey');
+  const e = compileError(withMethod(KIND.replace('            default -> "other";\n', ''), 'kind(1);'));
+  assert.equal(e?.javac, 'the switch expression does not cover all possible input values');
+});

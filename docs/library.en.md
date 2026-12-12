@@ -226,7 +226,8 @@ Constructs with the same meaning reuse the JavaScript (ESTree) names; Java-speci
 | `SequenceExpression` | `,` in the init and update of a `for` |
 | `LoopBinding` | Assigning the loop variable on each iteration of the enhanced `for` (not in the AST; made only when recording. [ADR-003](adr/ADR-003-ast-and-trace.md)) |
 | `CatchBinding` | Where `catch` catches an exception |
-| `CaseMatch` | The matching `case` of a `switch` ([ADR-008](adr/ADR-008-interfaces-enums-switch.md)) |
+| `CaseMatch` | The matching `case` of a `switch` ([ADR-008](adr/ADR-008-interfaces-enums-switch.md)). For a type pattern (`case Integer i`), it is made where the type matches, and the pattern variable is created inside it (the `when` condition comes after. [ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)) |
+| `ResourceClose` | One call of a resource's `close()` by `try (resource)` (located at the resource variable's name; not in the AST, made only when recording. [ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)) |
 
 ## JSON form of values
 
@@ -274,15 +275,14 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Item | Example | Result |
 |---|---|---|
 | `float` | `float f = 1.5f;` | CompileError (not supported) |
-| Variable-arity parameters | `static int sum(int... xs) { return 0; }` | SyntaxError (not supported) |
-| `record` | `record P(int x) { }` | SyntaxError (not supported) |
+| Generic `record` | `record Box<T>(T v) { }` | SyntaxError (not supported) |
+| Record patterns | `Object o = 1; if (o instanceof Integer(int x)) { }` | SyntaxError (not supported) |
 | Static initializers | `static { }` | SyntaxError (not supported) |
 | Labeled statements | `outer: for (int i = 0; i < 1; i++) { break outer; }` | SyntaxError (not supported) |
 | `assert` | `assert 1 > 0;` | SyntaxError (not supported) |
 | Anonymous classes | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError (not supported) |
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Wildcard type arguments | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError (not supported) |
-| try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError (not supported) |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError (cannot find symbol) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |

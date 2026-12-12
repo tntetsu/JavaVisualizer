@@ -82,20 +82,50 @@ export const isSignal = (r) => r instanceof ReturnSignal || r instanceof BreakSi
 function* runSwitch(node, env, rt, d, callDepth) {
   const ev = (n, e = env) => evaluate(n, e, rt, d, callDepth);
   const v = yield ev(node.discriminant);
-  if (v === null) throw npeAt(node.discriminant.loc, 'Cannot invoke "String.hashCode()"', node.discriminant, env, rt);
+  const isNull = (t) => t.type === 'Literal' && t.jtype === 'null';
+  const patterns = node.cases.some(c => c.tests.some(t => t.type === 'TypePattern' || isNull(t)));
+  if (v === null && !node.cases.some(c => c.tests.some(isNull))) {
+    // 型パターン・case null のある switch は Objects.requireNonNull と同じ（メッセージなし。ADR-020）
+    if (patterns) throw npe(node.discriminant.loc);
+    throw npeAt(node.discriminant.loc, 'Cannot invoke "String.hashCode()"', node.discriminant, env, rt);
+  }
   // case の値は定数なので、記録せずに評価する。enum の case は定数の名前（case RED:）で比べる
   const same = (t) => {
+    if (isNull(t) || v === null) return isNull(t) && v === null;
     if (isEnumConstant(v)) return t.type === 'Identifier' && t.name === v.__enum.name;
     const c = drive(_eval(t, env, rt, d, callDepth));   // case の値は定数（入れ子の駆動役で十分）
-    return isString(v) ? isString(c) && c.s === v.s : num(c) === num(v);
+    return isString(v) ? isString(c) && c.s === v.s : isString(c) ? false : num(c) === num(v);
   };
-  let idx = node.cases.findIndex(c => c.tests.some(same));
+  // 型パターン（case Integer i when i > 10）：型が合えば変数を作り、when の条件を評価する（条件の式は記録する。ADR-020）
+  let senv = new JScope(env, 'block');
+  let idx = -1;
+  let recorded = false;   // 型パターンの case は、当てはまった所で CaseMatch を記録済み
+  for (let i = 0; i < node.cases.length && idx < 0; i++) {
+    for (const t of node.cases[i].tests) {
+      if (t.type !== 'TypePattern') {
+        if (same(t)) { idx = i; break; }
+        continue;
+      }
+      if (v === null || !instanceOf(v, t.varType)) continue;
+      // 型が合った case を CaseMatch として記録し、その中でパターンの変数を作る（when の条件はそのあとに評価する）
+      const penv = new JScope(env, 'block');
+      const c = node.cases[i];
+      rt.recorder.record({ type: 'CaseMatch', loc: c.head.loc, end: c.head.end }, penv, d, callDepth, () => {
+        declare(penv, t.id.name, t.varType, v);
+        return v;
+      });
+      if (t.guard && !(yield ev(t.guard, penv))) continue;
+      senv = penv;
+      idx = i;
+      recorded = true;
+      break;
+    }
+  }
   if (idx < 0) idx = node.cases.findIndex(c => c.default);
   if (idx < 0) return undefined;
-  const senv = new JScope(env, 'block');
   // 当てはまった case を CaseMatch として記録する（「人」のステップが止まる。ADR-003）
   const c0 = node.cases[idx];
-  rt.recorder.record({ type: 'CaseMatch', loc: c0.head.loc, end: c0.head.end }, senv, d, callDepth, () => v);
+  if (!recorded) rt.recorder.record({ type: 'CaseMatch', loc: c0.head.loc, end: c0.head.end }, senv, d, callDepth, () => v);
   const last = node.arrow ? idx + 1 : node.cases.length;
   for (let i = idx; i < last; i++) {
     for (const st of node.cases[i].consequent) {
@@ -233,6 +263,7 @@ export function buildClasses(ast) {
     cls.typeParams = decl.typeParams ?? [];   // 総称クラスの型パラメータ（ADR-015）
     cls.abstract = !!decl.abstract;
     cls.outer = decl.outer ?? null;
+    cls.record = decl.record ?? null;   // record の成分 [{ name, type }]（ADR-020）
     classes.set(name, cls);
   }
   for (const cls of classes.values()) {
@@ -263,6 +294,7 @@ export function buildClasses(ast) {
           kind: m.kind, cls, static: m.static,
           params: m.value.params.map(p => p.name),
           paramTypes: m.value.params.map(p => p.varType),
+          varargs: !!m.value.params.at(-1)?.varargs,   // 最後の引数が T...（ADR-020）
           returnType: m.returnType,
           throws: m.throws ?? [],
           abstract: !!m.abstract,
@@ -279,6 +311,22 @@ export function buildClasses(ast) {
           cls.methods.get(method.name).push(method);
         }
       }
+    }
+  }
+  // record の成分の読み出しのメソッド（書いていなければ足す。本体は return this.x;。ADR-020）
+  for (const cls of classes.values()) {
+    for (const c of cls.record ?? []) {
+      if ((cls.methods.get(c.name) ?? []).some(m => !m.static && m.paramTypes.length === 0)) continue;
+      const comp = cls.node.body.body.find(f => f.type === 'FieldDeclaration' && f.recordComponent && f.declarations[0].id.name === c.name);
+      // 本体の位置は見出しの成分（record P(int x) の int x）。本物のデバッガーも、読み出しのメソッドに入ると見出しの行に止まる
+      const { loc, end } = comp.declarations[0];
+      const body = { type: 'BlockStatement', loc, end: null, body: [{ type: 'ReturnStatement', loc, end: null,
+        argument: { type: 'MemberExpression', loc, end, computed: false, object: { type: 'ThisExpression', loc, end }, property: { type: 'Identifier', name: c.name, loc, end } } }] };
+      Object.defineProperty(body, 'methodBody', { value: true, enumerable: false });
+      const method = { name: c.name, kind: 'method', cls, static: false, params: [], paramTypes: [], varargs: false, returnType: c.type,
+        throws: [], abstract: false, body, node: { loc, value: { params: [] } }, typeParams: [], accessor: true };
+      if (!cls.methods.has(c.name)) cls.methods.set(c.name, []);
+      cls.methods.get(c.name).push(method);
     }
   }
   // 継承の循環
@@ -381,6 +429,8 @@ export function stringOf(v, rt) {
       }
       if (isThrowable(o)) return throwableString(o);
       if (isEnumConstant(o)) return o.__enum.name;
+      // record の toString（Point[x=1, y=2]。ADR-020）
+      if (o.cls.record) return `${o.cls.name}[${o.cls.record.map(c => `${c.name}=${stringOf(o.fields[c.name], rt)}`).join(', ')}]`;
       return `${o.cls.binaryName}@${identityHash(o, rt).toString(16)}`;
     }
     if (isArray(o)) return `${arrayDescriptor(o.__jelem)}@${identityHash(o, rt).toString(16)}`;
@@ -406,10 +456,19 @@ export function javaEquals(a, b, rt) {
       noteHeapWrite();
       return drive(callMethod(m, a, [b], rt, depth, callDepth, loc)) === true;
     }
+    // record の equals：同じクラスで、成分がどれも等しい（数は値で、double は Double.compare で、物は equals で。ADR-020）
+    if (a.cls.record) return a === b || (isJObject(b) && b.cls === a.cls && a.cls.record.every(c => recordSame(a.fields[c.name], b.fields[c.name], c.type, rt)));
     return a === b;
   }
   if (isStringBuilder(a)) return a === b;
   return callWrapperMethod(a, 'equals', [b], rt.bctx);
+}
+
+/** record の成分どうしが等しいか（プリミティブの成分は ==、double は Double.compare、ほかは Objects.equals） */
+function recordSame(x, y, type, rt) {
+  if (type === 'double' || type === 'float') return Object.is(num(x), num(y)) || (Number.isNaN(num(x)) && Number.isNaN(num(y)));
+  if (isPrimitiveType(type)) return isLong(x) || isLong(y) ? BigInt(x) === BigInt(y) : num(x) === num(y);
+  return x === null ? y === null : javaEquals(x, y, rt);
 }
 
 /** 自作のクラス（Comparable）・enum の compareTo（Collections.sort などの自然な順序。ADR-008） */
@@ -449,6 +508,8 @@ export function javaHashCode(v, rt) {
       noteHeapWrite();
       return drive(callMethod(m, v, [], rt, depth, callDepth, loc));
     }
+    // record の hashCode：成分ごとに 31 * h + 成分のハッシュ（本物の ObjectMethods と同じ。ADR-020）
+    if (v.cls.record) return v.cls.record.reduce((h, c) => (Math.imul(31, h) + javaHashCode(v.fields[c.name], rt)) | 0, 0);
   }
   return identityHash(v, rt);
 }
@@ -928,6 +989,11 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
       }
     }
     result = yield evaluate(m.body, fenv, rt, depth, callDepth + 1);
+    // record のコンパクトな（と書かなかった）コンストラクタ：本体のあとで、引数の今の値を成分のフィールドに入れる（ADR-020）
+    if (m.node?.recordInit) {
+      noteHeapWrite();
+      for (const c of m.cls.record) target.fields[c.name] = fenv.bindings.get(c.name);
+    }
   } finally {
     recorder.popFrame();
   }
@@ -1136,6 +1202,70 @@ function trimFailedTry(trace, start) {
   for (let j = start; j < trace.length; j++) if (trace[j].matchIdx === -1) trace[j].matchIdx = trace.length;
 }
 
+// ── try (資源)（ADR-020） ──────────────────────────────────────────────────────
+
+/**
+ * 資源 i から先を用意して本体を実行し、資源 i を close() する（JLS 14.20.3.1 の展開と同じ）。
+ * 本体（とその内側の資源の close()）が例外で終わったら、close() の例外はその例外の抑えた例外（getSuppressed()）にする
+ */
+function* withResources(node, i, renv, rt, d, callDepth) {
+  const ev = (n) => evaluate(n, renv, rt, d, callDepth);
+  if (i === node.resources.length) return yield ev(node.block);
+  const res = node.resources[i];
+  let r;
+  if (res.type === 'VariableDeclaration') {
+    yield ev(res);
+    r = renv.bindings.get(res.declarations[0].id.name);
+  } else r = yield ev(res);
+  const rec = rt.recorder;
+  const traceStart = rec.trace.length;
+  const savedCurEnv = rec.curEnv;
+  const savedStack = rec.callStack.length;
+  let result;
+  try {
+    result = yield* withResources(node, i + 1, renv, rt, d, callDepth);
+  } catch (err) {
+    const exc = toJavaException(err);
+    if (!exc || r === null) throw err;
+    // 例外で抜けたフレームと途中の式のイベントを片づけてから close() を呼ぶ（catch と同じ）
+    trimFailedTry(rec.trace, traceStart);
+    rec.invalidate();
+    rec.curEnv = savedCurEnv;
+    while (rec.callStack.length > savedStack) rec.popFrame();
+    const s2 = rec.trace.length, e2 = rec.curEnv, k2 = rec.callStack.length;
+    try {
+      closeResource(r, res, renv, rt, d, callDepth);
+    } catch (err2) {
+      const sup = toJavaException(err2);
+      if (!sup) throw err2;
+      trimFailedTry(rec.trace, s2);
+      rec.invalidate();
+      rec.curEnv = e2;
+      while (rec.callStack.length > k2) rec.popFrame();
+      addSuppressed(exc, sup);
+    }
+    throw err;
+  }
+  if (r !== null) closeResource(r, res, renv, rt, d, callDepth);
+  return result;
+}
+
+/**
+ * 資源の close() を呼ぶ。呼び出しを、資源の名前の所の ResourceClose のイベントとして記録する（メソッドの呼び出しと同じく、
+ * 「人」のステップが入る・戻る所に止まる。戻った所では、資源の変数が見える。ADR-020）
+ */
+function closeResource(r, res, env, rt, d, callDepth) {
+  const node = res.closeNode;
+  const call = { loc: node.loc, callee: { loc: node.loc, object: res }, arguments: [] };
+  return rt.recorder.record(node, env, d, callDepth, () => drive(invokeOn(r, 'close', [], call, env, rt, d + 1, callDepth)));
+}
+
+/** 例外の抑えた例外（Throwable.addSuppressed。フィールドとしては見せない） */
+function addSuppressed(exc, sup) {
+  if (!exc.__suppressed) Object.defineProperty(exc, '__suppressed', { value: [], enumerable: false });
+  exc.__suppressed.push(sup);
+}
+
 // ── 評価 ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -1337,7 +1467,10 @@ function* _eval(node, env, rt, depth, callDepth) {
       let result;
       let pending = null;   // finally のあとで投げ直す例外
       try {
-        const r = yield ev(node.block);
+        // try (資源) は、本体のあとで資源を逆の順に close() する（ADR-020）
+        let r;
+        if (node.resources) r = yield withResources(node, 0, new JScope(env, 'block'), rt, d, callDepth);
+        else r = yield ev(node.block);
         if (isSignal(r)) result = r;
       } catch (err) {
         // ホストの JS のスタックのあふれ（組み込みのメソッドから呼び戻した toString などの入れ子が深いとき）は、
@@ -1522,7 +1655,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       const cls = rt.classes.get(name) ?? BUILTIN_CLASSES.get(name);
       if (!cls) throw compileError(`クラス ${name} が見つかりません`, node.callee.loc, 'cannot find symbol');
-      const args = yield* evAll(node.arguments);
+      const args = packVarargs(node, yield* evAll(node.arguments));
       // 総称クラスの型（Box<R>）は、今のフレームの型パラメータで置き換える（ADR-015）
       const tmap = node.objType ? ctxOf(env).tmap : null;
       return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature, tmap ? substType(node.objType, tmap) : node.objType);
@@ -1558,11 +1691,18 @@ function* _eval(node, env, rt, depth, callDepth) {
 }
 
 /** メソッドの呼び出し式 */
+/** 可変長引数を並べて渡す呼び出し：静的な検査が付けた印（varargsPack）の位置から後ろを配列にまとめる（ADR-020） */
+function packVarargs(node, vs) {
+  const p = node.varargsPack;
+  if (!p) return vs;
+  return [...vs.slice(0, p.at), makeArray(p.elem, vs.slice(p.at).map(v => assignConvert(v, p.elem)))];
+}
+
 function* evalCall(node, env, rt, d, callDepth) {
   const evArgs = function* () {
     const vs = [];
     for (const a of node.arguments) vs.push(yield evaluate(a, env, rt, d, callDepth));
-    return vs;
+    return packVarargs(node, vs);
   };
   const callee = node.callee;
   const ctx = ctxOf(env);
@@ -1689,7 +1829,10 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   }
   if (isJObject(obj)) {
     const cands = findMethods(obj.cls, name).filter(x => !x.static && x.body);
-    if (cands.length) return yield callMethod(dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature)), obj, args, rt, d, callDepth, node.loc, callInfo(node, env));
+    if (cands.length) {
+      const m = dispatch(obj, chooseMethod(cands, args, node.loc, name, node.signature));
+      return yield callMethod(m, obj, args, rt, d, callDepth, node.loc, callInfo(node, env));
+    }
     // enum の定数のメソッド（ADR-008）
     if (isEnumConstant(obj)) {
       switch (name) {
@@ -1802,9 +1945,19 @@ function calleeValue(obj, name, rt) {
 function objectMethod(obj, name, args, rt, loc) {
   switch (name) {
     case 'toString': return makeString(stringOf(obj, rt));
-    case 'equals': return obj === args[0];
-    case 'hashCode': return identityHash(obj, rt);
+    // record は成分で比べる（javaEquals・javaHashCode。ほかのクラスは同一性。ADR-020）
+    case 'equals': return obj.cls?.record ? javaEquals(obj, args[0], rt) : obj === args[0];
+    case 'hashCode': return obj.cls?.record ? javaHashCode(obj, rt) : identityHash(obj, rt);
     case 'getMessage': if (isThrowable(obj)) return obj.fields.message; break;
+    case 'getSuppressed': if (isThrowable(obj)) return makeArray('Throwable', [...(obj.__suppressed ?? [])]); break;
+    case 'addSuppressed':
+      if (isThrowable(obj)) {
+        if (args[0] === obj) throw new JavaError('IllegalArgumentException', 'Self-suppression not permitted', loc);
+        if (args[0] === null) throw new JavaError('NullPointerException', 'Cannot suppress a null exception.', loc);
+        addSuppressed(obj, args[0]);
+        return undefined;
+      }
+      break;
   }
   throw compileError(`クラス ${obj.cls.name} にメソッド ${name} はありません`, loc, 'cannot find symbol');
 }

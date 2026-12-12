@@ -168,10 +168,92 @@ export function splitGenericClosers(src) {
 const MODULE_WORDS = /\b(?:to|with|uses|opens|exports|requires|transitive|provides)\b/g;
 export const maskModuleWords = (src) => src.replace(MODULE_WORDS, (w) => w[0].toUpperCase() + w.slice(1));
 
+/** 文字列・文字・コメントの中身を空白にした写し（長さと改行の位置は同じ）。読む前の置き換えで、中身の語を拾わないため */
+function blankLiterals(src) {
+  const out = src.split('');
+  const blank = (a, b) => { for (let k = a; k < b; k++) if (out[k] !== '\n') out[k] = ' '; };
+  for (let i = 0; i < src.length;) {
+    if (src.startsWith('//', i)) { const e = src.indexOf('\n', i); const end = e < 0 ? src.length : e; blank(i, end); i = end; continue; }
+    if (src.startsWith('/*', i)) { const e = src.indexOf('*/', i + 2); const end = e < 0 ? src.length : e + 2; blank(i, end); i = end; continue; }
+    if (src.startsWith('"""', i)) { const e = src.indexOf('"""', i + 3); const end = e < 0 ? src.length : e + 3; blank(i + 3, end - 3); i = end; continue; }
+    const q = src[i];
+    if (q === '"' || q === "'") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== q && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return out.join('');
+}
+
+/**
+ * switch の型パターン（case Integer i ->・case String s when s.isEmpty() ->）と case null, default は、@lezer/java が読めない。
+ * 読む前に「型 名前 when 条件」を同じ長さの名前（$…$）に置き換え、default を $…$ にする（位置は変わらない）。
+ * 置き換えた所は patterns（始まりの位置 → 型・名前・条件の範囲）と nullDefaults（default の位置）に残す（ADR-020）
+ */
+export function maskSwitchPatterns(src) {
+  const b = blankLiterals(src);
+  const out = src.split('');
+  const patterns = new Map();
+  const nullDefaults = new Set();
+  const fill = (a, e) => { for (let k = a; k < e; k++) out[k] = '$'; };
+  const ID = '[A-Za-z_$][\\w$]*';
+  const head = new RegExp(`\\bcase(\\s+)(${ID}(?:\\s*\\.\\s*${ID})*(?:\\s*<[^;{}()]*?>)?(?:\\s*\\[\\s*\\])*)\\s+(${ID})(?=\\s*(->|:|when\\b))`, 'g');
+  for (const m of b.matchAll(head)) {
+    if (m[3] === 'when') continue;
+    const typeFrom = m.index + 4 + m[1].length;
+    const nameTo = m.index + m[0].length;
+    const nameFrom = nameTo - m[3].length;
+    let end = nameTo;
+    let guard = null;
+    const w = b.slice(nameTo).match(/^\s*when\b/);
+    if (w) {
+      const gFrom = nameTo + w[0].length;
+      // 条件の終わり：かっこの外の -> か、? と対にならない :
+      let depth = 0, ternary = 0, k = gFrom;
+      for (; k < b.length; k++) {
+        const c = b[k];
+        if ('([{'.includes(c)) depth++;
+        else if (')]}'.includes(c)) { if (--depth < 0) break; }
+        else if (depth === 0 && b.startsWith('->', k)) break;
+        else if (depth === 0 && b.startsWith('::', k)) k++;
+        else if (depth === 0 && c === '?') ternary++;
+        else if (depth === 0 && c === ':') { if (ternary === 0) break; ternary--; }
+        else if (depth === 0 && c === ';') break;
+      }
+      let gTo = k;
+      while (gTo > gFrom && /\s/.test(b[gTo - 1])) gTo--;
+      let gStart = gFrom;
+      while (gStart < gTo && /\s/.test(b[gStart])) gStart++;
+      guard = [gStart, gTo];
+      end = gTo;
+    }
+    patterns.set(typeFrom, { type: src.slice(typeFrom, nameFrom).replace(/\s+/g, ''), typeTo: typeFrom + m[2].length, name: m[3], nameFrom, nameTo, guard });
+    fill(typeFrom, end);
+  }
+  for (const m of b.matchAll(/\bcase\s+null\s*,\s*(default)\b/g)) {
+    const at = m.index + m[0].length - 7;
+    nullDefaults.add(at);
+    fill(at, at + 7);
+  }
+  // レコードのパターン（case Point(int x, int y)・instanceof Point(var x, var y)）は、まだ扱わない
+  const rp = /\b(?:case|instanceof)\s+([A-Z][\w$]*(?:\s*\.\s*[A-Z][\w$]*)*\s*)\(/.exec(b);
+  const recordPattern = rp ? rp.index + rp[0].length - 1 - rp[1].length : null;
+  return { masked: out.join(''), patterns, nullDefaults, recordPattern };
+}
+
 export function parse(src) {
   src = splitGenericClosers(src);
-  const tree = parser.parse(maskModuleWords(src));
+  const sw = maskSwitchPatterns(src);
+  const tree = parser.parse(maskModuleWords(sw.masked));
   const pm = makePosMapper(src);
+  if (sw.recordPattern !== null) {
+    const p = pm.loc(sw.recordPattern);
+    throw new JavaUnsupportedError('レコードのパターン（case 型(…)）', p.line, p.column);
+  }
   let firstErr = null;
   tree.iterate({ enter(n) {
     if (firstErr) return false;
@@ -218,6 +300,13 @@ export function parse(src) {
       }
     }
     return unsupported(`型「${text(n)}」`, n);
+  }
+  /** 型パターンの型の文字列（読む前に置き換えたので木がない）。Map.Entry などの修飾は最後の名前にする（typeOf と同じ） */
+  function typeOfText(t, n) {
+    // case List<?> l は、ワイルドカードの型引数を外した型として扱う（パターンでよく書く形）
+    if (/^[^<]*<\?>(\[\])*$/.test(t)) t = t.replace('<?>', '');
+    if (t.includes('?')) unsupported('ワイルドカード（?）の型引数', n);
+    return t.replace(/^(?:[A-Za-z_$][\w$]*\.)+/, '');
   }
   const TYPE_NODES = ['PrimitiveType', 'TypeName', 'ScopedTypeName', 'GenericType', 'ArrayType', 'var', 'void'];
   const typeChild = (n) => child(n, ...TYPE_NODES);
@@ -269,11 +358,15 @@ export function parse(src) {
     });
   }
 
+  /** 引数の並び。最後の T... xs（可変長引数）は T[] xs にして、varargs の印を付ける（ADR-020） */
   function params(fp) {
-    return children(fp, 'FormalParameter', 'SpreadParameter').map(p => {
-      if (p.name === 'SpreadParameter') unsupported('可変長引数（...）', p);
-      const def = child(p, 'Definition');
-      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) });
+    const ps = children(fp, 'FormalParameter', 'SpreadParameter');
+    const bad = ps.slice(0, -1).find(p => p.name === 'SpreadParameter');
+    if (bad) throw new JavaSyntaxError('可変長引数（型... 名前）は、引数の並びの最後にだけ書けます', pm.loc(bad.from).line, 1, 'varargs parameter must be the last parameter');
+    return ps.map(p => {
+      const def = child(p, 'Definition') ?? child(child(p, 'VariableDeclarator'), 'Definition');
+      const spread = p.name === 'SpreadParameter';
+      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) + (spread ? '[]' : ''), ...(spread ? { varargs: true } : {}) });
     });
   }
 
@@ -285,8 +378,9 @@ export function parse(src) {
    * @param {string|null} outer 外側の型の名前
    */
   function classDecl(n, nested, outer = null) {
-    if (n.name === 'RecordDeclaration') return unsupported('レコード（record）', n);
-    const kind = { ClassDeclaration: 'class', InterfaceDeclaration: 'interface', EnumDeclaration: 'enum' }[n.name];
+    const isRecord = n.name === 'RecordDeclaration';
+    if (isRecord && child(n, 'TypeParameters')) unsupported('ジェネリクスのレコード', n);
+    const kind = { ClassDeclaration: 'class', InterfaceDeclaration: 'interface', EnumDeclaration: 'enum', RecordDeclaration: 'class' }[n.name];
     if (!kind) return unsupported(n.name, n);
     const id = child(n, 'Definition');
     const name = text(id);
@@ -297,7 +391,12 @@ export function parse(src) {
     // implements（クラス・enum）と、インターフェースの extends
     const ifaceList = child(n, 'SuperInterfaces', 'ExtendsInterfaces');
     const interfaces = ifaceList ? kids(child(ifaceList, 'InterfaceTypeList')).filter(c => c.name !== ',').map(typeOf) : [];
-    const body = child(n, 'ClassBody', 'InterfaceBody', 'EnumBody');
+    const body = child(n, 'ClassBody', 'InterfaceBody', 'EnumBody', 'RecordBody');
+    // record の成分（record Point(int x, int y) の x・y。ADR-020）
+    const components = isRecord ? children(child(n, 'RecordHeader'), 'RecordComponent').map(c => {
+      const def = child(c, 'Definition');
+      return { name: text(def), type: typeOf(typeChild(c)), def, node: c };
+    }) : null;
     const members = [];
     const constants = [];   // enum の定数
     const memberNodes = [];
@@ -323,6 +422,21 @@ export function parse(src) {
           members.push(mk('FieldDeclaration', m, {
             static: constant || mods.includes('static'), final: constant || mods.includes('final'), modifiers: mods, varType: t,
             declarations: children(m, 'VariableDeclarator').map(d => declarator(d, t)),
+          }));
+          break;
+        }
+        case 'CompactConstructorDeclaration': {
+          // record のコンパクトなコンストラクタ（Point { … }）：引数は成分と同じ。本体のあとで成分をフィールドに入れる（ADR-020）
+          const def = child(m, 'Definition');
+          const bodyNode = child(m, 'Block');
+          members.push(mk('MethodDefinition', m, {
+            kind: 'constructor', static: false, abstract: false, modifiers: modifiers(m), typeParams: [], recordInit: true,
+            key: mk('Identifier', def, { name: text(def) }), returnType: null, throws: [], bodyEnd: pm.loc(bodyNode.to - 1),
+            value: mk('FunctionExpression', m, {
+              id: mk('Identifier', def, { name: text(def) }),
+              params: components.map(c => mk('Identifier', c.def, { name: c.name, varType: c.type })),
+              body: block(bodyNode),
+            }),
           }));
           break;
         }
@@ -361,10 +475,32 @@ export function parse(src) {
       }
     }
     const mods = modifiers(n);
+    if (isRecord) {
+      // 成分は private final のフィールド。正準のコンストラクタを書いていなければ、引数を受け取ってフィールドに入れるだけのものを足す
+      members.unshift(...components.map(c => mk('FieldDeclaration', c.node, {
+        static: false, final: true, modifiers: ['private', 'final'], varType: c.type, recordComponent: true,
+        declarations: [mk('VariableDeclarator', c.node, { id: mk('Identifier', c.def, { name: c.name }), varType: c.type, init: null })],
+      })));
+      const canonical = members.some(m => m.type === 'MethodDefinition' && m.kind === 'constructor'
+        && m.value.params.map(p => p.varType).join(',') === components.map(c => c.type).join(','));
+      if (!canonical) {
+        const header = child(n, 'RecordHeader');
+        members.push(mk('MethodDefinition', header, {
+          kind: 'constructor', static: false, abstract: false, modifiers: ['public'], typeParams: [], recordInit: true, implicit: true,
+          key: mk('Identifier', id, { name }), returnType: null, throws: [], bodyEnd: null,
+          value: mk('FunctionExpression', header, {
+            id: mk('Identifier', id, { name }),
+            params: components.map(c => mk('Identifier', c.def, { name: c.name, varType: c.type })),
+            body: mk('BlockStatement', header, { body: [] }),
+          }),
+        }));
+      }
+    }
     return mk('ClassDeclaration', n, {
       id: mk('Identifier', id, { name }),
       kind, outer, typeParams: tparams,
-      modifiers: mods,
+      record: components ? components.map(c => ({ name: c.name, type: c.type })) : null,
+      modifiers: isRecord ? [...new Set([...mods, 'static', 'final'])] : mods,
       abstract: kind === 'interface' || mods.includes('abstract'),
       superClass: sup ? mk('Identifier', kids(sup)[1], { name: typeOf(kids(sup)[1]) }) : null,
       interfaces,
@@ -449,7 +585,20 @@ export function parse(src) {
         return mk('ReturnStatement', n, { argument: e ? expr(e) : null });
       }
       case 'ThrowStatement': return mk('ThrowStatement', n, { argument: expr(kids(n)[1]) });
-      case 'TryStatement': {
+      case 'TryStatement': case 'TryWithResourcesStatement': {
+        // try (R r = …; s) の資源は、宣言（VariableDeclaration）か、すでにある変数・フィールドの式（ADR-020）
+        const resources = n.name === 'TryStatement' ? undefined : children(child(n, 'ResourceSpecification'), 'Resource').map(r => {
+          const def = child(r, 'Definition');
+          // close() の呼び出しのイベントの位置（資源の変数の名前・式。ADR-020）
+          const closeNode = (n) => ({ type: 'ResourceClose', loc: pm.loc(n.from), end: pm.end(n.to), range: [n.from, n.to] });
+          if (!def) return Object.assign(expr(kids(r)[0]), { closeNode: closeNode(kids(r)[0]) });
+          const t = typeOf(typeChild(r));
+          const initNode = kids(r).find(c => c.from > def.to && c.name !== 'AssignOp');
+          return mk('VariableDeclaration', r, {
+            kind: 'const', varType: t, resource: true, closeNode: closeNode(def),
+            declarations: [mk('VariableDeclarator', r, { id: mk('Identifier', def, { name: text(def) }), varType: t, init: expr(initNode) })],
+          });
+        });
         const handlers = children(n, 'CatchClause').map(c => {
           const p = child(c, 'CatchFormalParameter');
           const def = child(p, 'Definition');
@@ -460,9 +609,11 @@ export function parse(src) {
           });
         });
         const fin = child(n, 'FinallyClause');
-        return mk('TryStatement', n, { block: block(child(n, 'Block')), handlers, finalizer: fin ? block(child(fin, 'Block')) : null });
+        return mk('TryStatement', n, {
+          ...(resources ? { resources } : {}),
+          block: block(child(n, 'Block')), handlers, finalizer: fin ? block(child(fin, 'Block')) : null,
+        });
       }
-      case 'TryWithResourcesStatement': return unsupported('try-with-resources（try (…)）', n);
       case 'LabeledStatement': return unsupported('ラベル付きの文', n);
       case 'AssertStatement': return unsupported('assert 文', n);
       case 'YieldStatement': return mk('YieldStatement', n, { argument: expr(kids(n).find(c => c.name !== 'yield' && c.name !== ';')) });
@@ -472,6 +623,38 @@ export function parse(src) {
   }
 
   /** switch（文・式）。従来の形（case 1:）と新しい形（case 1 ->）の両方を読む */
+  /** case のラベルの値と型パターン（読む前に置き換えた所。maskSwitchPatterns。ADR-020） */
+  function caseTests(label) {
+    return kids(label).filter(k => k.name !== 'case' && k.name !== 'default' && k.name !== ',' && !sw.nullDefaults.has(k.from)).map(k => {
+      const p = sw.patterns.get(k.from);
+      if (!p) return expr(k);
+      if (p.type === 'var') unsupported('case の var のパターン', k);
+      const r = { from: k.from, to: p.guard ? p.guard[1] : p.nameTo };
+      return mk('TypePattern', r, {
+        varType: typeOfText(p.type, k),
+        id: mk('Identifier', { from: p.nameFrom, to: p.nameTo }, { name: p.name }),
+        guard: p.guard ? guardExpr(p.guard[0], p.guard[1]) : null,
+      });
+    });
+  }
+
+  /** when の条件の式：条件のほかを空白にしたソースを読み、同じ位置の式の木を変換する（位置は元のソースと同じ） */
+  function guardExpr(from, to) {
+    const pre = 'class $ { Object $ = (';
+    if (from < pre.length) unsupported('この位置の when', { from });
+    const g = parser.parse(pre + ' '.repeat(from - pre.length) + maskModuleWords(src.slice(from, to)) + ');}');
+    let found = null, bad = null;
+    g.iterate({ enter(n) {
+      if (n.type.isError && !bad) bad = n.from;
+      if (!found && n.from === from && n.to === to && n.name !== 'ParenthesizedExpression') found = n.node;
+    } });
+    if (bad !== null || !found) {
+      const p = pm.loc(bad ?? from);
+      throw new JavaSyntaxError('when の後ろの条件を読み取れません', p.line, 1, 'illegal start of expression');
+    }
+    return expr(found);
+  }
+
   function switchNode(n, type) {
     const sb = child(n, 'SwitchBlock');
     const cases = [];
@@ -480,8 +663,8 @@ export function parse(src) {
     for (const c of kids(sb)) {
       if (c.name === '{' || c.name === '}' || c.name === ':') continue;
       if (c.name === 'SwitchLabel') {
-        const isDefault = !!child(c, 'default');
-        const tests = kids(c).filter(k => k.name !== 'case' && k.name !== 'default' && k.name !== ',').map(expr);
+        const isDefault = !!child(c, 'default') || kids(c).some(k => sw.nullDefaults.has(k.from));
+        const tests = caseTests(c);
         cur = mk('SwitchCase', c, { tests, default: isDefault, consequent: [], head: { loc: pm.loc(c.from), end: pm.end(c.to) } });
         cases.push(cur);
         continue;
@@ -489,8 +672,8 @@ export function parse(src) {
       if (c.name === 'SwitchRule') {
         arrow = true;
         const label = child(c, 'SwitchLabel');
-        const isDefault = !!child(label, 'default');
-        const tests = kids(label).filter(k => k.name !== 'case' && k.name !== 'default' && k.name !== ',').map(expr);
+        const isDefault = !!child(label, 'default') || kids(label).some(k => sw.nullDefaults.has(k.from));
+        const tests = caseTests(label);
         const bodyN = kids(c).find(k => k.name !== 'SwitchLabel' && k.name !== '->' && k.name !== ';');
         // switch 式の「case 1 -> 10;」は値を出す式（YieldStatement と同じ扱い）。switch 文では式文
         let body;

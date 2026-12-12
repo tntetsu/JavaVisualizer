@@ -29,10 +29,12 @@ export function messageToEnglish(ja) {
 
 /** 「まだ対応していません」の構文の名前の英語（parse.js の unsupported） */
 const WHAT_EN = {
-  '可変長引数（...）': 'variable-arity parameters (...)',
   'インターフェース': 'interfaces',
   '列挙型（enum）': 'enums',
-  'レコード（record）': 'records',
+  'ジェネリクスのレコード': 'generic records',
+  'レコードのパターン（case 型(…)）': 'record patterns',
+  'case の var のパターン': 'var patterns in case labels',
+  'この位置の when': 'a when clause at this position',
   'ジェネリクスのインターフェース': 'generic interfaces',
   'ジェネリクスのコンストラクタ': 'generic constructors',
   '型パラメータの複数の境界（&）': 'type parameters with more than one bound (&)',
@@ -43,7 +45,6 @@ const WHAT_EN = {
   'static 初期化ブロック': 'static initializers',
   '初期化ブロック': 'instance initializers',
   'ラベル付きの break・continue': 'labeled break and continue',
-  'try-with-resources（try (…)）': 'try-with-resources',
   'ラベル付きの文': 'labeled statements',
   'assert 文': 'assert statements',
   'yield': 'yield',

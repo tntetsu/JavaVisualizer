@@ -56,6 +56,7 @@ export function stateChanges(trace) {
   const prev = new Map();      // callId → 前回のスナップショット
   const lastLine = new Map();  // callId → 直前のイベントの行
   const returnedTo = new Set(); // 呼んだ先から戻ってきて、まだ記録していないフレームの callId
+  const returnVars = new Map();  // callId → 最後に return を実行した所の変数
   for (let i = 0; i < trace.length; i++) {
     const ev = trace[i];
     if (ev.callDepth === 0) continue;   // メソッドの外（static フィールドの初期化）
@@ -72,8 +73,10 @@ export function stateChanges(trace) {
     if (i > 0 && trace[i - 1].callDepth > ev.callDepth) returnedTo.add(key);
     const returned = returnedTo.has(key) && ev.nodeType !== 'LambdaCall';
     if (returned) returnedTo.delete(key);
+    if (ev.phase === 'exit' && ev.nodeType === 'ReturnStatement') returnVars.set(key, ev.frameEnvs[ev.frameEnvs.length - 1]);
     if (!(first || leaving || newLine || returned)) continue;
-    const vars = ev.frameEnvs[ev.frameEnvs.length - 1] ?? {};
+    // フレームを出る時点は、JDI の MethodExit と同じく return を実行した所の変数（ブロックの中の変数も見える。ADR-020）
+    const vars = (leaving && returnVars.get(key)) || (ev.frameEnvs[ev.frameEnvs.length - 1] ?? {});
     const cur = {};
     for (const [k, v] of Object.entries(vars)) if (k !== 'this') cur[k] = srepr(v);
     const old = prev.get(key) ?? {};

@@ -100,11 +100,24 @@ test('総称のうち、まだ対応しない書き方は「まだ対応して�
   assert.equal(syntaxError(cls('static class Pair<K, V> { K k; V v; }\n    static <T extends Comparable<T>> T max(T a, T b) { return a; }')), null);
 });
 
-test('record は「まだ対応していません」（interface・enum は Phase 5 で対応した。ADR-008）', () => {
-  const e = syntaxError('record P(int x) {}');
-  assert.match(e.message, /レコード（record） はまだ対応していません/);
+test('record は読める（ADR-020）。ジェネリクスの record は「まだ対応していません」（interface・enum は Phase 5 で対応した。ADR-008）', () => {
+  assert.equal(syntaxError('record P(int x) {}'), null);
+  const e = syntaxError('record Box<T>(T v) {}');
+  assert.match(e.message, /ジェネリクスのレコード はまだ対応していません/);
   assert.equal(syntaxError('interface A {}'), null);
   assert.equal(syntaxError('enum C { R }'), null);
+});
+
+test('switch の型パターン：レコードのパターンは「まだ対応していません」、空の when は構文エラー（ADR-020）', () => {
+  const body = (c) => `class Main {\n  static String f(Object o) {\n    return switch (o) {\n      ${c}\n      default -> "d";\n    };\n  }\n}`;
+  let e = syntaxError(body('case Integer(int x) -> "a";'));
+  assert.match(e.message, /レコードのパターン（case 型\(…\)） はまだ対応していません/);
+  assert.equal(e.line, 4);
+  e = syntaxError(body('case Integer i when -> "a";'));
+  assert.match(e.message, /when の後ろの条件を読み取れません/);
+  assert.equal(e.line, 4);
+  // 文字列・コメントの中の「case 型 名前 ->」は置き換えない
+  assert.equal(syntaxError(body('case String s -> "case Integer i -> x"; // case Long l ->')), null);
 });
 
 // ── 式の木の形（優先順位・結合の向き）。@lezer/cpp では *p = *q が *(p = *q) と読まれる誤りがあった（CppVisualizer）。

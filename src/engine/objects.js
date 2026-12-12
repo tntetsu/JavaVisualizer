@@ -169,6 +169,14 @@ Comparator.abstract = true;
 const Runnable = new JClass('Runnable', null, { builtin: true, pkg: 'java.lang' });
 Runnable.kind = 'interface';
 Runnable.abstract = true;
+/** 組み込みのインターフェース AutoCloseable・Closeable（try (資源) で使う。ADR-020） */
+const AutoCloseable = new JClass('AutoCloseable', null, { builtin: true, pkg: 'java.lang' });
+AutoCloseable.kind = 'interface';
+AutoCloseable.abstract = true;
+const Closeable = new JClass('Closeable', null, { builtin: true, pkg: 'java.io' });
+Closeable.kind = 'interface';
+Closeable.abstract = true;
+Closeable.interfaces = [AutoCloseable];
 
 /** 組み込みのクラス（例外など）。名前 → JClass */
 export const BUILTIN_CLASSES = new Map([
@@ -187,6 +195,9 @@ export const BUILTIN_CLASSES = new Map([
   Comparable,
   Comparator,
   Runnable,
+  AutoCloseable,
+  Closeable,
+  new JClass('IOException', Exception, { builtin: true, pkg: 'java.io' }),
   new JClass('InputMismatchException', NoSuchElementException, { builtin: true, pkg: 'java.util' }),
   new JClass('ConcurrentModificationException', RuntimeException, { builtin: true, pkg: 'java.util' }),
   new JClass('EmptyStackException', RuntimeException, { builtin: true, pkg: 'java.util' }),   // Stack の pop・peek（ADR-019）

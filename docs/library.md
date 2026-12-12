@@ -226,7 +226,8 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `SequenceExpression` | `for` の初期化・更新の `,` |
 | `LoopBinding` | 拡張 `for` の各回のループ変数への代入（AST にはなく、記録するときだけ作る。[ADR-003](adr/ADR-003-ast-and-trace.md)） |
 | `CatchBinding` | `catch` で例外を捕まえたところ |
-| `CaseMatch` | `switch` の当てはまった `case`（[ADR-008](adr/ADR-008-interfaces-enums-switch.md)） |
+| `CaseMatch` | `switch` の当てはまった `case`（[ADR-008](adr/ADR-008-interfaces-enums-switch.md)）。型パターン（`case Integer i`）は、型が合った所で作り、その中でパターンの変数を作る（`when` の条件はそのあと。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)） |
+| `ResourceClose` | `try (資源)` が資源の `close()` を呼ぶ 1 回（位置は資源の変数の名前。AST にはなく、記録するときだけ作る。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)） |
 
 ## 値の JSON の形
 
@@ -274,15 +275,14 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | もの | 例 | 結果 |
 |---|---|---|
 | `float` | `float f = 1.5f;` | CompileError（not supported） |
-| 可変長引数 | `static int sum(int... xs) { return 0; }` | SyntaxError（not supported） |
-| `record` | `record P(int x) { }` | SyntaxError（not supported） |
+| ジェネリクスの `record` | `record Box<T>(T v) { }` | SyntaxError（not supported） |
+| レコードのパターン | `Object o = 1; if (o instanceof Integer(int x)) { }` | SyntaxError（not supported） |
 | static 初期化ブロック | `static { }` | SyntaxError（not supported） |
 | ラベル付きの文 | `outer: for (int i = 0; i < 1; i++) { break outer; }` | SyntaxError（not supported） |
 | `assert` | `assert 1 > 0;` | SyntaxError（not supported） |
 | 匿名クラス | `Runnable r = new Runnable() { public void run() { } };` | SyntaxError（not supported） |
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | ワイルドカードの型引数 | `java.util.List<?> xs = new java.util.ArrayList<Integer>();` | SyntaxError（not supported） |
-| try-with-resources | `try (java.util.Scanner sc = new java.util.Scanner(System.in)) { }` | SyntaxError（not supported） |
 | `java.util.Random` | `java.util.Random r = new java.util.Random(1);` | CompileError（cannot find symbol） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |

@@ -131,6 +131,8 @@ public class TraceStates {
             if (method.startsWith("lambda$")) return;
             // enum の values()・valueOf() はコンパイラが作るメソッドなので比べない
             if (isEnum(f.location().declaringType()) && (method.equals("values") || method.equals("valueOf"))) return;
+            // record の equals・hashCode・toString は、書いていなければコンパイラが作る（中身は invokedynamic の 1 つの呼び出し）ので比べない（ADR-020）
+            if (isGeneratedRecordMethod(f.location().method())) return;
             Map<String, String> cur = new LinkedHashMap<>();
             List<LocalVariable> vars = f.visibleVariables();
             vars.sort(Comparator.comparing(LocalVariable::name));
@@ -143,6 +145,16 @@ public class TraceStates {
         } catch (AbsentInformationException | IncompatibleThreadStateException | InvalidStackFrameException ex) {
             // 変数の情報がない（-g なしのクラス）・フレームが変わった場合は飛ばす
         }
+    }
+
+    /** record の、コンパイラが作った equals・hashCode・toString か（バイトコードが短く、invokedynamic を含む） */
+    static boolean isGeneratedRecordMethod(Method m) {
+        if (!(m.declaringType() instanceof ClassType ct) || ct.superclass() == null || !ct.superclass().name().equals("java.lang.Record")) return false;
+        if (!m.name().matches("equals|hashCode|toString")) return false;
+        byte[] code = m.bytecodes();
+        if (code.length > 12) return false;
+        for (byte b : code) if ((b & 0xff) == 0xba) return true;
+        return false;
     }
 
     static String repr(Value v, int depth) {

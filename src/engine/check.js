@@ -308,6 +308,9 @@ const JAVA_UTIL = new Set(['Scanner', 'Arrays', 'ArrayList', 'List', 'Collection
   'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator',
   'Queue', 'Deque', 'LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 
+/** java.io のクラス（import が要る。try (資源) の Closeable と、その close() の IOException。ADR-020） */
+const JAVA_IO = new Set(['Closeable', 'IOException']);
+
 /** java.util.stream のクラス（import が要る。ADR-011） */
 const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']);
 
@@ -315,13 +318,16 @@ const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']
 function importedUtil(imports) {
   const out = new Set();
   for (const line of imports ?? []) {
-    const m = line.match(/^import\s+java\.util\.(?:(function|stream)\.)?(\*|\w+)\s*;/);
+    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream)\.)?|(io)\.)(\*|\w+)\s*;/);
     if (!m) continue;
-    const all = m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : JAVA_UTIL;
-    if (m[2] === '*') all.forEach(n => out.add(n)); else out.add(m[2]);
+    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : JAVA_UTIL;
+    if (m[3] === '*') all.forEach(n => out.add(n)); else out.add(m[3]);
   }
   return out;
 }
+
+/** case に型パターンがあるか（ADR-020） */
+const hasPattern = (c) => c.tests.some(t => t.type === 'TypePattern');
 
 // ── return の忘れ（文が「最後まで進めるか」。JLS 14.22 の簡略版） ───────────
 
@@ -363,7 +369,7 @@ function canComplete(s) {
     case 'DoWhileStatement': return ((canComplete(s.body) || hasJump(s.body, 'ContinueStatement')) && !isTrueLiteral(s.test)) || hasBreak(s.body);
     case 'ForStatement': return (s.test !== null && !isTrueLiteral(s.test)) || hasBreak(s.body);
     case 'SwitchStatement': {
-      if (!s.cases.some(c => c.default)) return true;
+      if (!s.cases.some(c => c.default) && !s.exhaustive) return true;
       if (s.cases.some(c => hasBreak(c.consequent))) return true;
       if (s.arrow) return s.cases.some(c => c.consequent.every(canComplete));
       const last = s.cases[s.cases.length - 1];
@@ -581,6 +587,9 @@ function markType(n, key, t) {
   if (t) Object.defineProperty(n, key, { value: t, enumerable: false, configurable: true });
 }
 
+/** javac のメッセージの、クラスの種類の書き方（constructor P in record P） */
+const classWord = (cls) => (cls?.record ? 'record' : 'class');
+
 /** 呼び出しの式に、選んだメソッドの引数の型の並び（シグネチャ）を印として付ける。評価器はこれで同じメソッドを呼ぶ */
 function markSignature(n, m) {
   Object.defineProperty(n, 'signature', { value: m.paramTypes.join(','), enumerable: false, configurable: true });
@@ -629,7 +638,7 @@ export function check(ast, classes) {
           `${cls.name} is not abstract and does not override abstract method compareTo(${cls.name}) in Comparable`);
       }
       // Comparator<T> の compare(a, b)・Runnable の run()（ADR-010）
-      const builtinAbs = k.builtin && { Comparator: ['compare', 2], Runnable: ['run', 0] }[k.name];
+      const builtinAbs = k.builtin && { Comparator: ['compare', 2], Runnable: ['run', 0], AutoCloseable: ['close', 0], Closeable: ['close', 0] }[k.name];
       if (builtinAbs && !lookupOrder(cls).some(c => (c.methods.get(builtinAbs[0]) ?? []).some(m => m.body && !m.static && m.paramTypes.length === builtinAbs[1]))) {
         const T = typeArgs((cls.node.interfaces ?? []).find(t => baseType(t) === k.name) ?? '')[0] ?? 'Object';
         throw err(`クラス ${cls.name} は ${k.name} を実装すると書いていますが、${builtinAbs[0]} メソッドがありません`, cls.node.loc,
@@ -811,7 +820,7 @@ export function check(ast, classes) {
   }
   const imported = importedUtil(ast.imports);
   const needImport = (name, loc) => {
-    const pkg = JAVA_UTIL.has(name) ? 'java.util' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream' : null;
+    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream' : null;
     if (pkg && !classes.has(name) && !imported.has(name)) {
       throw err(`${name} を使うには、ファイルの先頭に import ${pkg}.${name}; を書きます`, loc, 'cannot find symbol');
     }
@@ -822,6 +831,8 @@ export function check(ast, classes) {
     tvars = new Map([...(isStatic ? [] : cls.typeParams ?? []), ...mtps].map(tp => [tp.name, tp.bound]));
   };
   for (const cls of classes.values()) {
+    // implements Closeable は import java.io.Closeable; が要る（ADR-020）
+    for (const t of cls.node?.interfaces ?? []) if (JAVA_IO.has(baseType(t)) && !classes.has(baseType(t))) needImport(baseType(t), cls.node.loc);
     // 総称クラスを継承する（class IntBox extends Box<Integer>）のは、まだ対応しない（ADR-015）
     const sup = cls.superClass;
     if (sup && !sup.builtin && sup.typeParams?.length) {
@@ -829,6 +840,10 @@ export function check(ast, classes) {
     }
     const fieldCtx = { cls, isStatic: false, method: null };
     for (const f of cls.fields) {
+      // record に書けるフィールドは static だけ（成分のほかにインスタンスのフィールドは持てない。ADR-020）
+      if (cls.record && !f.static && !f.node?.recordComponent) {
+        throw err(`record には、成分のほかにインスタンスのフィールドは書けません（static のフィールドか、record の成分にします）`, f.node.loc, 'field declaration must be static');
+      }
       setTvars(cls, f.static);
       knownType(f.type, (f.decl ?? f.node)?.loc ?? cls.node.loc);
       if (!f.init) continue;
@@ -841,6 +856,7 @@ export function check(ast, classes) {
     for (const tp of cls.typeParams ?? []) if (tp.bound) knownType(tp.bound, cls.node.loc);
     checkOverrides(cls);
     for (const m of [...cls.ctors, ...[...cls.methods.values()].flat()]) {
+      if (m.accessor) continue;   // record の成分の読み出し（作ったメソッド。ADR-020）
       setTvars(cls, m.static, m.typeParams);
       for (const tp of m.typeParams ?? []) if (tp.bound) knownType(tp.bound, m.node.loc);
       m.paramTypes.forEach((t, i) => knownType(t, m.node.value.params[i]?.loc ?? m.node.loc));
@@ -897,6 +913,7 @@ export function check(ast, classes) {
     if (base === 'StringBuilder') return;
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
+    if (JAVA_IO.has(base) && !classes.has(base)) { needImport(base, loc); return; }
     if (classes.has(base) || BUILTIN_CLASSES.has(base) || BOXES[base]) return;
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
@@ -911,12 +928,26 @@ export function check(ast, classes) {
       if (f.lambdas.length) {
         throw err(`ラムダ式の中から、外側の変数 ${name} に値を入れることはできません`, target.loc, 'local variables referenced from a lambda expression must be final or effectively final');
       }
+      if (f.scope.resources?.has(name)) throw err(`try (…) の資源の変数 ${name} には、値を入れ直せません`, target.loc, `auto-closeable resource ${name} may not be assigned`);
       if (finals.has(name)) throw err(`final の変数 ${name} には、値を入れ直せません`, target.loc, `cannot assign a value to final variable ${name}`);
       const info = f.scope.infoOf(name);
       if (compound) info.compound++; else info.assigns++;
       return;
     }
     let cls = ctx.cls;
+    // record の成分のフィールドは final：入れられるのは、書いた正準のコンストラクタの中だけ（コンパクトなものの中・ほかのメソッド・外からは不可。ADR-020）
+    {
+      const objT = target.type === 'Identifier' ? ctx.cls?.name
+        : target.object.type === 'ThisExpression' ? ctx.cls?.name
+          : target.object.type === 'Identifier' ? locals.get(target.object.name) ?? null : target.objType ?? null;
+      const rc = objT && classes.get(baseType(objT));
+      const own = target.type === 'Identifier' ? !locals.get(name) : true;
+      if (own && rc?.record?.some(c => c.name === name)) {
+        const inCtor = ctx.method?.kind === 'constructor' && !ctx.method.node?.recordInit && ctx.cls === rc
+          && (target.type === 'Identifier' || target.object.type === 'ThisExpression');
+        if (!inCtor) throw err(`record の成分 ${name} は final なので、値を入れ直せません`, target.loc, `cannot assign a value to final variable ${name}`);
+      }
+    }
     if (target.type === 'MemberExpression') {
       const ot = target.object.type === 'ThisExpression' ? ctx.cls.name : target.object.type === 'Identifier' && classes.has(target.object.name) ? target.object.name : null;
       cls = ot && classes.get(ot);
@@ -1093,9 +1124,13 @@ export function check(ast, classes) {
         return;
       }
       case 'SwitchStatement': {
-        expr(s.discriminant, locals, ctx);
+        const dt = expr(s.discriminant, locals, ctx);
+        checkPatternCases(s, dt, 'statement');
         const inner = new Locals(locals);
-        for (const c of s.cases) for (const x of c.consequent) stmt(x, s.arrow ? new Locals(inner) : inner, ctx);
+        for (const c of s.cases) {
+          const l = s.arrow || hasPattern(c) ? caseLocals(c, new Locals(inner), ctx) : inner;
+          for (const x of c.consequent) stmt(x, l, ctx);
+        }
         return;
       }
       case 'ReturnStatement': {
@@ -1125,8 +1160,20 @@ export function check(ast, classes) {
         ctx.yields.push(t);
         return;
       }
-      case 'TryStatement':
-        stmt(s.block, locals, { ...ctx, handled: [...(ctx.handled ?? []), ...s.handlers.flatMap(h => h.types)] });
+      case 'TryStatement': {
+        const tctx = { ...ctx, handled: [...(ctx.handled ?? []), ...s.handlers.flatMap(h => h.types)] };
+        // try (資源)：資源の変数は本体だけのスコープ。型は AutoCloseable の下で、close() の検査例外も扱う（ADR-020）
+        const rlocals = s.resources ? new Locals(locals) : locals;
+        for (const r of s.resources ?? []) {
+          let t;
+          if (r.type === 'VariableDeclaration') {
+            stmt(r, rlocals, tctx);
+            t = rlocals.get(r.declarations[0].id.name);
+            (rlocals.resources ??= new Set()).add(r.declarations[0].id.name);   // 入れ直しの文面が final の変数と違う
+          } else t = expr(r, rlocals, tctx);
+          resourceClose(t, r, tctx);
+        }
+        stmt(s.block, rlocals, tctx);
         for (const h of s.handlers) {
           h.types.forEach(t => knownType(t, h.loc));
           const inner = new Locals(locals);
@@ -1135,7 +1182,24 @@ export function check(ast, classes) {
         }
         stmt(s.finalizer, locals, ctx);
         return;
+      }
     }
+  }
+
+  /** 資源の型 t が AutoCloseable の下かを調べ、close() が投げうる検査例外を扱っているかを調べる（ADR-020） */
+  function resourceClose(t, r, ctx) {
+    if (!t) return;
+    const b = baseType(t);
+    const cls = classes.get(b) ?? BUILTIN_CLASSES.get(b);
+    if (b !== 'Scanner' && !(cls && isSubtypeName(cls, 'AutoCloseable'))) {
+      throw err(`try (…) の資源にできるのは、AutoCloseable を実装したクラスの値だけです（${t} は close() を持ちません）`, r.loc,
+        'incompatible types: try-with-resources not applicable to variable type');
+    }
+    if (b === 'Scanner') return;
+    // 呼ばれる close()：自作のクラスなら、そのメソッドの throws。インターフェースの型なら、その close() の throws
+    const m = cls.builtin ? null : lookupOrder(cls).flatMap(k => k.methods.get('close') ?? []).find(x => !x.static && x.paramTypes.length === 0);
+    const throwsList = m ? m.throws ?? [] : b === 'Closeable' ? ['IOException'] : b === 'AutoCloseable' ? ['Exception'] : [];
+    for (const x of throwsList) requireHandled(x, r.loc, ctx);
   }
 
   /** 同じメソッドの中で、同じ名前の変数を 2 回宣言した（Locals はメソッドごとに作るので、たどれる範囲がメソッドの中） */
@@ -1183,7 +1247,8 @@ export function check(ast, classes) {
   function switchExprType(n, locals, ctx) {
     const dt = expr(n.discriminant, locals, ctx);
     const enumCls = dt && classes.get(dt)?.kind === 'enum' ? classes.get(dt) : null;
-    if (!n.cases.some(c => c.default)) {
+    const patterns = checkPatternCases(n, dt, 'expression');
+    if (!patterns && !n.cases.some(c => c.default)) {
       const covered = new Set(n.cases.flatMap(c => c.tests.map(t => t.name)));
       if (!enumCls || !enumCls.fields.filter(f => f.enumConstant).every(f => covered.has(f.name))) {
         throw err('switch 式には、どの値にも当てはまる default が必要です（enum なら、すべての定数の case を書きます）', n.loc,
@@ -1193,7 +1258,7 @@ export function check(ast, classes) {
     const yields = [];
     const inner = { ...ctx, yields };
     for (const c of n.cases) {
-      const l = new Locals(locals);
+      const l = caseLocals(c, new Locals(locals), ctx);
       for (const st of c.consequent) stmt(st, l, inner);
     }
     const known = yields.filter(t => t !== null);
@@ -1201,6 +1266,76 @@ export function check(ast, classes) {
     if (known.every(t => t === known[0])) return known[0];
     if (known.every(t => isNumericType(unboxType(t)))) return known.map(unboxType).reduce(promote);
     return null;
+  }
+
+  // ── switch の型パターン（ADR-020） ──
+
+  /** case の型パターンの変数を置いたスコープ（when の条件もここで調べる） */
+  function caseLocals(c, l, ctx) {
+    for (const t of c.tests) {
+      if (t.type !== 'TypePattern') continue;
+      if (l.get(t.id.name) !== undefined) throw redeclared(t.id.name, t.id.loc, ctx);
+      l.vars.set(t.id.name, t.varType);
+      if (t.guard) {
+        const g = expr(t.guard, l, ctx);
+        if (g && unboxType(g) !== 'boolean') throw incompatible(g, 'boolean', t.guard.loc);
+      }
+    }
+    return l;
+  }
+
+  /**
+   * 型パターン・case null のある switch を調べる：パターンの型（その型の値になりうるか）、前の case に必ず当てはまる case（支配）、
+   * どの値にも当てはまるか（網羅）。パターンがあれば true
+   */
+  function checkPatternCases(n, dt, kind) {
+    const isNull = (t) => t.type === 'Literal' && t.jtype === 'null';
+    if (!n.cases.some(hasPattern) && !n.cases.some(c => c.tests.some(isNull))) return false;
+    if (dt && isPrimitiveType(dt)) {
+      const t = n.cases.flatMap(c => c.tests).find(x => x.type === 'TypePattern' || isNull(x));
+      if (isNull(t)) throw err(`${dt} の値の switch に case null は書けません`, t.loc, `incompatible types: <null> cannot be converted to ${dt}`);
+      throw err('基本型の値の switch には、型パターンはまだ書けません', t.loc, `incompatible types: ${dt} cannot be converted to ${boxType(dt)}`);
+    }
+    const seen = [];   // 前の case の、条件のない型パターンの型
+    for (const c of n.cases) {
+      for (const t of c.tests) {
+        if (t.type === 'TypePattern') {
+          knownType(t.varType, t.loc);
+          if (dt && !castable(dt, t.varType)) throw incompatible(dt, t.varType, t.loc);
+          if (seen.some(p => subtypeOf(t.varType, p))) throw err('この case は、前の case にいつも先に当てはまるので、ここまで来ません（狭い型の case を先に書きます）', t.loc, 'this case label is dominated by a preceding case label');
+          if (!t.guard) seen.push(t.varType);
+        } else if (!isNull(t) && seen.length) {
+          throw err('この case は、前の型パターンの case にいつも先に当てはまるので、ここまで来ません（定数の case を先に書きます）', t.loc, 'this case label is dominated by a preceding case label');
+        }
+      }
+    }
+    const total = n.cases.some(c => c.default) || (dt && seen.some(p => subtypeOf(dt, p)));
+    // 型パターンで網羅した switch 文は、default がなくても「どの case にも当てはまらずに抜ける」ことがない（canComplete）
+    markType(n, 'exhaustive', true);
+    if (!total) {
+      throw err(`型パターンの switch ${kind === 'expression' ? '式' : '文'}には、どの値にも当てはまる default（か、${dt ?? 'Object'} の型パターン）が必要です`, n.loc,
+        `the switch ${kind} does not cover all possible input values`);
+    }
+    return true;
+  }
+
+  /** 型 a の値は、いつも型 b の値でもあるか（支配・網羅。型引数は見ない） */
+  function subtypeOf(a, b) {
+    const x = baseType(a), y = baseType(b);
+    if (x === y || y === 'Object') return true;
+    const k = classes.get(x) ?? BUILTIN_CLASSES.get(x);
+    if (k && isSubtypeName(k, y)) return true;
+    return (COLL_SUPER[x] ?? []).includes(y);
+  }
+
+  /** 型 from の値が、型 to のこともあるか（型パターンの型が、switch の値の型と無関係でないか） */
+  function castable(from, to) {
+    if (subtypeOf(from, to) || subtypeOf(to, from)) return true;
+    const a = classes.get(baseType(from)) ?? BUILTIN_CLASSES.get(baseType(from));
+    const b = classes.get(baseType(to)) ?? BUILTIN_CLASSES.get(baseType(to));
+    // インターフェースの型は、まだ書いていないクラスが両方を実装しうる（final のクラスと record は除く）
+    const open = (k, o) => k?.kind === 'interface' && !(o && !o.builtin && (o.node?.record || o.node?.modifiers?.includes('final')));
+    return open(a, b) || open(b, a);
   }
 
   /** ラムダ式・メソッド参照の本体の型（調べたあと。分からなければ null） */
@@ -1550,6 +1685,26 @@ export function check(ast, classes) {
     return typeof r === 'function' ? r() : r;
   }
 
+  /**
+   * 可変長引数のメソッドの候補 [{ m, paramTypes }] を、並べて渡す形で調べる（JLS 15.12.2.4）。当てはまるものを、
+   * 引数ごとの型（paramTypes）と宣言の型（declared）にして返す
+   */
+  function varargsCands(cands, argTypes) {
+    const out = [];
+    for (const im of cands) {
+      const ps = im.paramTypes, k = ps.length - 1;
+      if (k < 0 || argTypes.length < k) continue;
+      const elem = elemTypeOf(ps[k]);
+      const ex = argTypes.map((_, i) => (i < k ? ps[i] : elem));
+      if (ex.every((p, i) => assignable(argTypes[i], p, classes))) out.push({ ...im, paramTypes: ex, declared: ps });
+    }
+    return out;
+  }
+  /** 並べて渡す形で選んだ呼び出しに、配列にまとめる位置と要素の型の印を付ける（評価器が配列を作る） */
+  function markVarargs(n, im) {
+    if (im.declared) markType(n, 'varargsPack', { at: im.declared.length - 1, elem: elemTypeOf(im.declared.at(-1)) });
+  }
+
   function callTypeInner(n, locals, ctx, argTypes, fnTargets, pre) {
     const c = n.callee;
     if (n.constructorCall) return 'void';
@@ -1562,8 +1717,10 @@ export function check(ast, classes) {
       const owner = selfType(cls.name, cls.typeParams);
       const insts = cands.map(m => instMethod(m, recv, n, argTypes, owner));
       // メソッドの引数には、定数の縮小（char c = 97; の形）は当てはまらない（JLS 5.3）ので、式を渡さない
-      const ok = insts.filter(im => !im.error && im.paramTypes.length === argTypes.length
+      let ok = insts.filter(im => !im.error && im.paramTypes.length === argTypes.length
         && im.paramTypes.every((p, i) => assignable(argTypes[i], p, classes)));
+      // 可変長引数を並べて渡す形（本物の 3 段目。1・2 段目で当てはまるものがないときだけ。ADR-020）
+      if (!ok.length) ok = varargsCands(insts.filter(im => !im.error && im.m.varargs), argTypes);
       if (!ok.length) {
         const im = insts.find(x => x.error && x.paramTypes.length === argTypes.length);
         if (im) throw im.error();
@@ -1578,6 +1735,7 @@ export function check(ast, classes) {
       const im = mostSpecific(ok, argTypes);
       const m = im.m;
       markSignature(n, m);
+      markVarargs(n, im);
       if (im.map) markType(n, 'typeArgMap', im.map);
       im.paramTypes.forEach((p, i) => { markUnbox(n.arguments[i], argTypes[i], p); inferDiamond(n.arguments[i], p); fnTargets[i] = p; });
       for (const t of m.throws ?? []) requireHandled(t, n.loc, ctx);
@@ -1740,8 +1898,8 @@ export function check(ast, classes) {
         throw err(`new ${name}<>(…) の型引数が決まりません（代入先は ${owner.replace(/<.*/, '')}<${n.typeArgs.join(', ')}>、渡した値は ${argTypes.map(t => t ?? '?').join(', ') || 'なし'}）`, n.loc,
           `incompatible types: cannot infer type arguments for ${name}<>`);
       }
-      if (!cls.ctors.length) throw err(`クラス ${name} のコンストラクタは引数を受け取りません`, n.loc, `constructor ${name} in class ${owner} cannot be applied to given types;`);
-      throw err(`クラス ${name} のコンストラクタに渡す引数の数か型が合いません`, n.loc, `constructor ${name} in class ${owner} cannot be applied to given types;`);
+      if (!cls.ctors.length) throw err(`クラス ${name} のコンストラクタは引数を受け取りません`, n.loc, `constructor ${name} in ${classWord(cls)} ${owner} cannot be applied to given types;`);
+      throw err(`クラス ${name} のコンストラクタに渡す引数の数か型が合いません`, n.loc, `constructor ${name} in ${classWord(cls)} ${owner} cannot be applied to given types;`);
     }
     const c = mostSpecific(ok, argTypes);
     if (!c.k.implicit) {
@@ -1932,16 +2090,18 @@ export function check(ast, classes) {
         if (cls?.typeParams?.length) return newGeneric(n, cls, argTypes, checkFnArgs, ctx);
         if (cls) {
           if (cls.ctors.length === 0 && argTypes.length) {
-            throw err(`クラス ${name} のコンストラクタは引数を受け取りません`, n.loc, `constructor ${name} in class ${name} cannot be applied to given types;`);
+            throw err(`クラス ${name} のコンストラクタは引数を受け取りません`, n.loc, `constructor ${name} in ${classWord(cls)} ${name} cannot be applied to given types;`);
           }
-          const okCtors = cls.ctors.filter(m => m.paramTypes.length === argTypes.length
+          let okCtors = cls.ctors.filter(m => m.paramTypes.length === argTypes.length
             && m.paramTypes.every((p, i) => assignable(argTypes[i], p, classes)));
+          if (!okCtors.length) okCtors = varargsCands(cls.ctors.filter(m => m.varargs).map(m => ({ m, paramTypes: m.paramTypes })), argTypes).map(x => ({ ...x.m, paramTypes: x.paramTypes, declared: x.declared }));
           if (cls.ctors.length && !okCtors.length) {
-            throw err(`クラス ${name} のコンストラクタに渡す引数の数か型が合いません`, n.loc, `constructor ${name} in class ${name} cannot be applied to given types;`);
+            throw err(`クラス ${name} のコンストラクタに渡す引数の数か型が合いません`, n.loc, `constructor ${name} in ${classWord(cls)} ${name} cannot be applied to given types;`);
           }
           if (okCtors.length) {
             const c = mostSpecific(okCtors, argTypes);
-            markSignature(n, c);
+            markSignature(n, c.declared ? { paramTypes: c.declared } : c);
+            markVarargs(n, c);
             checkFnArgs(c.paramTypes);
             for (const t of c.throws ?? []) requireHandled(t, n.loc, ctx);
           }

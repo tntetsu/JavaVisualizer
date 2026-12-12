@@ -176,8 +176,8 @@ export const createJavaProfile = (samples, { groups, defaultSample } = {}) => ({
   // スレッド（ADR-023）：見出しは本物の名前（main・Thread-0）。メモリのビューの STACK をスレッドごとの段にし、止まっているスレッドの変数も描く
   flowLabel: (f) => f.name,
   flowStacks: true,
-  // 画面の文言のうち、Go の言葉（ゴルーチン）で書いたものを Java の言葉に差し替える（★6 案 a。画面が uiText を読むのは作業ブランチに足してから。台帳 XR-053）
-  uiText: {
+  // 画面の文言のうち、Go の言葉（ゴルーチン）で書いたものを Java の言葉に差し替える（★6 案 a。画面が messages を読むのは作業ブランチに足してから。台帳 XR-053）
+  messages: {
     ja: {
       'race-var': 'データ競合の候補：ほかのスレッドが同期なしで読み書きする',
       'flow-follow-title': 'ステップのボタンで、このスレッドのイベントだけに止まる（ほかのスレッドのイベントは飛ばす）',

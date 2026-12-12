@@ -110,7 +110,7 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-12（台帳 XR-053）**：スレッドの扱う範囲と見せ方を決めた（実装はまだ）。評価器がすでにジェネレーターなので、どこでも止まって続けられる。切り替えは止まる所だけ（決まった順）、データ競合は「競合の候補」の印、見出しは本物の名前（`main`・`Thread-0`）、止まっているスレッドの変数も描く。段階 1 は `Thread`・`join`・`sleep`・`synchronized`・`AtomicInteger`、段階 2 は `ExecutorService`・`CountDownLatch`・`wait`／`notify` など（[ADR-023](adr/ADR-023-threads.md)）
 
-**2026-12-12（台帳 XR-053）**：スレッドの段階 1 を実装した（★5〜★7 は案 a）。スレッドごとに駆動役を持ち、止まる所（`join`・`sleep`・取れない鍵・終わり）で切り替える（`src/engine/threads.js`）。記録は共通コアの `FlowRecorder`、競合の候補は GoVisualizer の `race.js` の写し。`synchronized`（メソッド・文）・`AtomicInteger`・スレッドの中の例外・デッドロックの説明。組み込みのメソッドが呼ぶラムダ式の中では止まれない（エラーにする）。本物との比べ方は、出力（`_anyorder` は並べ替え、ほかのスレッドの例外の 1 行も）と、スレッドごとの変数の状態の変化（JDI）。サンプル `36_threads`。画面の言葉の差し替え（`uiText`）は作業ブランチに頼む（[ADR-023](adr/ADR-023-threads.md) 追記）
+**2026-12-12（台帳 XR-053）**：スレッドの段階 1 を実装した（★5〜★7 は案 a）。スレッドごとに駆動役を持ち、止まる所（`join`・`sleep`・取れない鍵・終わり）で切り替える（`src/engine/threads.js`）。記録は共通コアの `FlowRecorder`、競合の候補は GoVisualizer の `race.js` の写し。`synchronized`（メソッド・文）・`AtomicInteger`・スレッドの中の例外・デッドロックの説明。組み込みのメソッドが呼ぶラムダ式の中では止まれない（エラーにする）。本物との比べ方は、出力（`_anyorder` は並べ替え、ほかのスレッドの例外の 1 行も）と、スレッドごとの変数の状態の変化（JDI）。サンプル `36_threads`。画面の言葉の差し替え（`messages`）は作業ブランチに頼む（[ADR-023](adr/ADR-023-threads.md) 追記）
 
 **2026-12-12**：`Arrays.asList`（本物と同じく配列のビュー。メモリのビューでは、リストの箱から配列の箱へ矢印 1 本）と `Arrays.deepToString` を足した（[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）
 

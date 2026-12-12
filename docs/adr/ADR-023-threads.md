@@ -126,7 +126,7 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 
 画面の印の説明は「データ競合の候補：ほかのゴルーチンが同期なしで読み書きする」と Go の言葉で書いてある（`JSVisualizer-multilang` の `i18n.js`）。
 
-- **案 a（勧める）**：言語プロファイルで言葉を差し替えられるようにし（`flowNoun: 'スレッド'` のような欄）、Java は「スレッド」と出す。画面（作業ブランチ）に足すので、台帳 XR-053 に書き足してから作業ブランチに足し、タグを上げる。JS・Python・Go の画面は変わらない（test:dom と、PyVisualizer の画面の比べる道具で確かめる）
+- **案 a（勧める）**：言語プロファイルで言葉を差し替えられるようにし（`flowNoun: 'スレッド'` のような欄）、Java は「スレッド」と出す。**口の名前は `messages`（2026-12-12 に `uiText` から改めた）**：RsVisualizer が自分の画面の写しに同じ口をもう作っている（P9-006。`i18n.js` の `setMessages`、`lang/index.js` の `setLanguage` がプロファイルの `messages`（`{ ja: { キー: 文面 }, en: {…} }`、省略できる）を渡す）ので、作業ブランチにも同じ名前・同じ形で足す（RsVisualizer が土台を取り込み直すとき、自分の変更を外せる）。画面（作業ブランチ）に足すので、台帳 XR-053 に書き足してから作業ブランチに足し、タグを上げる。JS・Python・Go の画面は変わらない（test:dom と、PyVisualizer の画面の比べる道具で確かめる）
 - 案 b：画面を変えず、Java でも「ゴルーチン」のまま出す（誤った言葉が出る）
 
 ### ★7 鍵を持っているスレッドの印（決定：案 a）
@@ -139,7 +139,7 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - **扱うもの**：`new Thread(Runnable)`・`new Thread(Runnable, 名前)`・`new Thread(名前)`・`new Thread()`・`extends Thread`（`super(名前)`）、`start`・`join`・`join(ミリ秒)`・`run`・`getName`・`setName`・`isAlive`、`Thread.sleep`・`Thread.currentThread()`（`extends Thread` のクラスの中では修飾なしの `getName()`・`sleep(…)` も）、`Thread::start` などのメソッド参照、`synchronized` のメソッド（`static` はクラスの鍵）と文、`AtomicInteger`（`java.util.concurrent.atomic`。`get`・`set`・`incrementAndGet` など 12 個）、`InterruptedException`・`IllegalThreadStateException`（2 回目の `start()`）
 - **名前**：名前を渡さずに作ったスレッドだけが、作った順に `Thread-0`・`Thread-1`…を使う（名前を渡したスレッドは番号を使わない。本物と同じ）。`Thread` の `toString()` は `Thread[#番号,名前,5,main]`（番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順）
 - **スレッドの中の例外**：出力に `Exception in thread "Thread-0" java.lang.RuntimeException: boom` を、標準エラーとして書く（スタックの行は書かない。`main` の例外と同じ）
-- **画面**：言語プロファイルに `flowLabel`（本物の名前）・`flowStacks: true`・`uiText`（★6 の差し替え。「データ競合の候補」「このスレッドだけに止まる」「start() し、まだ動いていない」の 3 つ）。画面が `uiText` を読むのは作業ブランチに足してから（台帳 XR-053）で、それまでは画面の言葉のまま（「ゴルーチン」「go 文」）
+- **画面**：言語プロファイルに `flowLabel`（本物の名前）・`flowStacks: true`・`messages`（★6 の差し替え。「データ競合の候補」「このスレッドだけに止まる」「start() し、まだ動いていない」の 3 つ）。画面が `messages` を読むのは作業ブランチに足してから（台帳 XR-053）で、それまでは画面の言葉のまま（「ゴルーチン」「go 文」）
 - **本物との比べ方**：出力の比較（`tests/oracle.test.js`）は、ほかのスレッドの例外の 1 行も比べ、名前に `_anyorder` のあるプログラムは行を並べ替えて比べる。変数の状態の変化（`tests/tools/TraceStates.java`）は、スレッドごとに行単位のステップをし、main 以外の変化に「スレッド名|」を付け、比べる側（`tests/line-state.test.js`）はスレッドごとの列を比べる。スレッドが書き換える物は static フィールドに置く（static フィールドは比べない）
 - **サンプル**：`samples/36_threads.java`（2 つのスレッドが `sleep` で入れ替わり、`synchronized` と競合の候補の印を見せる）
 

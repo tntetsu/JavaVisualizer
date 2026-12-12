@@ -1,4 +1,5 @@
 // ADR-023 段階 2：ConcurrentHashMap：プールの仕事から merge・null のキーと値は NullPointerException・容量を渡して作ったときの順
+// 仕事は 1 つずつ終わりを待つ（同じ箱に入るキー（be・or）の並びは入れた順なので、並べて動かすと本物の順が実行ごとに変わる）
 import java.util.*;
 import java.util.concurrent.*;
 public class Main {
@@ -6,9 +7,7 @@ public class Main {
         Map<String, Integer> counts = new ConcurrentHashMap<>();
         ExecutorService ex = Executors.newFixedThreadPool(3);
         String[] words = "to be or not to be that is the question to be".split(" ");
-        List<Future<?>> fs = new ArrayList<>();
-        for (String w : words) fs.add(ex.submit(() -> counts.merge(w, 1, Integer::sum)));
-        for (Future<?> f : fs) f.get();
+        for (String w : words) ex.submit(() -> counts.merge(w, 1, Integer::sum)).get();
         ex.shutdown();
         System.out.println(counts);
         System.out.println(counts instanceof ConcurrentHashMap);

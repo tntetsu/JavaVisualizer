@@ -142,3 +142,52 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - **画面**：言語プロファイルに `flowLabel`（本物の名前）・`flowStacks: true`・`uiText`（★6 の差し替え。「データ競合の候補」「このスレッドだけに止まる」「start() し、まだ動いていない」の 3 つ）。画面が `uiText` を読むのは作業ブランチに足してから（台帳 XR-053）で、それまでは画面の言葉のまま（「ゴルーチン」「go 文」）
 - **本物との比べ方**：出力の比較（`tests/oracle.test.js`）は、ほかのスレッドの例外の 1 行も比べ、名前に `_anyorder` のあるプログラムは行を並べ替えて比べる。変数の状態の変化（`tests/tools/TraceStates.java`）は、スレッドごとに行単位のステップをし、main 以外の変化に「スレッド名|」を付け、比べる側（`tests/line-state.test.js`）はスレッドごとの列を比べる。スレッドが書き換える物は static フィールドに置く（static フィールドは比べない）
 - **サンプル**：`samples/36_threads.java`（2 つのスレッドが `sleep` で入れ替わり、`synchronized` と競合の候補の印を見せる）
+
+## 追記：段階 2 の設計（案。2026-12-12。★8〜★10 は田中さんが決める）
+
+範囲は ★3 の表の段階 2（`ExecutorService`・`Future`・`CountDownLatch`・`ConcurrentHashMap`・`ReentrantLock`・`wait`／`notify`／`notifyAll`）。しくみは段階 1 のスケジューラー（止まる所だけで切り替え、列は先入れ先出し）にそのまま足す。
+
+### 本物（OpenJDK 21）で確かめたこと
+
+- `Executors.newFixedThreadPool(2)` のスレッドの名前は `pool-1-thread-1`・`pool-1-thread-2`（プールを作るたびに `pool-2-…`）。`newSingleThreadExecutor()` も同じ名前の付け方。タスクを `submit` するたびに、スレッドの数が上限になるまで新しいスレッドを作る（空いているスレッドがあっても作る）
+- `submit(() -> 42)` は `Callable`（`Future<Integer>`）、`submit(() -> System.out.println(…))` は `Runnable`（`get()` は `null`）
+- タスクの中の例外は、その場では何も出さず、`get()` が `ExecutionException` に包んで投げる（`getMessage()` は `java.lang.IllegalStateException: bad`、`getCause()` は元の例外）
+- `shutdown()` を呼ばないと、`main` が終わってもプールのスレッドが仕事を待ち続け、**プログラムは終わらない**
+- `shutdown()` の後の `submit` は `RejectedExecutionException`。`awaitTermination` は終われば `true`
+- `notify()` は待ち始めた順に起こす。`notifyAll()` の後に鍵を取る順は、本物（HotSpot）では待ち始めた順の決まった並びにならない（4 つで w0・w3・w2・w1。実装の細部）
+- 鍵を持たずに `wait`・`notify` を呼ぶと `IllegalMonitorStateException: current thread is not owner`。持っていない `ReentrantLock` の `unlock()` は同じ例外（メッセージは `null`）
+- `ConcurrentHashMap` を繰り返す順は、同じキーでも `HashMap` と違う（表を広げるときの並べ直しが違う）
+- `toString()`：`CountDownLatch@…[Count = 2]`、`ReentrantLock@…[Unlocked]`・`[Locked by thread main]`
+
+### 利用者に見える例（案）
+
+1. **プール**：`Executors.newFixedThreadPool(2)` に 3 つのタスクを `submit` すると、状態のビューに `pool-1-thread-1`・`pool-1-thread-2` が並び、3 つ目のタスクは先に空いたスレッドが受け取る。仕事のないスレッドの待ちは `WAITING (task queue of pool-1)`
+2. **`Future.get`**：まだ終わっていないタスクの `get()` で `main` が止まり、待ちは `WAITING (Future of pool-1-thread-1)`。タスクの中の例外は `get()` の所で `ExecutionException` として出る
+3. **生産者と消費者（`wait`／`notify`）**：`synchronized` の中の `wait()` で、鍵を手放して止まる（待ちは `WAITING (wait on Object@…)`）。`notify()` で起きたスレッドは、鍵を取り直してから続く
+4. **`CountDownLatch`**：`await()` の待ちは `WAITING (latch, count = 2)`。`countDown()` で 0 になると、待っていたスレッドがみな動ける列に入る
+5. **競合の候補**：`ConcurrentHashMap`・`ReentrantLock`・`CountDownLatch`・`Future.get` を通した読み書きには、競合の候補の印が付かない（同期として扱う）。`HashMap` を 2 つのスレッドから同期なしで書くと、変数に印が付く
+
+### ★8 `shutdown()` を忘れたプログラム
+
+本物は終わらない（上）。ここでは、`main` とほかのスレッドがみな終わり、プールのスレッドが仕事を待っているだけになった所で決める。
+
+- **案 a（勧める）**：エラーで止める。「プール pool-1 の `shutdown()` を呼んでいないので、本物のプログラムはここで終わらず待ち続けます」（英語は `the program does not terminate: pool-1 was not shut down`）。デッドロックと同じ扱いで、忘れていることに気づける
+- 案 b：何も言わずに終える（本物と違う終わり方を黙って見せる）
+
+### ★9 `notifyAll()` の後に動く順
+
+- **案 a（勧める）**：待ち始めた順（先入れ先出し。段階 1 の列と同じ規則）。本物の並びは実装の細部で、言語が決めていないので写さない。出力の順がこれで決まるテストの題材は、名前に `_anyorder` を付けて比べる
+- 案 b：HotSpot の並び（最初の 1 つ、そのあと逆順）を写す。本物と出力の順までそろうが、JDK の版で変わりうる
+
+### ★10 `ConcurrentHashMap` を繰り返す順
+
+- **案 a（勧める）**：本物の表を写す（`HashMap` と同じく `src/engine/maps.js` に足す。広げるときの並べ直しを本物の `transfer` と同じにする）。本物と多くのキーで比べるテストを作る（ADR-009 と同じ）
+- 案 b：`HashMap` と同じ順にする（本物と順が違う。表示と出力が本物と合わない）
+
+### 決めること以外（案のまま進める所）
+
+- **扱う書き方**：`Executors.newFixedThreadPool(n)`・`newSingleThreadExecutor()`、`submit`（`Runnable`・`Callable`）・`execute`・`shutdown`・`awaitTermination`・`isShutdown`・`close()`（JDK 19 から。try-with-resources で `shutdown` と待つこと）、`Future` の `get`・`isDone`、`CountDownLatch` の `countDown`・`await`・`getCount`、`ReentrantLock` の `lock`・`unlock`・`tryLock`・`isLocked`、`Object` の `wait`・`notify`・`notifyAll`、`ConcurrentHashMap`（`HashMap` のメソッドと `merge`・`compute` など）
+- **静的な検査**：`submit` のラムダ式が値を返すかで `Callable` と `Runnable` を分ける（javac と同じ）。`get`・`await`・`wait` は検査例外（`InterruptedException`・`ExecutionException`）を投げうる
+- **★5 の制限は残る**：`futures.forEach(f -> f.get())` のように、組み込みのメソッドが呼ぶラムダ式の中で待つ形はエラー（for 文で書く）。タスクの本体（`submit` に渡したラムダ式）はそのスレッドの駆動役で動くので、中で待ってよい
+- **本物との比べ方**：段階 1 と同じ（出力と、スレッドごとの変数の状態の変化）。JDI 側は `pool-…` のスレッドもスレッドごとに追い、JDK の中のフレーム（`ThreadPoolExecutor` など）は比べない
+- **サンプル**：生産者と消費者（`wait`／`notify`）を 1 本、プールと `Future` を 1 本足す

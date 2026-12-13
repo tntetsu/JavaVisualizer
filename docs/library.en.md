@@ -16,7 +16,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.2.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.3.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 Download `java-interpreter-X.Y.Z.js` from [the GitHub Releases](https://github.com/tntetsu/JavaVisualizer/releases) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './java-interpreter-0.1.2.js';
+import { run } from './java-interpreter-0.1.3.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 `java-interpreter-cli-X.Y.Z.mjs` in the Release (one file with the library bundled in).
 
 ```bash
-node java-interpreter-cli-0.1.2.mjs Main.java                  # print the output
-node java-interpreter-cli-0.1.2.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
-node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
+node java-interpreter-cli-0.1.3.mjs Main.java                  # print the output
+node java-interpreter-cli-0.1.3.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
+node java-interpreter-cli-0.1.3.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
 ```
 
 | Option | Meaning |
@@ -62,9 +62,10 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # write the trace
 | `--max-steps N` | Maximum number of recorded events (default 2,000,000) |
 | `--trace FILE` | Write `{ version, status, output, error, trace }` as JSON |
 | `--no-env` | With `--trace`, leave out the variables (`env`) and types (`types`) of each event |
+| `--no-flows` | With `--trace`, leave out the snapshot of the threads (`flows`) of each event |
 | `--version` | Print the version |
 
-Without an input file, `Main.stdin` is read if it exists. The program's output goes to standard output; errors and the number of events go to standard error. English errors have the same form as real Java (an exception is `Exception in thread "main" java.lang.ArithmeticException: / by zero` with the line number added; a syntax or compile error is `Main.java:3: error: ';' expected`). Exit codes: 0 normal, 1 a Java error or the step limit, 2 a usage error. Inside the repository, `node scripts/run.mjs` is the same thing.
+Without an input file, `Main.stdin` is read if it exists. The program's output goes to standard output; the line of an uncaught exception in another thread, errors and the number of events go to standard error. English errors have the same form as real Java (an exception is `Exception in thread "main" java.lang.ArithmeticException: / by zero` with the line number added; a syntax or compile error is `Main.java:3: error: ';' expected`). A deadlock and a pool that was never shut down have no real Java message (real Java just hangs), so they look like `Deadlock: deadlock: no thread can proceed (…) (line 8)`. The `--trace` file is `{ version, status, output, stderr, error, races, trace }`. Exit codes: 0 normal, 1 a Java error or the step limit, 2 a usage error. Inside the repository, `node scripts/run.mjs` is the same thing.
 
 ## API
 
@@ -78,7 +79,7 @@ Only the following exports are promised. Engine internals (the internal value re
 | `repr(value, result?)` | `String.valueOf(value)` (the same string as `println`). With `result`, user-defined `toString()` is called |
 | `typeName(value)` | The runtime type name of a value (`int`, `String`, `int[]`, `ArrayList<Integer>`, `Node`) |
 | `traceToJSON(trace, options?)` | Turns the whole trace into a JSON-ready form (for saving learning logs) |
-| `VERSION` | The version (`'0.1.2'`) |
+| `VERSION` | The version (`'0.1.3'`) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source }` (shared core tag and commit, JavaVisualizer commit) |
 
 ### run(source, options?)
@@ -91,15 +92,17 @@ Only the following exports are promised. Engine internals (the internal value re
 | `stdin` | `''` | The string that `Scanner(System.in)` reads (`NoSuchElementException` when it runs out). What is read does not appear in the output (the same as piping standard input to real Java) |
 | `lang` | `'en'` | Language of error messages. `'en'` uses the same wording as `javac` and the JVM; `'ja'` gives explanations in Japanese for beginners |
 
-The result `{ status, source, trace, output, consoleLogs, error }`:
+The result `{ status, source, trace, output, stderr, consoleLogs, error, races }`:
 
 | Field | Description |
 |---|---|
 | `status` | `'ok'`, `'syntax-error'` (syntax and compile errors), `'runtime-error'` (an uncaught exception), `'step-limit'`, or `'internal-error'` (an engine bug; please report it) |
 | `trace` | The array of events (see "Trace format" below). On an error, the events up to the stop are returned. Empty for `syntax-error` |
-| `output` | The output lines (fragments from `System.out.print` are joined into lines) |
-| `consoleLogs` | Output fragments `{ atIndex, text, eol }`. `atIndex` is the index of the event that printed; `eol: false` marks a fragment that ends mid-line |
+| `output` | The lines of standard output (fragments from `System.out.print` are joined into lines) |
+| `stderr` | The lines of standard error (since 0.1.3). For now, the line of an uncaught exception in a thread other than `main` (`Exception in thread "Thread-0" java.lang.RuntimeException: boom`; real Java writes it to standard error too. The stack trace lines that real Java writes after it are left out) |
+| `consoleLogs` | Output fragments `{ atIndex, level, text, eol }`. `atIndex` is the index of the event that printed; `level` is `'log'` (standard output) or `'error'` (standard error); `eol: false` marks a fragment that ends mid-line |
 | `error` | `null`, or `{ type, message, line, column }` (table below). `message` is the body only, without the type or line (the wording may change between versions) |
+| `races` | Possible data races `[{ variable, write, loc, flow, prev: { write, loc, flow }, atIndex }]` (since 0.1.3; see "Threads" below) |
 
 | What happened | `status` | `error.type` | `error.message` (`'en'`) | `error.message` (`'ja'`) |
 |---|---|---|---|---|
@@ -107,8 +110,12 @@ The result `{ status, source, trace, output, consoleLogs, error }`:
 | Compile error | `syntax-error` | `'CompileError'` | `javac`'s wording (`incompatible types: possible lossy conversion from double to int`) | An explanation in Japanese |
 | Uncaught exception | `runtime-error` | `getClass().getName()` (`'java.lang.ArithmeticException'`; a nested class is `'Main$E'`) | `getMessage()` (`'/ by zero'`; `null` if it is `null`) | An explanation and the exception line |
 | Calls too deep | `runtime-error` | `'java.lang.StackOverflowError'` | `null` | An explanation of the depth |
+| Deadlock (no thread can proceed) | `runtime-error` | `'Deadlock'` | `deadlock: no thread can proceed (main waits for the lock of Object@…; Thread-0 waits for the lock of Object@…)` | An explanation in Japanese (which thread waits for what) |
+| A pool that was never shut down | `runtime-error` | `'PoolNotShutdown'` | `the program does not terminate: pool-1 was not shut down` | An explanation in Japanese |
 | Step limit | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` | A sentence in Japanese |
 | Engine bug | `internal-error` | `null` | The JavaScript error message | The same |
+
+`'Deadlock'` and `'PoolNotShutdown'` are not Java exceptions: real Java hangs there, and here the run ends with an error ([ADR-023](adr/ADR-023-threads.md), addendum on the library). `error.line` is the last place that ran for a deadlock, and the place that created the pool for `PoolNotShutdown`. An uncaught exception in a thread other than `main` ends only that thread and does not stop the run (as in real Java), so if `main` ends normally the `status` is `'ok'` and the exception line is in `stderr`.
 
 A compile error found during execution (after the static checks) is also `syntax-error` with an empty `trace`. Only usage errors (`source` not a string, a wrong `lang`) throw a `TypeError`.
 
@@ -124,7 +131,7 @@ A tool that walks a `run` result one step at a time, forward or backward (the tr
 | `continue(breakpoints)` | Run until a line such as `[{ line: 3 }]` is hit |
 | `getCurrentEvent()` | The current event (`null` when done) |
 | `getVariables('local' \| 'all')` | The current variables (name → value; read values with `toJSON` and `repr`) |
-| `getCallStack()` | The current call stack |
+| `getCallStack()` | The current call stack (with threads, that of the thread of the current event; for the other threads, see `getCurrentEvent().flows`) |
 | `getConsoleOutput()` | The output fragments so far |
 | `isDone()` | Whether the end has been reached |
 | `cursor`, `trace` | The current position and the trace (read-only) |
@@ -155,6 +162,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 - If `toString()` throws or does not finish within 10,000 steps, the text without calling it (`Main$Node@?`) is returned
 - If `toString()` reads a static field, it reads the value **at the end of the run** (not the value at the event the value came from). If `toString()` writes a static field, the change stays for the next `repr` (trace values do not change)
 - The hash after `@` in `Object.toString()` is always `?` (arrays too: `[I@?`). Trace values are copies of the objects during the run, so the number printed by `println` during the run cannot be reproduced
+- A thread value is `Thread[#?,Thread-0,5,main]` (the number is `?`; the group is always `main`, not the empty group real Java prints for a terminated thread). Pools, `Future`, `CountDownLatch` and `ReentrantLock` have the same form as the real `toString()` (`java.util.concurrent.CountDownLatch@?[Count = 1]`), with the contents at the event the value was taken from (since 0.1.3)
 
 For boxed types (`Integer` and so on), `typeName` gives the primitive name (`int`), because the engine does not create box objects. The declared type is in `types` of `traceToJSON`.
 
@@ -174,8 +182,9 @@ For boxed types (`Integer` and so on), `typeName` gives the primitive name (`int
 | `types` | `traceToJSON` only: the declared types of the variables in `env` (name → `'int'`, `'Integer'`, `'List<String>'`). This tells a boxed type from `int`, and an `int` declaration from a `double` one |
 | `value` | The result of the evaluation (`exit` only; read with `toJSON` and `repr`) |
 | `matchIdx` | The index of the matching `enter`/`exit` |
+| `flow`, `flows`, `races` | Threads ("Threads" below) |
 
-Other fields (`frameEnvs`, `globalBlockVars` and so on) exist for the page and are not promised (`traceToJSON` leaves them out).
+Other fields (`frameEnvs`, `globalBlockVars`, `flowFrames` and so on) exist for the page and are not promised (`traceToJSON` leaves them out).
 
 ### Example: `int x = 1 + 2 * 3;`
 
@@ -199,6 +208,18 @@ A program with only this line in `main` gives 16 events.
 | 13 | exit | VariableDeclaration | |
 | 14 | exit | BlockStatement | |
 | 15 | exit | Program | |
+
+### Threads
+
+Once a second thread has been `start()`ed, events carry the fields below (traces of programs without threads do not). The fields have the same form as the goroutines of Go's interpreter library (go-interpreter). Threads switch only where one stops (`join`, `Thread.sleep`, a lock held by another thread, `wait`, `Future.get`, `await`, the end of a thread), so the same program always gives the same trace ([ADR-023](adr/ADR-023-threads.md)). `Thread.sleep` uses a virtual clock and does not really wait.
+
+| Field | Contents |
+|---|---|
+| `flow` | The number of the running thread (flow of execution). 1 is `main`; the others are numbered in the order they were `start()`ed, not created |
+| `flows` | All threads `[{ id, name, kind, state, wait, createdAt, loc, callStack }]`. `name` is the real `getName()` (`main`, `Thread-0`, `pool-1-thread-1`); `kind` is `'main'` or `'thread'`; `state` is `'running'`, `'runnable'`, `'waiting'` or `'done'`; `wait` is a short English description of what it waits for (`'WAITING (join Thread-0)'`, `'TIMED_WAITING (sleep 100 ms)'`, `'BLOCKED (lock Counter@… held by Thread-0)'`, `'WAITING (Future of pool-1-thread-1)'` and so on; it starts with the real `getState()` name); `createdAt` is where `start()` was called (for a pool thread, the `submit` or `execute` that created it). For the running thread, `loc` and `callStack` are `null` (the event's `loc` and `callStack` are that thread's) |
+| `races` | On the event that found possible data races, `[{ variable, write, loc, flow, prev: { write, loc, flow } }]`: two threads read or wrote the same field (or collection) without a happens-before relation through synchronization (`start`, `join`, `synchronized`, `AtomicInteger`, `ReentrantLock`, `CountDownLatch`, `Future.get`, `ConcurrentHashMap` and so on), and one of them was a write. `variable` is the name on the page (`Main.count`). Each place is reported once. The result's `races` collects them too, with the index of the event `atIndex` |
+
+`getCallStack()` and `getVariables()` of `createDebugger` belong to the thread running at the current event. The method names and arguments of stopped threads are in the `callStack` of `flows` (read their variables at the events where that thread runs). Data races do not stop the run (with the fixed order no value is lost either; they are only marked). `flows` grows with the number of threads times the number of events, so `traceToJSON(trace, { flows: false })` can leave it out.
 
 ### Node types
 
@@ -265,7 +286,7 @@ Where the same object is referenced from two places (including cycles), the firs
 
 Events of `break`, `continue` and `yield` statements have no `value` (since 0.1.1; 0.1.0 wrote an internal marker of the evaluator as `unknown`).
 
-`traceToJSON(trace, { env: false })` leaves out `env` and `types` of each event. Including `env` grows the output by the number of events times the size of the variables (it can reach hundreds of MB for 100,000 events).
+`traceToJSON(trace, { env: false, flows: false })` leaves out `env`, `types` and `flows` of each event. Including `env` grows the output by the number of events times the size of the variables (it can reach hundreds of MB for 100,000 events).
 
 ## Known Limitations
 
@@ -285,7 +306,10 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Local classes | `int n = 0; class Local { }` | SyntaxError (not supported) |
 | Clock time | `long t = System.currentTimeMillis();` | CompileError (cannot find symbol) |
 | Reading and writing files | `java.io.File f = new java.io.File("a.txt");` | CompileError (cannot find symbol) |
-| Semaphores | `java.util.concurrent.Semaphore s = new java.util.concurrent.Semaphore(1);` | CompileError (cannot find symbol) |
+| Parallel streams | `long n = java.util.List.of(1, 2).parallelStream().count();` | CompileError (cannot find symbol) |
+| `CompletableFuture` | `java.util.concurrent.CompletableFuture<Integer> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> 1);` | CompileError (cannot find symbol) |
+| Virtual threads | `Thread t = Thread.ofVirtual().start(() -> { });` | CompileError (cannot find symbol) |
+| Interrupting a thread | `Thread t = new Thread(() -> { }); t.interrupt();` | CompileError (cannot find symbol) |
 | Regular expressions | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError (cannot find symbol) |
 
 Also missing: multiple files, resolving `package`, reflection, and class literals (`String.class`). The full supported range is the same as [Supported Java in the README](../README.en.md#supported-java).
@@ -294,7 +318,7 @@ Differences from real Java:
 
 - `==` on boxed values: when two variables point to the same box (`Integer y = x; x == y`), the result is `false` if the value is outside -128 to 127 (real Java gives `true`. [ADR-007](adr/ADR-007-collections-and-wrappers.md))
 - The hash numbers in `Object.toString()` and in printed arrays differ from real Java (also in `println` during the run; `repr` shows `?`)
-- Threads (`Thread`, `synchronized`, `AtomicInteger`, `ExecutorService`, `wait`/`notify`, etc.): threads switch only where one stops (`join`, `Thread.sleep`, a lock held by another thread, `wait`, `Future.get`, the end of a thread), so they always run in the same order (in real Java the order may change from run to run). `Thread.sleep` does not really wait. A deadlock, or a pool that was never shut down, ends with an error instead of hanging as in real Java ([ADR-023](adr/ADR-023-threads.md))
+- Threads (`Thread`, `synchronized`, `AtomicInteger`, `ExecutorService`, `wait`/`notify`, etc.): threads switch only where one stops (`join`, `Thread.sleep`, a lock held by another thread, `wait`, `Future.get`, the end of a thread), so they always run in the same order (in real Java the order may change from run to run). `Thread.sleep` does not really wait. A deadlock, or a pool that was never shut down, ends with `runtime-error` (`'Deadlock'`, `'PoolNotShutdown'`) instead of hanging as in real Java. When `main` ends with an uncaught exception, the run ends there even if other threads remain (real Java keeps running the other threads until they finish). The visibility differences of `volatile` (the memory model), `Timer` and thread priorities are not supported ([ADR-023](adr/ADR-023-threads.md))
 
 ### Execution
 
@@ -320,6 +344,7 @@ Old versions are not fixed (a bug fix is a new PATCH). The contents of a pinned-
 |---|---|---|
 | 0.1.0 | 2026-12-11 | First version. Shared core `multilang-core-2026.12.08` |
 | 0.1.1 | 2026-12-11 | Engine gaps fixed ([ADR-018](adr/ADR-018-engine-gaps.md)): nested class names are `Main$E`, a nested class can use the outer class's static members by simple name, the range forms of `Arrays.sort` and `fill`, `iterator()`, `list.addAll(index, …)`, `to` and similar words as names, and inferring `<>` without a target type. JSON of values: method values are `method` (was JavaScript source), `Scanner` is `builtin`, and `break` and similar statements have no `value` (was `unknown`). Same shared core |
+| 0.1.3 | 2026-12-13 | Wider Java: `java.util.Random` (with a seed, the same sequence as real Java; [ADR-022](adr/ADR-022-java-util-random.md)), `Arrays.asList` (a list backed by the array; [ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)), generic interfaces and inheriting generic classes ([ADR-025](adr/ADR-025-generic-interfaces.md)), wildcards ([ADR-026](adr/ADR-026-wildcards.md)), `flatMap` ([ADR-011](adr/ADR-011-streams.md) addendum), `new Scanner("…")` (reading a string; [ADR-005](adr/ADR-005-scanner-input.md) addendum), and threads (`Thread`, `synchronized`, `AtomicInteger`, `ExecutorService`, `Future`, `CountDownLatch`, `ReentrantLock`, `wait`/`notify`, `ConcurrentHashMap`; [ADR-023](adr/ADR-023-threads.md)). New result fields `stderr` (the line of an exception in another thread; `output` is standard output only) and `races`, `level` in `consoleLogs`, event fields `flows` and `races` (`flow` was already written since 0.1.2 and is now documented), `flows: false` for `traceToJSON`, and `--no-flows` for the CLI. A deadlock and a pool that was never shut down are `runtime-error` (`'Deadlock'`, `'PoolNotShutdown'`). The JSON form of values is unchanged (threads, pools, `Future` and so on use the object form). Also, the group in `toString()` of a terminated thread is now empty as in real Java (`Thread[#3,Thread-0,5,]`). Of the samples and test programs that ran on 0.1.2, the traces of 3 changed, all bugs in 0.1.2: calling a `default` method on a lambda value of your own interface called the lambda body instead (the output differed from real Java; [ADR-025](adr/ADR-025-generic-interfaces.md)), `new Scanner("…")` did not read the string and threw `InputMismatchException`, and `new Scanner((String) null)` did not throw `NullPointerException` (`compare-lib-release.mjs`; the other 30 of the 33 that differ are programs that now run). Same shared core |
 | 0.1.2 | 2026-12-12 | Wider Java: queues and stacks (`ArrayDeque`, `LinkedList`, `Stack`, `PriorityQueue`; [ADR-019](adr/ADR-019-queues-and-stacks.md)), `record`, variable-arity parameters, try-with-resources and type patterns in `switch` ([ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)), and your own `Iterable` and `Iterator` ([ADR-021](adr/ADR-021-user-iterables.md)). New event node types `ResourceClose` and `IteratorCall`. The JSON form of values is unchanged (queues and stacks use the list form; records and your own iterators use the object form). Traces of the samples and test programs that ran on 0.1.1 are the same (`compare-lib-release.mjs`; the 14 that differ are programs that now run). Same shared core |
 
 ## For maintainers (steps inside this repository)

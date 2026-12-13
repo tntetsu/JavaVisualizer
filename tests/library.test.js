@@ -22,6 +22,7 @@ import { buildLib, changelogHas, coreTag, libNames } from '../scripts/build-lib.
 import { sortVersions } from '../scripts/lib-releases.mjs';
 import { unreleasedNote } from '../scripts/lib/unreleased.mjs';
 import * as source from '../src/lib/java-interpreter.js';
+import { JavaDebugger } from '../src/engine/java-debugger.js';
 import { VERSION } from '../src/lib/version.js';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
@@ -42,6 +43,20 @@ before(async () => {
   lib = await import(pathToFileURL(files.lib).href);
 });
 after(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+/**
+ * スレッドの題材（ADR-023 追記（ライブラリ））。本物の順が実行の速さで変わらない形（join で待つ・鍵で守る）にし、
+ * 本物（OpenJDK 21）で何回か流して出力が同じことを確かめた。tests/cases/ にも同じものを置き、本物との比較（oracle・line-state）に入れている
+ */
+const THREADS = readFileSync(join(ROOT, 'tests/cases/threads_library_example.java'), 'utf8');
+const THREADS_REAL = { output: ['6', 'done false'], stderr: ['Exception in thread "Thread-2" java.lang.IllegalStateException: boom'] };
+
+/** humanStep で止まるイベントの位置の列（ライブラリの createDebugger と、画面の JavaDebugger を同じ物差しで比べる） */
+const humanStops = (dbg) => {
+  const out = [];
+  for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) out.push(dbg.cursor);
+  return out;
+};
 
 const samples = () => readdirSync(join(ROOT, 'samples')).filter(f => f.endsWith('.java')).sort().map(f => ({
   name: f, src: read(`samples/${f}`), stdin: existsSync(join(ROOT, 'samples', f.replace(/\.java$/, '.stdin'))) ? read(`samples/${f.replace(/\.java$/, '.stdin')}`) : '',
@@ -150,6 +165,34 @@ for (const [where, L] of [['配布物', () => lib], ['ソース', () => source]]
     assert.throws(() => L().run(42), TypeError);
     assert.throws(() => L().run(M(''), { lang: 'fr' }), TypeError);
     assert.throws(() => L().createDebugger({}), TypeError);
+  });
+
+  // ── スレッド（ADR-023 追記（ライブラリ）） ──
+
+  test(`ADR-023 追記（${where}）：スレッドの題材は本物と同じ出力・標準エラー。races・flows を書き、humanStep は画面（JavaDebugger）と同じ所で止まる`, () => {
+    const r = L().run(THREADS);
+    assert.equal(r.status, 'ok', JSON.stringify(r.error));
+    assert.deepEqual({ output: r.output, stderr: r.stderr }, THREADS_REAL);
+    assert.deepEqual(r.races.map(x => [x.variable, x.flow, x.prev.flow]), [['Main.unsafe', 3, 2]]);
+    const t = L().traceToJSON(r.trace);
+    assert.deepEqual([...new Set(t.flatMap(ev => (ev.flows ?? []).map(f => f.name)))], ['main', 'Thread-0', 'Thread-1', 'Thread-2']);
+    // 画面と同じ所で止まる（スレッドの題材とサンプル 36〜38）
+    for (const [name, src] of [['threads_library_example', THREADS], ...samples().filter(p => /^3[678]_/.test(p.name)).map(p => [p.name, p.src])]) {
+      const res = L().run(src);
+      assert.deepEqual(humanStops(L().createDebugger(res)), humanStops(new JavaDebugger(src)), name);
+    }
+  });
+
+  test(`ADR-023 追記（${where}）：デッドロックと shutdown() を忘れたプールは runtime-error（Deadlock・PoolNotShutdown）。止まるまでのトレースでステップ実行できる`, () => {
+    const dead = L().run(M('        Thread t = new Thread(() -> { synchronized (B) { sleep(); synchronized (A) { } } });\n'
+      + '        t.start();\n        synchronized (A) { sleep(); synchronized (B) { } }',
+    '    static final Object A = new Object();\n    static final Object B = new Object();\n'
+      + '    static void sleep() { try { Thread.sleep(10); } catch (InterruptedException e) { } }\n'));
+    assert.equal(dead.status, 'runtime-error');
+    assert.equal(dead.error.type, 'Deadlock');
+    assert.ok(L().createDebugger(dead).trace.length > 10);
+    const pool = L().run(`import java.util.concurrent.*;\n${M('        ExecutorService ex = Executors.newSingleThreadExecutor();\n        ex.execute(() -> System.out.println("job"));')}`);
+    assert.deepEqual([pool.status, pool.output, pool.error.type, pool.error.line], ['runtime-error', ['job'], 'PoolNotShutdown', 4]);
   });
 
   // ── ステップ実行 ──
@@ -297,13 +340,13 @@ for (const [where, L] of [['配布物', () => lib], ['ソース', () => source]]
   });
 
   test(`ADR-017 決定 6（${where}）：traceToJSON は約束した欄だけを書き、JSON にできる（全部の題材）。types は env の名前の宣言の型。env: false で変数と型を省く`, () => {
-    const keys = ['phase', 'nodeType', 'loc', 'end', 'depth', 'callDepth', 'callStack', 'matchIdx', 'env', 'types'];
+    const keys = ['phase', 'nodeType', 'loc', 'end', 'depth', 'callDepth', 'callStack', 'matchIdx', 'env', 'types', 'flow', 'flows', 'races'];
     for (const p of samples()) {
       const r = L().run(p.src, { stdin: p.stdin });
       const t = JSON.parse(JSON.stringify(L().traceToJSON(r.trace)));
       assert.equal(t.length, r.trace.length, p.name);
       for (const ev of t) {
-        for (const k of Object.keys(ev)) assert.ok([...keys, 'value', 'flow'].includes(k), `${p.name}: ${k}`);
+        for (const k of Object.keys(ev)) assert.ok([...keys, 'value'].includes(k), `${p.name}: ${k}`);
         if ('value' in ev) assert.equal(ev.phase, 'exit', p.name);
         const names = new Set(ev.env.flatMap(s => Object.keys(s)));
         for (const k of Object.keys(ev.types)) assert.ok(names.has(k), `${p.name}: env にない ${k} の型`);
@@ -353,6 +396,20 @@ test('ADR-017：CLI（java-interpreter-cli.mjs）は出力・エラー・トレ�
   assert.equal(runCli(prog, '--lang', 'fr').status, 2);
   assert.equal(runCli(join(dir, 'None.java')).status, 2);
   assert.equal(runCli(prog, '--stdin', join(dir, 'none.stdin')).status, 2);
+  // スレッド（ADR-023 追記（ライブラリ））：ほかのスレッドの例外の 1 行は標準エラー。--no-flows で flows を省く。デッドロックは種類と行
+  writeFileSync(prog, THREADS);
+  const th = runCli(prog, '--trace', join(dir, 'out.json'));
+  assert.equal(th.status, 0);
+  assert.equal(th.stdout, '6\ndone false\n');
+  assert.match(th.stderr, /^Exception in thread "Thread-2" java\.lang\.IllegalStateException: boom\n\[trace \d+\]\n$/);
+  const thJson = JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'));
+  assert.deepEqual([thJson.stderr, thJson.races.length], [THREADS_REAL.stderr, 1]);
+  assert.ok(thJson.trace.some(ev => ev.flows));
+  runCli(prog, '--no-flows', '--trace', join(dir, 'out.json'));
+  assert.ok(JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8')).trace.every(ev => !('flows' in ev)));
+  writeFileSync(prog, `import java.util.concurrent.*;\n${M('        ExecutorService ex = Executors.newFixedThreadPool(1);\n        ex.execute(() -> { });')}`);
+  assert.match(runCli(prog).stderr, /^PoolNotShutdown: the program does not terminate: pool-1 was not shut down \(line 4\)\n/);
+  writeFileSync(prog, M('        System.out.println(1);'));
   // リポジトリの中の scripts/run.mjs も同じ（CLI の元）
   assert.equal(spawnSync(process.execPath, [join(ROOT, 'scripts/run.mjs'), prog], { encoding: 'utf8' }).stdout, '1\n');
 });
@@ -444,20 +501,24 @@ test('ADR-017：ブラウザで配布物を import して、Node と同じ結果
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.goto(`http://127.0.0.1:${srv.port}/blank.html`);
-    const p = samples().find(s => s.name === '14_binary_tree.java') ?? samples()[0];
-    const inBrowser = await page.evaluate(async ({ src, stdin }) => {
-      const m = await import('./java-interpreter.js');
-      const r = m.run(src, { stdin });
-      const dbg = m.createDebugger(r);
+    // 二分木と、スレッドのプール（ADR-023 追記（ライブラリ））
+    for (const name of ['14_binary_tree.java', '38_thread_pool.java']) {
+      const p = samples().find(s => s.name === name);
+      assert.ok(p, name);
+      const inBrowser = await page.evaluate(async ({ src, stdin }) => {
+        const m = await import('./java-interpreter.js');
+        const r = m.run(src, { stdin });
+        const dbg = m.createDebugger(r);
+        let stops = 0;
+        for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) stops++;
+        return { status: r.status, output: r.output, stderr: r.stderr, events: r.trace.length, stops, json: JSON.stringify(m.traceToJSON(r.trace)).length, version: m.VERSION };
+      }, p);
+      const r = lib.run(p.src, { stdin: p.stdin });
+      const dbg = lib.createDebugger(r);
       let stops = 0;
       for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) stops++;
-      return { status: r.status, output: r.output, events: r.trace.length, stops, json: JSON.stringify(m.traceToJSON(r.trace)).length, version: m.VERSION };
-    }, p);
-    const r = lib.run(p.src, { stdin: p.stdin });
-    const dbg = lib.createDebugger(r);
-    let stops = 0;
-    for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) stops++;
-    assert.deepEqual(inBrowser, { status: r.status, output: r.output, events: r.trace.length, stops, json: JSON.stringify(lib.traceToJSON(r.trace)).length, version: VERSION });
+      assert.deepEqual(inBrowser, { status: r.status, output: r.output, stderr: r.stderr, events: r.trace.length, stops, json: JSON.stringify(lib.traceToJSON(r.trace)).length, version: VERSION }, name);
+    }
 
     await page.goto(`http://127.0.0.1:${srv.port}/example.html`);
     await page.waitForFunction(() => document.querySelectorAll('#rows tr').length > 0);
@@ -471,6 +532,13 @@ test('ADR-017：ブラウザで配布物を import して、Node と同じ結果
     await page.click('#run');
     await page.waitForFunction(() => document.querySelector('#status').textContent === 'runtime-error');
     assert.match(await page.textContent('#output'), /java\.lang\.ArithmeticException: \/ by zero \(line 6\)/);
+    // スレッド：thread の欄にスレッドの名前、標準エラーの行は出力の後
+    await page.fill('#code', THREADS);
+    await page.fill('#stdin', '');
+    await page.click('#run');
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'ok');
+    assert.equal(await page.textContent('#output'), [...THREADS_REAL.output, ...THREADS_REAL.stderr].join('\n'));
+    assert.ok(await page.locator('#rows td', { hasText: 'Thread-1' }).count() > 0, 'thread の欄がない');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

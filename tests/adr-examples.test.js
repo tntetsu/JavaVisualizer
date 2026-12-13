@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { joinConsoleLines } from 'js-interpreter/core';
 import { JavaDebugger } from '../src/engine/java-debugger.js';
 import { javaValueModel, localizeJavaError } from '../src/lang/java.js';
+import * as javai from '../src/lib/java-interpreter.js';
 
 const main = (body, extra = '') => `public class Main {\n    public static void main(String[] args) {\n${body}\n    }\n}\n${extra}`;
 const output = (src) => joinConsoleLines(new JavaDebugger(src).consoleLogs).map(l => l.text);
@@ -1430,4 +1431,127 @@ test('ADR-023 例 15：submit のラムダ式は、本体が値を返せば Call
   // Runnable のラムダ式の本体は、外側のメソッドの throws に関係なく、検査例外を投げられない（段階 1 からの誤りを直した）
   const bad2 = compileError(threadMain('        new Thread(() -> Thread.sleep(10)).start();'));
   assert.equal(bad2.javac, 'unreported exception InterruptedException; must be caught or declared to be thrown');
+});
+
+// ── ADR-023 追記（インタープリター単体 0.1.3 のスレッド） ──
+
+const DEADLOCK = threadMain([
+  '        Thread t = new Thread(() -> {',
+  '            synchronized (B) {',
+  '                try { Thread.sleep(100); } catch (InterruptedException e) { }',
+  '                synchronized (A) { System.out.println("t"); }',
+  '            }',
+  '        });',
+  '        t.start();',
+  '        synchronized (A) {',
+  '            Thread.sleep(50);',
+  '            synchronized (B) { System.out.println("main"); }',
+  '        }',
+  '        t.join();',
+].join('\n'), '    static final Object A = new Object();\n    static final Object B = new Object();\n');
+
+test('ADR-023 追記（ライブラリ）例 1：デッドロックは runtime-error・Deadlock。英語の文面は画面の英語表示と同じ、位置は最後に動いていた所', () => {
+  const r = javai.run(DEADLOCK);
+  assert.equal(r.status, 'runtime-error');
+  assert.equal(r.error.type, 'Deadlock');
+  assert.match(r.error.message, /^deadlock: no thread can proceed \(main waits for the lock of Object@[0-9a-f]+; Thread-0 waits for the lock of Object@[0-9a-f]+\)$/);
+  assert.equal(r.error.line, 8);   // Thread-0 が A を待つ synchronized (A)
+  assert.match(javai.run(DEADLOCK, { lang: 'ja' }).error.message, /^どのスレッドも進めません（デッドロック）。main は Object@/);
+});
+
+test('ADR-023 追記（ライブラリ）例 2：shutdown() を忘れたプールは runtime-error・PoolNotShutdown。位置はプールを作った所', () => {
+  const r = javai.run(concMain([
+    '        ExecutorService ex = Executors.newFixedThreadPool(2);',
+    '        Future<Integer> f = ex.submit(() -> 1 + 2);',
+    '        System.out.println(f.get());',
+  ].join('\n')));
+  assert.equal(r.status, 'runtime-error');
+  assert.deepEqual(r.output, ['3']);
+  assert.deepEqual({ ...r.error, column: undefined }, { type: 'PoolNotShutdown', message: 'the program does not terminate: pool-1 was not shut down', line: 6, column: undefined });
+});
+
+test('ADR-023 追記（ライブラリ）例 3：ほかのスレッドの例外は実行を止めない（ok）。その 1 行は stderr に入り、output は標準出力だけ', () => {
+  const r = javai.run(threadMain([
+    '        Thread t = new Thread(() -> {',
+    '            int[] a = new int[2];',
+    '            a[5] = 1;',
+    '        });',
+    '        t.start();',
+    '        t.join();',
+    '        System.out.println("after");',
+  ].join('\n')));
+  assert.equal(r.status, 'ok');
+  assert.equal(r.error, null);
+  assert.deepEqual(r.output, ['after']);
+  assert.deepEqual(r.stderr, ['Exception in thread "Thread-0" java.lang.ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 2']);
+  assert.deepEqual(r.consoleLogs.map(l => l.level), ['error', 'log']);
+});
+
+const RACE = threadMain([
+  '        Thread a = new Thread(() -> { for (int i = 0; i < 3; i++) { inc(); unsafe++; } });',
+  '        Thread b = new Thread(() -> { for (int i = 0; i < 3; i++) { inc(); unsafe++; } });',
+  '        a.start();',
+  '        b.start();',
+  '        a.join();',
+  '        b.join();',
+  '        System.out.println(safe);',
+].join('\n'), '    static int safe = 0;\n    static int unsafe = 0;\n    static synchronized void inc() { safe++; }\n');
+
+test('ADR-023 追記（ライブラリ）例 4：流れ（flows）と競合の候補（races）を Go と同じ形で書く。スレッドのないプログラムには付かない', () => {
+  const r = javai.run(RACE);
+  assert.deepEqual(r.output, ['6']);
+  assert.equal(r.races.length, 1);
+  const [x] = r.races;
+  assert.deepEqual({ ...x, atIndex: undefined }, {
+    variable: 'Main.unsafe', write: false, loc: { line: 7, column: 76 }, flow: 3,
+    prev: { write: true, loc: { line: 6, column: 76 }, flow: 2 }, atIndex: undefined,
+  });
+  assert.ok(r.trace[x.atIndex].races?.length > 0, 'atIndex は候補を見つけたイベント');
+  const t = javai.traceToJSON(r.trace);
+  const waiting = t.find(ev => ev.flows?.some(f => f.state === 'waiting'));
+  assert.deepEqual(waiting.flows.map(f => [f.id, f.name, f.kind, f.state, f.wait]),
+    [[1, 'main', 'main', 'waiting', 'WAITING (join Thread-0)'], [2, 'Thread-0', 'thread', 'running', null], [3, 'Thread-1', 'thread', 'runnable', null]]);
+  assert.deepEqual(waiting.flows[0].callStack.map(f => f.name), ['main']);
+  assert.equal(waiting.flows[1].callStack, null, '動いているスレッドのコールスタックはイベントの callStack');
+  assert.deepEqual(waiting.flows[2].createdAt, { line: 9, column: 9 });
+  assert.ok(t.some(ev => ev.races), 'イベントの races');
+  assert.ok(javai.traceToJSON(r.trace, { flows: false }).every(ev => !('flows' in ev) && (ev.flow === undefined || ev.flow >= 1)));
+  assert.ok(javai.traceToJSON(javai.run(main('        System.out.println(1);')).trace).every(ev => !('flow' in ev) && !('flows' in ev)));
+  assert.deepEqual(javai.run(main('        System.out.println(1);')).races, []);
+});
+
+test('ADR-023 追記（ライブラリ）例 5：プール・Future・CountDownLatch・ReentrantLock・Thread の値の repr は落ちず、本物の toString() の形', () => {
+  const r = javai.run(concMain([
+    '        Thread a = new Thread(() -> System.out.println("A"));',
+    '        a.start();',
+    '        a.join();',
+    '        ExecutorService ex = Executors.newFixedThreadPool(1);',
+    '        ExecutorService one = Executors.newSingleThreadExecutor();',
+    '        Future<Integer> f = ex.submit(() -> 7);',
+    '        System.out.println(f.get());',
+    '        CountDownLatch l = new CountDownLatch(2);',
+    '        l.countDown();',
+    '        ReentrantLock lock = new ReentrantLock();',
+    '        lock.lock();',
+    '        System.out.println(lock.isLocked());',
+    '        lock.unlock();',
+    '        ex.shutdown();',
+    '        one.shutdown();',
+  ].join('\n')));
+  assert.equal(r.status, 'ok', JSON.stringify(r.error));
+  const at = (line) => r.trace.find(ev => ev.callStack.length === 1 && ev.loc.line === line && ev.env[0]?.lock).env[0];
+  const v = at(17);   // lock.isLocked() の行（鍵を持っている）
+  const expected = {
+    a: 'Thread[#?,Thread-0,5,main]',
+    ex: 'java.util.concurrent.ThreadPoolExecutor@?[Running, pool size = 1, active threads = 0, queued tasks = 0, completed tasks = 1]',
+    one: 'java.util.concurrent.Executors$AutoShutdownDelegatedExecutorService@?',
+    f: 'java.util.concurrent.FutureTask@?[Completed normally]',
+    l: 'java.util.concurrent.CountDownLatch@?[Count = 1]',
+    lock: 'java.util.concurrent.locks.ReentrantLock@?[Locked by thread main]',
+  };
+  for (const [k, s] of Object.entries(expected)) {
+    assert.equal(javai.repr(v[k], r), s, k);
+    assert.equal(javai.repr(v[k]), s, `${k}（result なし）`);
+  }
+  assert.equal(javai.repr(at(16).lock, r), 'java.util.concurrent.locks.ReentrantLock@?[Unlocked]', 'lock() の前の写し');
 });

@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-041 -->
+<!-- 反映済み: Cpp-HAR-042 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -46,6 +46,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 |---|---|---|
 | Cpp-HAR-024 | `test:dom` の比べる相手の記録を、リポジトリの外（`~/.cache/`）にキャッシュする | 2026-12-01 に、コミットされたもの（向こうの `ed5f466`）を読んだ。Java の `test:dom` は約 4 分（Cpp は約 8 分）で、キャッシュの効き目（Cpp で約半分）が小さい。待ち時間が気になったら写す |
 | Cpp-HAR-039 | 画面の作業ブランチにタグを付ける前に、6 つの言語の画面の違いが、認めた違いの一覧に載ったものだけかを確かめる（`check-siblings.mjs`・`siblings-accepted.json`） | 2026-12-08 に読んだ。JavaVisualizer には兄弟の画面を比べる道具がなく、画面のタグを付けるのは CppVisualizer・JSInterpreter の側。追記 2（git が無視する場所を文書のテストが「ない」とする）は、こちらの `tests/docs.test.js` がもともと git に入らないパスを数えない（HAR-006）ので要らない。4 つのタグだけの作業ツリーで `tests/.cache` を消して流し、落ちないことを確かめた |
+| Cpp-HAR-042 | 画面の比べ（`check-siblings.mjs`）が SIGKILL で止められると、兄弟のリポジトリ（JavaVisualizer も）に一時的な作業ツリーが残る。起動のときに片付ける | 2026-12-13 に読んだ。直したのは CppVisualizer の道具で、JavaVisualizer に残ったものも向こうが起動のときに片付ける（こちらに写すものはない）。同じすき間（SIGKILL で止めると `/tmp` の作業ツリーが残る）はこちらの `scripts/capture-dom.mjs` にもあるが、HAR-019 の起動時の片付けは `mutation-check.mjs` にしか写していない。写すかは田中さんに尋ねる（引継ぎに書いた） |
 
 ## ハーネスの変更の記録（HAR）
 

@@ -16,7 +16,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.2.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.3.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 [GitHub の Release](https://github.com/tntetsu/JavaVisualizer/releases) から `java-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './java-interpreter-0.1.2.js';
+import { run } from './java-interpreter-0.1.3.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 Release の `java-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。
 
 ```bash
-node java-interpreter-cli-0.1.2.mjs Main.java                  # 出力を表示する
-node java-interpreter-cli-0.1.2.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
-node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
+node java-interpreter-cli-0.1.3.mjs Main.java                  # 出力を表示する
+node java-interpreter-cli-0.1.3.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
+node java-interpreter-cli-0.1.3.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -62,9 +62,10 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを
 | `--max-steps N` | 記録するイベントの数の上限（既定 2,000,000） |
 | `--trace FILE` | `{ version, status, output, error, trace }` を JSON で書く |
 | `--no-env` | `--trace` で、各イベントの変数（`env`）と型（`types`）を省く |
+| `--no-flows` | `--trace` で、各イベントのスレッドの写し（`flows`）を省く |
 | `--version` | 版を表示する |
 
-入力のファイルを省くと、`Main.stdin` があれば読む。プログラムの出力は標準出力、エラーとイベントの数は標準エラーに出す。英語のエラーは本物と同じ形（例外は `Exception in thread "main" java.lang.ArithmeticException: / by zero` に行番号を添える。構文・コンパイルエラーは `Main.java:3: error: ';' expected`）。終了コードは、0 が正常、1 が Java の誤り・上限、2 が使い方の誤り。リポジトリの中では `node scripts/run.mjs` が同じもの。
+入力のファイルを省くと、`Main.stdin` があれば読む。プログラムの出力は標準出力、ほかのスレッドの捕まえられなかった例外の 1 行・エラー・イベントの数は標準エラーに出す。英語のエラーは本物と同じ形（例外は `Exception in thread "main" java.lang.ArithmeticException: / by zero` に行番号を添える。構文・コンパイルエラーは `Main.java:3: error: ';' expected`）。デッドロックと `shutdown()` を忘れたプールは、本物は終わらないので本物の文面がなく、`Deadlock: deadlock: no thread can proceed (…) (line 8)` の形。`--trace` のファイルは `{ version, status, output, stderr, error, races, trace }`。終了コードは、0 が正常、1 が Java の誤り・上限、2 が使い方の誤り。リポジトリの中では `node scripts/run.mjs` が同じもの。
 
 ## API
 
@@ -78,7 +79,7 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを
 | `repr(value, result?)` | `String.valueOf(value)`（`println` と同じ文字列）。`result` を渡すと利用者の `toString()` を呼ぶ |
 | `typeName(value)` | 実行時の値の型の名前（`int`・`String`・`int[]`・`ArrayList<Integer>`・`Node`） |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.2'`） |
+| `VERSION` | 版（`'0.1.3'`） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source }`（共通コアのタグとコミット、JavaVisualizer のコミット） |
 
 ### run(source, options?)
@@ -91,15 +92,17 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを
 | `stdin` | `''` | `Scanner(System.in)` が読む文字列（足りなければ `NoSuchElementException`）。読んだ入力は出力に入らない（本物の Java に標準入力をパイプで渡したときと同じ） |
 | `lang` | `'en'` | エラーメッセージの言語。`'en'` は `javac`・JVM と同じ文面、`'ja'` は初学者向けの日本語の説明 |
 
-結果 `{ status, source, trace, output, consoleLogs, error }`：
+結果 `{ status, source, trace, output, stderr, consoleLogs, error, races }`：
 
 | 欄 | 内容 |
 |---|---|
 | `status` | `'ok'`・`'syntax-error'`（構文エラー・コンパイルエラー）・`'runtime-error'`（捕まえられなかった例外）・`'step-limit'`・`'internal-error'`（エンジンの誤り。見つけたら知らせてほしい） |
 | `trace` | イベントの配列（下の「トレースの形式」）。エラーのときも止まるまでのものを返す。`syntax-error` では空 |
-| `output` | 出力の行の配列（`System.out.print` の断片は行にまとめる） |
-| `consoleLogs` | 出力の断片 `{ atIndex, text, eol }`。`atIndex` は出力したイベントの位置、`eol: false` は行の途中で終わる断片 |
+| `output` | 標準出力の行の配列（`System.out.print` の断片は行にまとめる） |
+| `stderr` | 標準エラーの行の配列（0.1.3 から）。いまは、`main` 以外のスレッドの捕まえられなかった例外の 1 行（`Exception in thread "Thread-0" java.lang.RuntimeException: boom`。本物と同じく標準エラーに書くもの。本物が続けて書くスタックの行は書かない） |
+| `consoleLogs` | 出力の断片 `{ atIndex, level, text, eol }`。`atIndex` は出力したイベントの位置、`level` は `'log'`（標準出力）か `'error'`（標準エラー）、`eol: false` は行の途中で終わる断片 |
 | `error` | `null`、または `{ type, message, line, column }`（下の表）。`message` は型と行を含まない本文（文面は版で変わりうる） |
+| `races` | データ競合の候補 `[{ variable, write, loc, flow, prev: { write, loc, flow }, atIndex }]`（0.1.3 から。下の「スレッド」） |
 
 | 起きたこと | `status` | `error.type` | `error.message`（`'en'`） | `error.message`（`'ja'`） |
 |---|---|---|---|---|
@@ -107,8 +110,12 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを
 | コンパイルエラー | `syntax-error` | `'CompileError'` | `javac` の文面（`incompatible types: possible lossy conversion from double to int`） | 日本語の説明 |
 | 捕まえられなかった例外 | `runtime-error` | `getClass().getName()`（`'java.lang.ArithmeticException'`・入れ子のクラスは `'Main$E'`） | `getMessage()`（`'/ by zero'`。`null` なら `null`） | 説明と例外の 1 行（`整数を 0 で割りました。java.lang.ArithmeticException: / by zero`） |
 | 呼び出しが深すぎる | `runtime-error` | `'java.lang.StackOverflowError'` | `null` | 深さの説明 |
+| デッドロック（どのスレッドも進めない） | `runtime-error` | `'Deadlock'` | `deadlock: no thread can proceed (main waits for the lock of Object@…; Thread-0 waits for the lock of Object@…)` | 日本語の説明（どのスレッドが何を待っているか） |
+| `shutdown()` を忘れたプール | `runtime-error` | `'PoolNotShutdown'` | `the program does not terminate: pool-1 was not shut down` | 日本語の説明 |
 | ステップ数の上限 | `step-limit` | `null` | `Execution stopped: exceeded the maximum of N steps` | 日本語の文 |
 | エンジンの誤り | `internal-error` | `null` | JavaScript の誤りの文面 | 同じ |
+
+`'Deadlock'`・`'PoolNotShutdown'` は Java の例外ではなく、本物のプログラムが止まったまま終わらない所で、ここでは誤りとして終える（[ADR-023](adr/ADR-023-threads.md) の追記（ライブラリ））。`error.line` は、デッドロックは最後に動いていた所、`PoolNotShutdown` はプールを作った所。`main` 以外のスレッドの捕まえられなかった例外は、そのスレッドだけを終えて実行を止めない（本物と同じ）ので、`main` がふつうに終われば `status` は `'ok'` で、例外の 1 行は `stderr` に入る。
 
 実行の途中で見つかるコンパイルエラー（静的な検査の後で見つかるもの）も `syntax-error` で、`trace` は空。使い方の誤り（`source` が文字列でない、`lang` が違う）だけは `TypeError` を投げる。
 
@@ -124,7 +131,7 @@ node java-interpreter-cli-0.1.2.mjs Main.java --trace out.json # トレースを
 | `continue(breakpoints)` | `[{ line: 3 }]` のような行に当たるまで進む |
 | `getCurrentEvent()` | 今のイベント（終わっていれば `null`） |
 | `getVariables('local' \| 'all')` | 今の変数（名前 → 値。値は `toJSON`・`repr` で読む） |
-| `getCallStack()` | 今のコールスタック |
+| `getCallStack()` | 今のコールスタック（スレッドがあるときは、今のイベントのスレッドのもの。ほかのスレッドは `getCurrentEvent().flows`） |
 | `getConsoleOutput()` | 今までの出力の断片 |
 | `isDone()` | 最後まで進んだか |
 | `cursor`・`trace` | 今の位置・トレース（読むだけ） |
@@ -155,6 +162,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 - `toString()` が例外を投げた・10,000 ステップで終わらないときは、呼ばない表示（`Main$Node@?`）を返す
 - `toString()` が static フィールドを読むと、読むのは**実行の終わりの**値（その値を取り出したイベントの時点の値ではない）。`toString()` が static フィールドを書き換えると、次の `repr` に残る（トレースの値は変わらない）
 - `Object.toString()` の `@` の後のハッシュの数は、いつも `?` にする（配列 `[I@?` も）。トレースの値は実行中の物の写しなので、実行中に `println` で出した数と同じ数を作れない
+- スレッドの値は `Thread[#?,Thread-0,5,main]`（番号は `?`。グループはいつも `main` で、本物が終わったスレッドに書く空のグループにはしない）。プール・`Future`・`CountDownLatch`・`ReentrantLock` は、本物の `toString()` と同じ形（`java.util.concurrent.CountDownLatch@?[Count = 1]`）で、その値を取り出したイベントの時点の中身（0.1.3 から）
 
 `typeName` の包みの型（`Integer` など）は、中のプリミティブの名前（`int`）になる（エンジンは箱のオブジェクトを作らない）。宣言の型は `traceToJSON` の `types` で分かる。
 
@@ -174,8 +182,9 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `types` | `traceToJSON` だけ：`env` に出てくる変数の宣言の型（名前 → `'int'`・`'Integer'`・`'List<String>'`）。包みの型と `int` の違い、`int` と `double` の宣言はここで分かる |
 | `value` | 評価の結果（`exit` のときだけ。値は `toJSON`・`repr` で読む） |
 | `matchIdx` | 対になる `enter`／`exit` の位置 |
+| `flow`・`flows`・`races` | スレッド（下の「スレッド」） |
 
-ほかの欄（`frameEnvs`・`globalBlockVars` など）は画面の都合のもので、約束しない（`traceToJSON` は書かない）。
+ほかの欄（`frameEnvs`・`globalBlockVars`・`flowFrames` など）は画面の都合のもので、約束しない（`traceToJSON` は書かない）。
 
 ### 例：`int x = 1 + 2 * 3;`
 
@@ -199,6 +208,18 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | 13 | exit | VariableDeclaration | |
 | 14 | exit | BlockStatement | |
 | 15 | exit | Program | |
+
+### スレッド
+
+2 つ目のスレッドを `start()` してからのイベントに、次の欄が付く（スレッドを使わないプログラムのトレースには付かない）。欄の形は Go のインタープリター単体（go-interpreter）のゴルーチンと同じ。スレッドは止まる所（`join`・`Thread.sleep`・取れない鍵・`wait`・`Future.get`・`await`・スレッドの終わり）だけで切り替わり、同じプログラムはいつも同じトレースになる（[ADR-023](adr/ADR-023-threads.md)）。`Thread.sleep` は仮の時計で、本当には待たない。
+
+| 欄 | 内容 |
+|---|---|
+| `flow` | 動いているスレッド（実行の流れ）の番号。1 が `main`、ほかは作った順ではなく `start()` した順 |
+| `flows` | すべてのスレッド `[{ id, name, kind, state, wait, createdAt, loc, callStack }]`。`name` は本物の `getName()`（`main`・`Thread-0`・`pool-1-thread-1`）、`kind` は `'main'`・`'thread'`、`state` は `'running'`・`'runnable'`・`'waiting'`・`'done'`、`wait` は待っているものの短い英語（`'WAITING (join Thread-0)'`・`'TIMED_WAITING (sleep 100 ms)'`・`'BLOCKED (lock Counter@… held by Thread-0)'`・`'WAITING (Future of pool-1-thread-1)'` など。本物の `getState()` の名前で始まる）、`createdAt` は `start()` の位置（プールのスレッドは、そのスレッドを作った `submit`・`execute` の位置）。動いているスレッドの `loc`・`callStack` は `null`（イベントの `loc`・`callStack` がそのスレッドのもの） |
+| `races` | データ競合の候補を見つけたイベントに `[{ variable, write, loc, flow, prev: { write, loc, flow } }]`。2 つのスレッドが、同期（`start`・`join`・`synchronized`・`AtomicInteger`・`ReentrantLock`・`CountDownLatch`・`Future.get`・`ConcurrentHashMap` など）による「先に起きた」の関係なしに、同じフィールド（またはコレクション）を読み書きし、片方が書き込みの組。`variable` は画面の名前（`Main.count`）。同じ場所は 1 回だけ。結果の `races` にも、見つけたイベントの位置 `atIndex` つきで集める |
+
+`createDebugger` の `getCallStack()`・`getVariables()` は、今のイベントで動いているスレッドのもの。止まっているスレッドのメソッドの名前と引数は `flows` の `callStack` で分かる（変数は、そのスレッドが動いたときのイベントで読む）。データ競合は実行を止めない（決まった順で動くので、値が失われることもない。印だけ）。`flows` はスレッドの数 × イベントの数だけ大きくなるので、`traceToJSON(trace, { flows: false })` で省ける。
 
 ### ノードの種類
 
@@ -265,7 +286,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 
 `break`・`continue`・`yield` の文のイベントには `value` を書かない（0.1.1 から。0.1.0 では評価器の中の印が `unknown` の形で出ていた）。
 
-`traceToJSON(trace, { env: false })` は各イベントの `env` と `types` を省く。`env` を含めると、イベントの数 × 変数の量だけ大きくなる（10 万イベントなら数百 MB になりうる）。
+`traceToJSON(trace, { env: false, flows: false })` は各イベントの `env`・`types`・`flows` を省く。`env` を含めると、イベントの数 × 変数の量だけ大きくなる（10 万イベントなら数百 MB になりうる）。
 
 ## 扱えないもの（Known Limitations）
 
@@ -285,7 +306,10 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | メソッドの中のクラス | `int n = 0; class Local { }` | SyntaxError（not supported） |
 | 時刻 | `long t = System.currentTimeMillis();` | CompileError（cannot find symbol） |
 | ファイルの読み書き | `java.io.File f = new java.io.File("a.txt");` | CompileError（cannot find symbol） |
-| セマフォ | `java.util.concurrent.Semaphore s = new java.util.concurrent.Semaphore(1);` | CompileError（cannot find symbol） |
+| 並列のストリーム | `long n = java.util.List.of(1, 2).parallelStream().count();` | CompileError（cannot find symbol） |
+| `CompletableFuture` | `java.util.concurrent.CompletableFuture<Integer> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> 1);` | CompileError（cannot find symbol） |
+| 仮想スレッド | `Thread t = Thread.ofVirtual().start(() -> { });` | CompileError（cannot find symbol） |
+| スレッドの割り込み | `Thread t = new Thread(() -> { }); t.interrupt();` | CompileError（cannot find symbol） |
 | 正規表現 | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError（cannot find symbol） |
 
 ほかに、複数のファイル・`package` の解決・リフレクション・クラスリテラル（`String.class`）もない。使える範囲の全体は [README の「使える Java の範囲」](../README.md#使える-java-の範囲) と同じ。
@@ -294,7 +318,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 
 - 包みの型の `==`：同じ箱を 2 つの変数で指すとき（`Integer y = x; x == y`）、値が -128〜127 の外だと `false` になる（本物は `true`。[ADR-007](adr/ADR-007-collections-and-wrappers.md)）
 - `Object.toString()`・配列の表示のハッシュの数は、本物と違う（実行中の `println` の数も本物とは違う。`repr` では `?`）
-- スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`wait`／`notify` など）：止まる所（`join`・`Thread.sleep`・取れない鍵・`wait`・`Future.get`・スレッドの終わり）だけで切り替えるので、いつも同じ順に動く（本物は実行ごとに順が変わりうる）。`Thread.sleep` は本当には待たない。デッドロックと、`shutdown()` を忘れたプールは、本物のように止まったままにならず、エラーで終わる（[ADR-023](adr/ADR-023-threads.md)）
+- スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`wait`／`notify` など）：止まる所（`join`・`Thread.sleep`・取れない鍵・`wait`・`Future.get`・スレッドの終わり）だけで切り替えるので、いつも同じ順に動く（本物は実行ごとに順が変わりうる）。`Thread.sleep` は本当には待たない。デッドロックと、`shutdown()` を忘れたプールは、本物のように止まったままにならず、`runtime-error`（`'Deadlock'`・`'PoolNotShutdown'`）で終わる。`main` が捕まえられなかった例外で終わると、ほかのスレッドが残っていても、そこで実行を終える（本物は、ほかのスレッドが終わるまで動いてから終わる）。`volatile` の見え方の違い（メモリモデル）・`Timer`・スレッドの優先度は扱わない（[ADR-023](adr/ADR-023-threads.md)）
 
 ### 実行
 
@@ -320,6 +344,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 |---|---|---|
 | 0.1.0 | 2026-12-11 | 最初の版。共通コア `multilang-core-2026.12.08` |
 | 0.1.1 | 2026-12-11 | エンジンの抜けを直した（[ADR-018](adr/ADR-018-engine-gaps.md)）：入れ子のクラスの名前が `Main$E`、入れ子のクラスから外の static を名前だけで使える、`Arrays.sort`・`fill` の範囲の形、`iterator()`、`list.addAll(位置, …)`、`to` などを名前に使える、代入先のない `<>` の推論。値の JSON：メソッドの値を `method`（前は JS のソース）、`Scanner` を `builtin`、`break` などの文の `value` を書かない（前は `unknown`）。共通コアは同じ |
+| 0.1.3 | 2026-12-13 | 扱える Java を広げた：`java.util.Random`（種を決めれば本物と同じ列。[ADR-022](adr/ADR-022-java-util-random.md)）、`Arrays.asList`（配列を指すリスト。[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）、総称のインターフェース・総称クラスの継承（[ADR-025](adr/ADR-025-generic-interfaces.md)）、ワイルドカード（[ADR-026](adr/ADR-026-wildcards.md)）、`flatMap`（[ADR-011](adr/ADR-011-streams.md) の追記）、`new Scanner("…")`（文字列を読む。[ADR-005](adr/ADR-005-scanner-input.md) の追記）、スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`Future`・`CountDownLatch`・`ReentrantLock`・`wait`／`notify`・`ConcurrentHashMap`。[ADR-023](adr/ADR-023-threads.md)）。結果に `stderr`（ほかのスレッドの例外の 1 行。`output` は標準出力だけ）と `races`、`consoleLogs` に `level`、イベントに `flows`・`races`（`flow` は 0.1.2 から書いていたが、説明に載せた）、`traceToJSON` に `flows: false`、CLI に `--no-flows`。デッドロックと `shutdown()` を忘れたプールは `runtime-error`（`'Deadlock'`・`'PoolNotShutdown'`）。値の JSON の形は同じ（スレッド・プール・`Future` などはオブジェクトの形）。あわせて、終わったスレッドの `toString()` のグループを本物と同じ空にした（`Thread[#3,Thread-0,5,]`）。0.1.2 で動いていた題材とテストのプログラムのうち、トレースが変わったのは 3 本で、どれも 0.1.2 の誤り：自作のインターフェースのラムダ式の値で `default` メソッドを呼ぶと、ラムダ式の本体を呼んでいた（出力が本物と違った。[ADR-025](adr/ADR-025-generic-interfaces.md)）、`new Scanner("…")` が文字列を読まず `InputMismatchException` になった、`new Scanner((String) null)` が `NullPointerException` にならなかった（`compare-lib-release.mjs`。違う 33 本のうち、ほかの 30 本は新しく動くプログラム）。共通コアは同じ |
 | 0.1.2 | 2026-12-12 | 扱える Java を広げた：キュー・スタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。[ADR-019](adr/ADR-019-queues-and-stacks.md)）、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)）、自作の `Iterable`・`Iterator`（[ADR-021](adr/ADR-021-user-iterables.md)）。新しいイベントのノード型 `ResourceClose`・`IteratorCall`。値の JSON の形は同じ（キュー・スタックはリストの形。record・自作のイテレーターはオブジェクトの形）。0.1.1 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 14 本は、新しく動くプログラム）。共通コアは同じ |
 
 ## 作る人へ（このリポジトリの中の手順）

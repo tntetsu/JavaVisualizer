@@ -205,3 +205,42 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 - **try-with-resources の `close()`**：その中で待てるように（プールの `close()`）、同じスレッドの駆動役で呼ぶようにした（それまでは入れ子の駆動役で、待てなかった）
 - **本物との比べ方**：JDI 側（`tests/tools/TraceStates.java`）は、`ExecutorService`・`Future` を `<ExecutorService>`・`<Future>`、`CountDownLatch` を `CountDownLatch(数)`、`ConcurrentHashMap` を本物の表から読んだ `{k=v, …}` と書く。**段階 1 の比べる道具の誤りを直した**：最初の `start()` の前のイベントを流れ 0 と数えていた（`main` の流れ 1 に入れる）
 - **サンプル**：`samples/37_producer_consumer.java`（`wait`／`notify`）、`samples/38_thread_pool.java`（プールと `Future`）
+
+## 追記：インタープリター単体（java-interpreter 0.1.3）でのスレッド（2026-12-13）
+
+段階 1・2 は画面のサイトでは動いたが、インタープリター単体（[ADR-017](ADR-017-interpreter-library.md)）の 0.1.2 には入っていなかった。0.1.3 に入れるにあたり、スレッドの誤りが `run` の結果でどうなるかを確かめた。**直す前は、デッドロックと `shutdown()` 忘れが `internal-error`（エンジンの誤り）になり、`lang: 'en'` でも文面が日本語のままだった**。
+
+### 決めたこと
+
+| 起きたこと | `status` | `error.type` | `error.message`（`'en'`） | `error.line` |
+|---|---|---|---|---|
+| デッドロック（どのスレッドも進めない） | `runtime-error` | `'Deadlock'` | `deadlock: no thread can proceed (main waits for the lock of Object@…; Thread-0 waits for the lock of Object@…)` | 最後に動いていた所 |
+| `shutdown()` を忘れたプール（★8） | `runtime-error` | `'PoolNotShutdown'` | `the program does not terminate: pool-1 was not shut down` | プールを作った所（`Executors.newFixedThreadPool(2)`） |
+| `main` 以外のスレッドの捕まえられなかった例外 | （止めない） | — | — | — |
+
+- **Go にそろえた**：go-interpreter（GoVisualizer ADR-012）は、デッドロックを `runtime-error`・`'Deadlock'`、位置を最後に動いていた所にしている。Java も同じにした。どちらも学習者のプログラムの誤り（自動採点で「ツールの誤り」と分けられるよう、`internal-error` にはしない）。`'en'` の文面だけは違う：Go には本物の文面（`fatal error: all goroutines are asleep - deadlock!`）があるが、本物の Java は止まったまま何も書かないので、画面の英語表示と同じ文を使う
+- **`'PoolNotShutdown'` は Java だけ**：本物は終わらない（Go には当たるものがない）。デッドロックと同じく「本物は止まったまま」の誤りなので、同じ `runtime-error` にし、種類の名前で分ける。位置は、どのプールかが分かる「作った所」（最後に動いていた所は `main` の終わりで、手がかりにならない）
+- `'Deadlock'`・`'PoolNotShutdown'` は Java の例外のクラスの名前（`java.lang.…`・`Main$E`）と重ならない名前にした（ドットも `$` もない。ただし、利用者がパッケージのない同じ名前の例外のクラスを作ったときは区別できない）
+- **ほかのスレッドの例外**：本物と同じく、そのスレッドだけが終わり、`main` は続く。`main` がふつうに終われば `status` は `'ok'`（本物の終了コードも 0）。例外の 1 行は、本物と同じく標準エラーに書くものなので、結果の新しい欄 **`stderr`**（標準エラーの行）に入れ、`output` は標準出力の行だけにした（Go の `stderr` と同じ形。0.1.2 まではスレッドがなく、標準エラーに書くものもなかったので、`output` の意味は変わらない）。`consoleLogs` の断片には `level`（`'log'`・`'error'`）がもとからあったので、説明に載せた
+- **流れ（`flows`）は Go と同じ形で見せる**：イベントの `flow`（動いているスレッドの番号。1 が `main`）は 0.1.2 から `traceToJSON` が書いていた（説明に載せていなかった）。`flows`（すべてのスレッドの `{ id, name, kind, state, wait, createdAt, loc, callStack }`）と `races`（データ競合の候補 `{ variable, write, loc, flow, prev }`）も、Go の go-interpreter と同じ欄の名前・同じ形で書く。結果にも `races`（見つけたイベントの位置 `atIndex` つき）、`traceToJSON(trace, { flows: false })`、CLI の `--no-flows` を足した（どれも Go と同じ）。違いは中身だけ：`name` は本物の `getName()`（`Thread-0`・`pool-1-thread-1`）、`kind` は `'main'`・`'thread'`、`wait` は画面と同じ短い英語（`WAITING (join Thread-0)`）。Go の `comm`（チャネルの受け渡し）は Java にはない
+- **`createDebugger` は今のイベントのスレッドのもの**：`getCallStack()`・`getVariables()` は今動いているスレッドのもの（Go と同じ）。止まっているスレッドは `getCurrentEvent().flows` で読む
+- **版は PATCH（0.1.3）**：欄を足しただけで、約束した欄の形は変えていない（ADR-017 決定 4・版の付け方）
+
+### 確かめる中で見つけて直したこと
+
+1. **`repr` が、プール・`Future`・`CountDownLatch` の値で落ちた**（ソースの上だけ。0.1.2 にはスレッドがなかった）：トレースの値は写しで、写しには隠れた状態（`__pool` など）が写っていなかった。写すときに、`toString()` が読む分だけを写した時点の値で持たせた（`values.js` の `javaCloneHook`）。写しは中身が前のイベントと同じなら使い回される（共通コアの `SnapshotSharer`）ので、フィールドと一緒に変わる状態だけを持たせる。スレッドの番号と、終わったか（`toString()` のグループ）はフィールドと一緒に変わらないので、写しの `repr` は `Thread[#?,Thread-0,5,main]` にした（番号は、ハッシュの数と同じく `?`）。`ReentrantLock` の持ち主は、写したフィールド `owner` で読む
+2. **終わったスレッドの `toString()`** は、本物では `Thread[#31,worker,5,]`（グループが `null` になり空）だった。こちらは `5,main` のままだった。直して、`tests/cases/threads_tostring_done.java` で本物と比べる
+
+### 本物と違うまま残すこと（田中さんに尋ねる）
+
+- **`main` が捕まえられなかった例外で終わったとき**、本物はほかのスレッドが終わるまで動かしてから終わる（出力は例外の 1 行のあとにもほかのスレッドの出力が続き、終了コード 1）。こちらは `main` の例外の所で実行を終える（ほかのスレッドは動かない）。画面も同じ。直すかは田中さんが決める（直すなら、エラーの位置で止めたトレースの後にほかのスレッドのイベントが続く形になり、画面の「エラーで止まった所」の見せ方を決め直す）。ライブラリの説明の Known Limitations に書いた
+
+### 利用者に見える例
+
+例は `tests/adr-examples.test.js` の「ADR-023 追記（ライブラリ）例 1〜5」（直す前のコードで 5 つとも失敗することを確かめた）。
+
+1. **デッドロック**：2 つのスレッドが 2 つの鍵を逆の順で取り合うプログラムを `run` すると、`status` は `'runtime-error'`、`error.type` は `'Deadlock'`、英語の `error.message` は `deadlock: no thread can proceed (main waits for the lock of Object@…; Thread-0 waits for the lock of Object@…)`、`error.line` は最後に動いていた行。`lang: 'ja'` では「どのスレッドも進めません（デッドロック）。…」
+2. **`shutdown()` 忘れ**：`ExecutorService ex = Executors.newFixedThreadPool(2);` に `submit` して `get()` し、`shutdown()` を呼ばないと、`output` は `['3']`、`status` は `'runtime-error'`、`error.type` は `'PoolNotShutdown'`、`error.line` はプールを作った行
+3. **ほかのスレッドの例外**：`Thread-0` の中で `a[5] = 1;`（長さ 2）をし、`main` が `join` して `after` を出すと、`status` は `'ok'`、`output` は `['after']`、`stderr` は `['Exception in thread "Thread-0" java.lang.ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 2']`
+4. **流れと競合の候補**：2 つのスレッドが `synchronized` の `inc()` と同期なしの `unsafe++` を 3 回ずつ行うと、`output` は `['6']`、結果の `races` は `Main.unsafe` の 1 件（`flow` 3 の読みと、`flow` 2 の書き）。`traceToJSON` のイベントの `flows` には `main`・`Thread-0`・`Thread-1` が並び、`main` が `a.join()` で待つ間は `main` の `wait` が `'WAITING (join Thread-0)'`。スレッドのないプログラムのイベントには `flow`・`flows` が付かない
+5. **値の `repr`**：プール・`Future`・`CountDownLatch`・`ReentrantLock` の変数の値を `repr` すると、本物の `toString()` と同じ形（`java.util.concurrent.ThreadPoolExecutor@?[Running, pool size = 1, active threads = 0, queued tasks = 0, completed tasks = 1]`・`java.util.concurrent.FutureTask@?[Completed normally]`・`java.util.concurrent.CountDownLatch@?[Count = 1]`・`java.util.concurrent.locks.ReentrantLock@?[Locked by thread main]`）。スレッドは `Thread[#?,Thread-0,5,main]`

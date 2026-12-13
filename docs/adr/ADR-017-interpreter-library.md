@@ -42,6 +42,7 @@ Java で決めるのは次の 6 つ。
 | ステップ数の上限 | `step-limit` | null | `Execution stopped: exceeded the maximum of N steps` | 共通コアの日本語の文（`[MaxSteps]` を除く） |
 | エンジンの誤り | `internal-error` | null | JS の誤りの文面そのまま | 同じ |
 
+- スレッドのデッドロック・`shutdown()` を忘れたプールは `runtime-error`（`error.type` は `'Deadlock'`・`'PoolNotShutdown'`）、ほかのスレッドの例外の 1 行は結果の `stderr`（0.1.3。[ADR-023](ADR-023-threads.md) の追記（ライブラリ））
 - `error` は `{ type, message, line, column }`（Python と同じ欄）
 - コンパイルエラーは `syntax-error` に入れ、`error.type` で分ける（「実行の前に見つかった誤り」として、どの言語でも同じに扱える）
 - 実行の途中で見つかるコンパイルエラー（`runJava` が `JavaCompileError` をそのまま投げる所）も `syntax-error` にし、`trace` は空にする

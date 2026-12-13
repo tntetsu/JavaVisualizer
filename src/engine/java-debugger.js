@@ -84,12 +84,17 @@ export function runJava(source, { maxSteps = 100_000, stdin = '', trackWrites = 
       const en = e.waiting.map(t => `${t.name} waits for ${t.why?.en ?? 'something'}`).join('; ');
       err = new Error(`どのスレッドも進めません（デッドロック）。${ja}を待っています`);
       registerEnglish(err.message, `deadlock: no thread can proceed (${en})`);
+      // ライブラリの error（runtime-error・type 'Deadlock'。位置は最後に動いていた所。Go と同じ。ADR-023 追記（ライブラリ））
+      err.threadError = { type: 'Deadlock', en: `deadlock: no thread can proceed (${en})`, loc: recorder.trace.at(-1)?.loc ?? null };
     }
     if (e instanceof PoolNotShutdownError) {
       // 本物は、プールのスレッドが仕事を待ち続けて終わらない（ADR-023 追記・★8 案 a）
       const names = e.pools.map(p => `pool-${p.num}`).join('・');
       err = new Error(`プール ${names} の shutdown() を呼んでいないので、本物のプログラムはここで終わらず、プールのスレッドが仕事を待ち続けます（使い終わったら shutdown() を呼びます）`);
-      registerEnglish(err.message, `the program does not terminate: ${e.pools.map(p => `pool-${p.num}`).join(', ')} was not shut down`);
+      const en = `the program does not terminate: ${e.pools.map(p => `pool-${p.num}`).join(', ')} was not shut down`;
+      registerEnglish(err.message, en);
+      // ライブラリの error（runtime-error・type 'PoolNotShutdown'。位置はプールを作った所）
+      err.threadError = { type: 'PoolNotShutdown', en, loc: e.pools[0].loc ?? null };
     }
     if (e instanceof RangeError && /call stack|too much recursion/i.test(e.message)) {
       err = new JavaError('StackOverflowError', null, recorder.trace[recorder.trace.length - 1]?.loc);

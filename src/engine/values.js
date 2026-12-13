@@ -195,11 +195,25 @@ export function javaCloneHook(v, clone, seen) {
     for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
     return c;
   }
-  // スレッドのオブジェクトは、その時点のスレッドの名前（列挙されない __threadName）を持たせる（画面の見出し。ADR-023）
-  if (v && v.__type__ === 'JObject' && v.__thread !== undefined) {
+  // スレッド・プール・Future・CountDownLatch のオブジェクトは、列挙されない状態を、写した時点の値で持たせる（ADR-023）。
+  // スレッドの名前（__threadName）は画面の見出し。ほかは toString（ライブラリの repr）が読む分だけ（0.1.3 の前は写さず、repr が落ちた）。
+  // 写しは中身（フィールド）が前のイベントと同じなら使い回される（共通コアの SnapshotSharer）ので、フィールドと一緒に変わる状態だけを持たせる。
+  // スレッドの番号と終わったか（toString のグループ）はフィールドと一緒に変わらないので持たせない（repr は Thread[#?,名前,5,main]）
+  if (v && v.__type__ === 'JObject' && (v.__thread !== undefined || v.__pool !== undefined || v.__future !== undefined || v.__latch !== undefined)) {
     const c = { __type__: 'JObject', cls: v.cls, fields: {} };
     seen.set(v, c);
-    Object.defineProperty(c, '__threadName', { value: v.__thread.name, enumerable: false });
+    const hide = (k, x) => Object.defineProperty(c, k, { value: Object.freeze(x), enumerable: false });
+    if (v.__thread !== undefined) {
+      Object.defineProperty(c, '__threadName', { value: v.__thread.name, enumerable: false });
+      hide('__thread', { name: v.__thread.name });
+    }
+    if (v.__pool !== undefined) {
+      const p = v.__pool;
+      hide('__pool', { single: p.single, terminated: p.terminated, shutdown: p.shutdown, completed: p.completed,
+        workers: p.workers.map(w => ({ job: !!w.job })), tasks: { length: p.tasks.length } });
+    }
+    if (v.__future !== undefined) hide('__future', { state: v.__future.state, exc: v.__future.exc });
+    if (v.__latch !== undefined) hide('__latch', { count: v.__latch.count });
     for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
     return c;
   }

@@ -470,8 +470,9 @@ export function stringOf(v, rt) {
       if (isThrowable(o)) return throwableString(o);
       if (isEnumConstant(o)) return o.__enum.name;
       if (o.cls === AtomicIntegerClass) return String(o.fields.value);   // ADR-023
-      // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。ADR-023）
-      if (o.__thread) return `Thread[#${o.__thread.id || '?'},${o.__thread.name},5,main]`;
+      // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。
+      // 終わったスレッドはグループが null なので空（本物と同じ）。ADR-023）
+      if (o.__thread) return `Thread[#${o.__thread.id || '?'},${o.__thread.name},5,${o.__thread.state === 'done' ? '' : 'main'}]`;
       // 段階 2：本物の toString と同じ形（プール・Future・CountDownLatch・ReentrantLock。ADR-023 追記）
       const conc = concurrentString(o, rt);
       if (conc !== null) return conc;
@@ -1114,6 +1115,7 @@ function newPoolObject(n, rt, single) {
   const pool = rt.threads.newPool(n);
   pool.obj = obj;
   pool.single = single;
+  pool.loc = rt.callSite?.loc ?? null;   // 作った所（ライブラリの PoolNotShutdown の error.line。ADR-023 追記）
   Object.defineProperty(obj, '__pool', { value: pool, enumerable: false });
   syncPool(obj);
   return obj;
@@ -1155,8 +1157,9 @@ function concurrentString(o, rt) {
   }
   if (o.cls === CountDownLatchClass) return `java.util.concurrent.CountDownLatch${at()}[Count = ${o.__latch.count}]`;
   if (o.cls === ReentrantLockClass) {
-    const owner = rt.threads.lockOwner(o);
-    return `java.util.concurrent.locks.ReentrantLock${at()}[${owner ? `Locked by thread ${owner.name}` : 'Unlocked'}]`;
+    // トレースの値の写し（ライブラリの repr）は鍵の表に載っていないので、写したフィールド owner（持っているスレッドの名前）で読む
+    const owner = rt.threads?.lockOwner(o)?.name ?? o.fields.owner?.s ?? null;
+    return `java.util.concurrent.locks.ReentrantLock${at()}[${owner ? `Locked by thread ${owner}` : 'Unlocked'}]`;
   }
   return null;
 }

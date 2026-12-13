@@ -65,7 +65,7 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 | **3. 言語プロファイル** | 値の見せ方（`valueModel`）・色分け・実行トレースの行・エラーメッセージの英語化 | Java の値が Java の書き方で表示される。ADR の例のテスト | **済み**（2026-11-26） |
 | **4. アプリ** | サンプル（JS 版の 21 本に対応）、マニュアル（日本語・英語）、デプロイの準備、README | 全サンプル × 全タブでブラウザのエラー 0 件 | **済み**（2026-11-26）。2026-11-26 に公開（https://tntetsu.github.io/JavaVisualizer/） |
 | **5. 対象の拡大** | `ArrayList`・`HashMap`・インターフェース・`switch` の新しい形など、授業で使う範囲まで | 比較テストがすべて通る | **済み**（2026-11-26）。同じ日に公開した。2026-12-12 にキュー・スタック（[ADR-019](adr/ADR-019-queues-and-stacks.md)、台帳 XR-049）と、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)、台帳 XR-052）、`Iterable`・`Iterator` の実装（[ADR-021](adr/ADR-021-user-iterables.md)、台帳 XR-048）、`java.util.Random`（[ADR-022](adr/ADR-022-java-util-random.md)、台帳 XR-051）を足した |
-| **6. インタープリター単体の配布** | エンジンを画面とは別のライブラリ `java-interpreter.js`・CLI として配る（[library-plan.md](library-plan.md)、PyVisualizer の ADR-019 の写し） | ライブラリのテストが配布物とソースの両方で通る。`java-interpreter-v0.1.0` の Release | 方針を決めた（2026-12-11、[ADR-017](adr/ADR-017-interpreter-library.md)）。同じ日に実装した（0.1.0。使い方は [library.md](library.md)）。Release `java-interpreter-v0.1.0` を作り、公開した（run 48768732522）。準備で見つけたエンジンの抜けは [ADR-018](adr/ADR-018-engine-gaps.md) で直した。0.1.1（2026-12-11）・0.1.2（2026-12-12）の Release を出した。0.1.3（ADR-022・024〜026・`flatMap`・`new Scanner("…")`・スレッドの段階 1・2。スレッドの誤りの `status` は [ADR-023](adr/ADR-023-threads.md) の追記（ライブラリ））の Release を 2026-12-13 に出した。0.1.4（ラベルつきの break／continue。[ADR-027](adr/ADR-027-labeled-break-continue.md)）も同じ日に出した |
+| **6. インタープリター単体の配布** | エンジンを画面とは別のライブラリ `java-interpreter.js`・CLI として配る（[library-plan.md](library-plan.md)、PyVisualizer の ADR-019 の写し） | ライブラリのテストが配布物とソースの両方で通る。`java-interpreter-v0.1.0` の Release | 方針を決めた（2026-12-11、[ADR-017](adr/ADR-017-interpreter-library.md)）。同じ日に実装した（0.1.0。使い方は [library.md](library.md)）。Release `java-interpreter-v0.1.0` を作り、公開した（run 48768732522）。準備で見つけたエンジンの抜けは [ADR-018](adr/ADR-018-engine-gaps.md) で直した。0.1.1（2026-12-11）・0.1.2（2026-12-12）の Release を出した。0.1.3（ADR-022・024〜026・`flatMap`・`new Scanner("…")`・スレッドの段階 1・2。スレッドの誤りの `status` は [ADR-023](adr/ADR-023-threads.md) の追記（ライブラリ））の Release を 2026-12-13 に出した。0.1.4（ラベルつきの break／continue。[ADR-027](adr/ADR-027-labeled-break-continue.md)）も同じ日に出した。0.1.5（`main` の例外の後も、ほかのスレッドを最後まで動かす。本物と同じ。ADR-023 の追記（ライブラリ）の例 6）も同じ日に用意した |
 
 ### 4.1 各フェーズの結果
 
@@ -127,6 +127,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-12**：変数の状態の比較（JDI）で、1 行に書いた例外で終わるメソッドが本物と合わなかったのは、こちらの比べる道具が、例外で抜けるフレームでも抜ける時点の状態を記録していたためだった。直して、捕まえられない例外で終わるプログラム（`uncaught_*`）も、例外が起きるまでを比べるようにした（画面とエンジンは変えていない。[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md) の追記）
 
 **2026-12-13**：ラベルつきの `break`・`continue`（`break outer;`・`continue outer;`）を足した。新しいノード型は作らず、ラベルの付いた文に列挙されない `labels` を持たせるので、トレースの形と画面は変わらない。javac と同じ 3 つの誤り（`undefined label`・`not a loop label`・`label … already in use`）も出す（[ADR-027](adr/ADR-027-labeled-break-continue.md)）。比較表で Java に残っていた ✗ はこれで最後
+
+**2026-12-13**：`main` が捕まえられなかった例外で終わっても、本物と同じく、ほかのスレッドが終わるまで動かしてから `main` の例外で終えるようにした（画面とライブラリ 0.1.5。0.1.3 で本物と違うまま残し、田中さんに尋ねていたもの。[ADR-023](adr/ADR-023-threads.md) の追記（ライブラリ）の例 6）
 
 ## 5. MVP の対象範囲（Phase 2）
 

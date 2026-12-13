@@ -46,7 +46,7 @@ export class Threads {
   /**
    * @param {object} rt 実行時の状態（recorder・callSite を使う）
    * @param {{ uncaught: (thread: object, error: any) => boolean }} hooks
-   *   uncaught：スレッド（main 以外）の中で捕まえられなかった例外を出力に書く。Java の例外でなければ false（そのまま投げる）
+   *   uncaught：スレッドの中で（main は、ほかのスレッドが終わらずにデッドロックになったときだけ）捕まえられなかった例外を出力に書く。Java の例外でなければ false（そのまま投げる）
    */
   constructor(rt, hooks) {
     this.rt = rt;
@@ -69,6 +69,8 @@ export class Threads {
     this.race = new RaceDetector((r) => rt.recorder.noteRace?.(r));
     /** プール（ExecutorService）の次の番号（pool-1・pool-2…。本物の Executors.defaultThreadFactory と同じく、作った順） */
     this.nextPool = 1;
+    /** main の捕まえられなかった例外（ほかのスレッドが終わってから投げる） */
+    this.mainError = null;
   }
 
   /** 新しいスレッドの情報（new Thread(…) で作る。まだ動かさない） */
@@ -90,7 +92,12 @@ export class Threads {
       try {
         out = th.t.run(onSignal);
       } catch (e) {
-        if (th === main || !this.hooks.uncaught(th, e)) throw e;
+        if (th === main) {
+          // main の捕まえられなかった例外：本物と同じく、ほかのスレッドが終わるまで動かしてから、main の例外で終える
+          // （ほかのスレッドが残っていなければ、すぐ投げる。Java の例外でなければ、そのまま投げる）
+          if (!this.hooks.catchable(e) || this.list.every(x => x === main || x.state === 'done')) throw e;
+          this.mainError = e;
+        } else if (!this.hooks.uncaught(th, e)) throw e;
         out = { done: true };
         abrupt = true;
       }
@@ -101,7 +108,12 @@ export class Threads {
       let next = this.queue.shift();
       while (!next && this.#advance()) next = this.queue.shift();
       if (!next) {
-        if (this.list.every(x => x.state === 'done')) return;
+        if (this.list.every(x => x.state === 'done')) {
+          if (this.mainError) throw this.mainError;
+          return;
+        }
+        // 本物は終わらない。main の例外の 1 行は、本物と同じく標準エラーに書いておく
+        if (this.mainError) this.hooks.uncaught(main, this.mainError);
         const waiting = this.list.filter(x => x.state === 'waiting');
         // 待っているのが、shutdown() していないプールの、仕事のないスレッドだけ（★8 案 a）
         if (waiting.every(x => x.idleIn)) throw new PoolNotShutdownError([...new Set(waiting.map(x => x.idleIn))]);

@@ -231,16 +231,20 @@ new Thread(() -> { throw new RuntimeException("boom"); })   // start・join す�
 1. **`repr` が、プール・`Future`・`CountDownLatch` の値で落ちた**（ソースの上だけ。0.1.2 にはスレッドがなかった）：トレースの値は写しで、写しには隠れた状態（`__pool` など）が写っていなかった。写すときに、`toString()` が読む分だけを写した時点の値で持たせた（`values.js` の `javaCloneHook`）。写しは中身が前のイベントと同じなら使い回される（共通コアの `SnapshotSharer`）ので、フィールドと一緒に変わる状態だけを持たせる。スレッドの番号と、終わったか（`toString()` のグループ）はフィールドと一緒に変わらないので、写しの `repr` は `Thread[#?,Thread-0,5,main]` にした（番号は、ハッシュの数と同じく `?`）。`ReentrantLock` の持ち主は、写したフィールド `owner` で読む
 2. **終わったスレッドの `toString()`** は、本物では `Thread[#31,worker,5,]`（グループが `null` になり空）だった。こちらは `5,main` のままだった。直して、`tests/cases/threads_tostring_done.java` で本物と比べる
 
-### 本物と違うまま残すこと（田中さんに尋ねる）
+### `main` の例外の後も、ほかのスレッドを最後まで動かす（0.1.5。2026-12-13、田中さんの指示）
 
-- **`main` が捕まえられなかった例外で終わったとき**、本物はほかのスレッドが終わるまで動かしてから終わる（出力は例外の 1 行のあとにもほかのスレッドの出力が続き、終了コード 1）。こちらは `main` の例外の所で実行を終える（ほかのスレッドは動かない）。画面も同じ。直すかは田中さんが決める（直すなら、エラーの位置で止めたトレースの後にほかのスレッドのイベントが続く形になり、画面の「エラーで止まった所」の見せ方を決め直す）。ライブラリの説明の Known Limitations に書いた
+- 0.1.3・0.1.4 では、`main` が捕まえられなかった例外で終わると、そこで実行を終えていた（ほかのスレッドは動かなかった）。本物は、ほかのスレッドが終わるまで動かしてから終わる（出力は例外の 1 行のあとにもほかのスレッドの出力が続き、終了コード 1）。田中さん「main の例外のときもほかのスレッドを最後まで動かしてください」
+- **決めたこと**：スケジューラー（`threads.js` の `run`）が `main` の例外を取っておき、ほかのスレッドを最後まで動かしてから、その例外を投げる。結果は今までと同じ `runtime-error`（`main` の例外の種類・文面・行）。ほかのスレッドが残っていないとき、Java の例外でないもの（上限・まだ対応していない形）は、今までどおりその場で投げる（スレッドのないプログラムのトレースは変わらない）
+- **ほかのスレッドが進めなくなったとき**：本物は終わらない（`main` の例外の 1 行を標準エラーに書いたまま止まる）。こちらは `'Deadlock'`（・`'PoolNotShutdown'`）で終え、`main` の例外の 1 行は `stderr` に入れる（ほかのスレッドの例外と同じ形）
+- **画面**：エラーの説明（下の赤い欄）は `main` の例外のまま（行も例外の所）。トレースは、`main` の例外の後にほかのスレッドのイベントが続き、最後のステップはほかのスレッドの終わり。呼び出しのスタックの欄では、`main` は `done` と出る
 
 ### 利用者に見える例
 
-例は `tests/adr-examples.test.js` の「ADR-023 追記（ライブラリ）例 1〜5」（直す前のコードで 5 つとも失敗することを確かめた）。
+例は `tests/adr-examples.test.js` の「ADR-023 追記（ライブラリ）例 1〜6」（直す前のコードで 6 つとも失敗することを確かめた。例 6 は 0.1.5 で足した）。本物との比べは `tests/cases/uncaught_main_with_thread.java`（出力・例外・スレッドごとの変数の状態）。
 
 1. **デッドロック**：2 つのスレッドが 2 つの鍵を逆の順で取り合うプログラムを `run` すると、`status` は `'runtime-error'`、`error.type` は `'Deadlock'`、英語の `error.message` は `deadlock: no thread can proceed (main waits for the lock of Object@…; Thread-0 waits for the lock of Object@…)`、`error.line` は最後に動いていた行。`lang: 'ja'` では「どのスレッドも進めません（デッドロック）。…」
 2. **`shutdown()` 忘れ**：`ExecutorService ex = Executors.newFixedThreadPool(2);` に `submit` して `get()` し、`shutdown()` を呼ばないと、`output` は `['3']`、`status` は `'runtime-error'`、`error.type` は `'PoolNotShutdown'`、`error.line` はプールを作った行
 3. **ほかのスレッドの例外**：`Thread-0` の中で `a[5] = 1;`（長さ 2）をし、`main` が `join` して `after` を出すと、`status` は `'ok'`、`output` は `['after']`、`stderr` は `['Exception in thread "Thread-0" java.lang.ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 2']`
 4. **流れと競合の候補**：2 つのスレッドが `synchronized` の `inc()` と同期なしの `unsafe++` を 3 回ずつ行うと、`output` は `['6']`、結果の `races` は `Main.unsafe` の 1 件（`flow` 3 の読みと、`flow` 2 の書き）。`traceToJSON` のイベントの `flows` には `main`・`Thread-0`・`Thread-1` が並び、`main` が `a.join()` で待つ間は `main` の `wait` が `'WAITING (join Thread-0)'`。スレッドのないプログラムのイベントには `flow`・`flows` が付かない
 5. **値の `repr`**：プール・`Future`・`CountDownLatch`・`ReentrantLock` の変数の値を `repr` すると、本物の `toString()` と同じ形（`java.util.concurrent.ThreadPoolExecutor@?[Running, pool size = 1, active threads = 0, queued tasks = 0, completed tasks = 1]`・`java.util.concurrent.FutureTask@?[Completed normally]`・`java.util.concurrent.CountDownLatch@?[Count = 1]`・`java.util.concurrent.locks.ReentrantLock@?[Locked by thread main]`）。スレッドは `Thread[#?,Thread-0,5,main]`
+6. **`main` の例外の後**（0.1.5）：`Thread-0` が `Thread.sleep(100)` の後に `worker done` を出し、`main` が `main start` を出してから `a[2] = 5;`（長さ 2）をすると、`output` は `['main start', 'worker done']`（本物と同じく、`main` の例外の後に `worker done` が出る）、`status` は `'runtime-error'`、`error.type` は `'java.lang.ArrayIndexOutOfBoundsException'`、`error.line` は `a[2] = 5;` の行。画面の出力の欄にも 2 行とも出て、エラーの説明は `main` の例外。ほかのスレッドが `CountDownLatch` を待ったまま `main` が例外で終わると、`error.type` は `'Deadlock'`、`stderr` は `Exception in thread "main" java.lang.NullPointerException…` の 1 行

@@ -1556,6 +1556,43 @@ test('ADR-023 追記（ライブラリ）例 5：プール・Future・CountDownL
   assert.equal(javai.repr(at(16).lock, r), 'java.util.concurrent.locks.ReentrantLock@?[Unlocked]', 'lock() の前の写し');
 });
 
+test('ADR-023 追記（ライブラリ）例 6：main が捕まえられなかった例外で終わっても、ほかのスレッドが終わるまで動かしてから、main の例外で終える（本物と同じ）', () => {
+  const src = threadMain([
+    '        Thread t = new Thread(() -> {',
+    '            try { Thread.sleep(100); } catch (InterruptedException e) { }',
+    '            System.out.println("worker done");',
+    '        });',
+    '        t.start();',
+    '        System.out.println("main start");',
+    '        int[] a = new int[2];',
+    '        a[2] = 5;',
+    '        System.out.println("never");',
+  ].join('\n'));
+  const r = javai.run(src);
+  assert.equal(r.status, 'runtime-error');
+  assert.deepEqual(r.output, ['main start', 'worker done']);
+  assert.deepEqual(r.stderr, []);
+  assert.deepEqual({ type: r.error.type, line: r.error.line }, { type: 'java.lang.ArrayIndexOutOfBoundsException', line: 10 });
+  // 画面も同じ：エラーで終わるトレースに、main の例外の後のほかのスレッドの出力が入る
+  let e = null;
+  try { new JavaDebugger(src); } catch (err) { e = err; }
+  assert.ok(e, 'main の例外で終わらない');
+  assert.deepEqual(joinConsoleLines(e.partialConsoleLogs).map(l => l.text), ['main start', 'worker done']);
+  // ほかのスレッドがないときは、これまでどおりその場で終える
+  assert.equal(javai.run(main('        int[] a = new int[2];\n        a[2] = 5;')).error.type, 'java.lang.ArrayIndexOutOfBoundsException');
+  // main の例外の後にほかのスレッドが進めなくなったら、本物は終わらない：Deadlock で終え、main の例外の 1 行は stderr に書く
+  const d = javai.run(concMain([
+    '        CountDownLatch done = new CountDownLatch(1);',
+    '        new Thread(() -> { try { done.await(); } catch (InterruptedException e) { } }).start();',
+    '        Object o = null;',
+    '        o.toString();',
+    '        done.countDown();',
+  ].join('\n')));
+  assert.equal(d.error.type, 'Deadlock');
+  assert.equal(d.stderr.length, 1);
+  assert.match(d.stderr[0], /^Exception in thread "main" java\.lang\.NullPointerException/);
+});
+
 // ── ADR-027 ラベルつきの break・continue ──
 
 const SEARCH = main([

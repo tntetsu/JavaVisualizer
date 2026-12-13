@@ -800,6 +800,54 @@ test('HAR-019：テストを止めるときは、node --test の子のプロセ�
   assert.deepEqual(inGroup(), [], '子・孫のプロセスが残った');
 });
 
+// ── 画面の比べ（capture-dom.mjs）の一時的な作業ツリーの片付け（Cpp-HAR-042 を受けて HAR-019 を写す。HAR-022） ──
+
+import { removeStaleWorktrees, staleTempDirs } from '../scripts/lib/stale-dirs.mjs';
+
+test('HAR-022：画面の比べが残した作業ツリーのうち、作ったプロセスがもういない・番号のない古い名前のものだけを選ぶ', () => {
+  const alive = (pid) => pid === 111;
+  assert.deepEqual(staleTempDirs([
+    '/tmp/javavisualizer-dom-base-111-abc',   // 動いている回のもの：残す
+    '/tmp/javavisualizer-dom-base-222-def',   // 作った回がもういない：片付ける
+    '/tmp/javavisualizer-dom-base-Xy12ab',    // 番号のない古い名前：片付ける
+    '/home/x/JavaVisualizer',                 // 本体の作業ツリー：触らない
+    '/tmp/javav-mutation-333-x',              // わざと壊す確認のもの：触らない
+    '/tmp/cppvisualizer-dom-base-444-x',      // ほかのリポジトリのもの：触らない
+    '/tmp/javavisualizer-dom-base-222-def',   // 重なり
+  ], 'javavisualizer-dom-base-', alive), ['/tmp/javavisualizer-dom-base-222-def', '/tmp/javavisualizer-dom-base-Xy12ab']);
+});
+
+test('HAR-022：起動のときの片付けは、git の作業ツリーの一覧から消し、動いている回の作業ツリーは残す（使い捨てのリポジトリで）', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'javav-stale-repo-'));
+  const prefix = `javav-stale-t${process.pid}x-`;   // ほかの回のテストと名前が重ならないように（接頭辞の終わりは数でない字）
+  const dead = join(tmpdir(), `${prefix}999999-dead`);
+  const live = join(tmpdir(), `${prefix}${process.pid}-live`);
+  t.after(() => { for (const d of [repo, dead, live]) rmSync(d, { recursive: true, force: true }); });
+  const git = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+  git('init', '-q');
+  writeFileSync(join(repo, 'a.txt'), 'a\n');
+  git('add', 'a.txt');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'a');
+  git('worktree', 'add', '-q', '--detach', dead, 'HEAD');
+  git('worktree', 'add', '-q', '--detach', live, 'HEAD');
+  // 名前の数を、テストの中だけ「動いている」とみなす（999999 はいない）
+  const removed = removeStaleWorktrees(repo, prefix, (pid) => pid !== 999999);
+  assert.ok(removed.some(d => d.endsWith('999999-dead')));
+  const list = git('worktree', 'list', '--porcelain').stdout;
+  assert.ok(!list.includes('999999-dead'), '作った回がもういない作業ツリーが一覧に残った');
+  assert.ok(list.includes(`${process.pid}-live`), '動いている回の作業ツリーを消した');
+  assert.equal(readdirSync(tmpdir()).includes(`${prefix}999999-dead`), false);
+});
+
+test('HAR-022：画面の比べ（capture-dom.mjs）は、起動のときに前の回の作業ツリーを片付け、作業ツリーの名前に自分のプロセスの番号を入れる', () => {
+  const src = readFileSync(join(ROOT, 'scripts/capture-dom.mjs'), 'utf8');
+  const prefix = /const DOM_PREFIX = '([^']+)';/.exec(src)?.[1];
+  assert.equal(prefix, 'javavisualizer-dom-base-');
+  assert.match(src, /removeStaleWorktrees\(ROOT, DOM_PREFIX\)/, '起動のときの片付けがない');
+  assert.match(src, /mkdtempSync\(join\(tmpdir\(\), `\$\{DOM_PREFIX\}\$\{process\.pid\}-`\)\)/, '作業ツリーの名前にプロセスの番号がない');
+  assert.ok(src.indexOf('removeStaleWorktrees(ROOT') < src.indexOf("git('worktree', 'add'"), '作業ツリーを作る前に片付けていない');
+});
+
 // ── 画面が JS のエンジンから読み込む名前を、ビルドの代わりのもの（stub）がすべて出す（Cpp-HAR-038 の追記を写す。HAR-018、台帳 XR-036） ──
 
 import { engineStub } from '../scripts/build.mjs';

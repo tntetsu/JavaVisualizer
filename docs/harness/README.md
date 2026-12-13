@@ -46,7 +46,6 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 |---|---|---|
 | Cpp-HAR-024 | `test:dom` の比べる相手の記録を、リポジトリの外（`~/.cache/`）にキャッシュする | 2026-12-01 に、コミットされたもの（向こうの `ed5f466`）を読んだ。Java の `test:dom` は約 4 分（Cpp は約 8 分）で、キャッシュの効き目（Cpp で約半分）が小さい。待ち時間が気になったら写す |
 | Cpp-HAR-039 | 画面の作業ブランチにタグを付ける前に、6 つの言語の画面の違いが、認めた違いの一覧に載ったものだけかを確かめる（`check-siblings.mjs`・`siblings-accepted.json`） | 2026-12-08 に読んだ。JavaVisualizer には兄弟の画面を比べる道具がなく、画面のタグを付けるのは CppVisualizer・JSInterpreter の側。追記 2（git が無視する場所を文書のテストが「ない」とする）は、こちらの `tests/docs.test.js` がもともと git に入らないパスを数えない（HAR-006）ので要らない。4 つのタグだけの作業ツリーで `tests/.cache` を消して流し、落ちないことを確かめた |
-| Cpp-HAR-042 | 画面の比べ（`check-siblings.mjs`）が SIGKILL で止められると、兄弟のリポジトリ（JavaVisualizer も）に一時的な作業ツリーが残る。起動のときに片付ける | 2026-12-13 に読んだ。直したのは CppVisualizer の道具で、JavaVisualizer に残ったものも向こうが起動のときに片付ける（こちらに写すものはない）。同じすき間（SIGKILL で止めると `/tmp` の作業ツリーが残る）はこちらの `scripts/capture-dom.mjs` にもあるが、HAR-019 の起動時の片付けは `mutation-check.mjs` にしか写していない。写すかは田中さんに尋ねる（引継ぎに書いた） |
 
 ## ハーネスの変更の記録（HAR）
 
@@ -75,6 +74,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | [019](HAR-019-mutation-leftover-dirs.md) | わざと壊す確認を止めると `node --test` の親だけが止まり、子のテスト（と java・JDI）が動き続けて一時的な作業ツリーを作り直す。SIGKILL で止められると作業ツリーが残る（Cpp-HAR-037。台帳 XR-035） | `mutation-check.mjs` がテストをプロセスグループごと止め（`spawnGroup`・`killGroup`）、作業ツリーの名前に作ったプロセスの番号を入れて、起動のときに前の回の残りを片付ける（`staleMutationDirs`） | 済み |
 | [020](HAR-020-pinned-push.md) | 共有の agentic-coding-notes で、出ていくコミットを見せて push の許可を取ったあと、push までの間に別のセッションが足したコミットも出ていった（CppVisualizer で。Cpp-HAR-040 を写す） | `command-guard.py`（共有のリポジトリのブランチの push は、確かめたコミットを名指しした形 `push origin <コミット>:main` だけを通す。タグは通す）・`tests/harness.test.js`・わざと壊す確認に 2 通り | 済み |
 | [021](HAR-021-tag-listing-misread.md) | 画面の作業ブランチのタグの一覧を見るだけのコマンド（`tag --sort=…`・`--contains` など）を、タグを作る形として止めた（GoVisualizer で。Cpp-HAR-041 を写す。台帳 XR-042） | `commit-gate.py` の `tag_creates`（名前があり、一覧の形の選択肢がないときだけタグを作る形）・`tests/harness.test.js`・わざと壊す確認に 2 通り | 済み |
+| [022](HAR-022-dom-leftover-worktree.md) | 画面の比べ（`capture-dom.mjs`）が SIGKILL で止められると、`/tmp` に一時的な作業ツリーが残る（Cpp-HAR-042 を読んで、HAR-019 の起動時の片付けを写した） | `scripts/lib/stale-dirs.mjs`：作業ツリーの名前に作ったプロセスの番号を入れ、起動のときに番号のプロセスがもういないものを片付ける。SIGINT・SIGTERM・SIGHUP でも片付ける。テストは `tests/harness.test.js`、わざと壊す確認に 2 通り |
 
 ## エージェントが使う道具
 

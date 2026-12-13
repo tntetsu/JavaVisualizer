@@ -32,6 +32,7 @@ import { build } from './build.mjs';
 import { hashOf, writeStamp } from './harness-stamp.mjs';
 import { captureScenes, compareRecords, normalize } from './lib/dom-capture.mjs';
 import { serveFree } from './lib/serve-free.mjs';
+import { removeStaleWorktrees } from './lib/stale-dirs.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -46,12 +47,24 @@ export { normalize };
 
 // ── 比べる相手のビルド（一時的な作業ツリー） ─────────────────────────────────────
 
-const baseDir = mkdtempSync(join(tmpdir(), 'javavisualizer-dom-base-'));
+// 前の回が SIGKILL で止められて残した作業ツリーを片付ける（名前に作ったプロセスの番号を入れる。HAR-022・Cpp-HAR-042）
+const DOM_PREFIX = 'javavisualizer-dom-base-';
+for (const dir of removeStaleWorktrees(ROOT, DOM_PREFIX)) console.log(`前の回が残した作業ツリーを片付けた：${dir}`);
+const baseDir = mkdtempSync(join(tmpdir(), `${DOM_PREFIX}${process.pid}-`));
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 console.log(`比べる相手：${BASE}（${git('rev-parse', '--short', BASE)}）をビルドしています…`);
 git('worktree', 'add', '--detach', baseDir, BASE);
 const cleanup = () => { try { git('worktree', 'remove', '--force', baseDir); } catch { rmSync(baseDir, { recursive: true, force: true }); } };
 process.on('exit', cleanup);
+// 配信のサーバー（esbuild）。止められたときも止めてから抜ける（下の serve。Cpp-HAR-017）
+const servers = [];
+// 止められたときも片付ける（SIGINT・SIGTERM・SIGHUP。exit で作業ツリーを消す。SIGKILL は次の起動のときに片付ける。HAR-022）
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, async () => {
+    for (const ctx of servers) { try { await ctx.dispose(); } catch { /* もう止まった */ } }
+    process.exit(130);
+  });
+}
 // 兄弟のリポジトリの古いタグを、読むだけで取り出す（git archive。兄弟のリポジトリには何も書かない）
 const extract = (repo, tag, dir) => {
   mkdirSync(dir);
@@ -99,7 +112,6 @@ console.log('今の作業中のソースをビルドしています…');
 const codes = await build();
 // 配信のサーバー（esbuild）は、抜ける前に必ず止める。止めずに process.exit すると esbuild のプロセスが残り、ポートと
 // 標準出力のパイプを握ったままになる（npm run test:dom | tail が終わらない・次の実行がポートを使えない。Cpp-HAR-017）
-const servers = [];
 // ポートがふさがっていたら次のポートを使う（ほかのリポジトリのセッションと同時に動かせるように。台帳 XR-010、Cpp-HAR-023）
 const serve = async (dir, port) => {
   const srv = await serveFree({ servedir: join(dir, 'web'), host: '127.0.0.1', port });

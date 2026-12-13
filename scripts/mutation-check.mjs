@@ -221,6 +221,9 @@ const MUTATIONS = [
     // 一時的な作業ツリーの片付け（Cpp-HAR-037・HAR-019、台帳 XR-035）
     ['前の回が残した作業ツリーを片付けない', 'scripts/mutation-check.mjs', 'return m && !(m[1] && ' + 'alive(Number(m[1])));', 'return false;'],
     ['テストを止めるとき、node --test の親だけを止める', 'scripts/mutation-check.mjs', "try { process.kill(-p.pid, " + "'SIGKILL'); }", "try { process.kill(p.pid, 'SIGKILL'); }"],
+    // 画面の比べの一時的な作業ツリーの片付け（Cpp-HAR-042 を受けて HAR-019 を写す。HAR-022）
+    ['画面の比べ：前の回の作業ツリーを、作った回が動いていても片付ける', 'scripts/lib/stale-dirs.mjs', 'return !(m && ' + 'alive(Number(m[1])));', 'return true;'],
+    ['画面の比べ：起動のときに前の回の作業ツリーを片付けない', 'scripts/capture-dom.mjs', 'for (const dir of removeStaleWorktrees(' + 'ROOT, DOM_PREFIX))', 'for (const dir of [])'],
   ].map(([name, file, from, to]) => ({ name: `わざと壊す確認：${name}`, file, from, to, test: 'tests/harness.test.js' })),
   // 画面が JS のエンジンから読み込む名前を集める（Cpp-HAR-038 の追記・HAR-018、台帳 XR-036）
   { name: 'ビルド：JS のエンジンの代わりで、as の別名を名前と読む', file: 'scripts/build.mjs',

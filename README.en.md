@@ -1,6 +1,6 @@
 # JavaVisualizer
 
-<!-- 反映済み: ADR-026 -->
+<!-- 反映済み: ADR-027 -->
 
 > 🚀 **[Live Demo](https://tntetsu.github.io/JavaVisualizer/)** — hosted on GitHub Pages
 
@@ -44,7 +44,7 @@ Stepping (four granularities — Expr, Human, Stmt, Func — forward and backwar
 
 ## Supported Java
 
-`int`, `long`, `double`, `char`, `boolean`, `String`, arrays (one- and two-dimensional); `if`, `while`, `do`/`while`, `for`, enhanced `for`, `switch` (including `switch` expressions, type patterns such as `case Integer i when i > 10 ->`, and `case null`); methods (`static`, instance, recursion, overloading, variable-arity parameters `int... xs`); classes (fields, constructors, inheritance, `super`, abstract classes, interfaces, `enum`, `record`, implementing `Iterable`/`Iterator` to loop with the enhanced `for`); exceptions (`try`/`catch`/`finally`, try-with-resources, `throw`, your own exceptions); `System.out.println`, `printf`, the main `String` methods, `Math`, `Integer.parseInt`, `Arrays` (`Arrays.asList` is a view of the array, as in real Java; also `Arrays.deepToString`), `Scanner`, `Random` (with a seed, the same sequence as real Java; also `Collections.shuffle`); `ArrayList`, `HashMap`, `HashSet` (and `TreeMap`, `LinkedHashMap`, etc., with the same `HashMap` iteration order as real Java), `Iterator`, queues and stacks (`ArrayDeque`, `LinkedList`, `Stack`, `PriorityQueue`, in the same order as the real `println`), `StringBuilder`, wrapper types and generic types; your own generic classes, methods and interfaces, and extending or implementing them (`class Box<T>`, `interface Transformer<A, B>`, `class IntBox implements Box<Integer>`; wildcards `List<? extends Number>`, `List<?>`, `List<? super Integer>` and `Number`, `static <T extends Comparable<T>> T max(T a, T b)`; the call stack shows the type arguments chosen for each call, such as `<Integer>max`); lambda expressions and method references (`forEach`, `sort`, `merge`, `Comparator`, `java.util.function`); streams (`filter`, `map`, `flatMap`, `collect`, `Collectors`, `IntStream`; elements flow one at a time as in real Java) and `Optional`; threads (`Thread`, `extends Thread`, `join`, `Thread.sleep`, `synchronized`, `AtomicInteger`, `ExecutorService` and `Future`, `wait`/`notify`, `CountDownLatch`, `ReentrantLock`, `ConcurrentHashMap`; threads switch only where one stops, so they always run in the same order, and unsynchronized reads and writes get a data race candidate mark; [ADR-023](docs/adr/ADR-023-threads.md)).
+`int`, `long`, `double`, `char`, `boolean`, `String`, arrays (one- and two-dimensional); `if`, `while`, `do`/`while`, `for`, enhanced `for`, `switch` (including `switch` expressions, type patterns such as `case Integer i when i > 10 ->`, and `case null`), labeled `break` and `continue` (`break outer;`); methods (`static`, instance, recursion, overloading, variable-arity parameters `int... xs`); classes (fields, constructors, inheritance, `super`, abstract classes, interfaces, `enum`, `record`, implementing `Iterable`/`Iterator` to loop with the enhanced `for`); exceptions (`try`/`catch`/`finally`, try-with-resources, `throw`, your own exceptions); `System.out.println`, `printf`, the main `String` methods, `Math`, `Integer.parseInt`, `Arrays` (`Arrays.asList` is a view of the array, as in real Java; also `Arrays.deepToString`), `Scanner`, `Random` (with a seed, the same sequence as real Java; also `Collections.shuffle`); `ArrayList`, `HashMap`, `HashSet` (and `TreeMap`, `LinkedHashMap`, etc., with the same `HashMap` iteration order as real Java), `Iterator`, queues and stacks (`ArrayDeque`, `LinkedList`, `Stack`, `PriorityQueue`, in the same order as the real `println`), `StringBuilder`, wrapper types and generic types; your own generic classes, methods and interfaces, and extending or implementing them (`class Box<T>`, `interface Transformer<A, B>`, `class IntBox implements Box<Integer>`; wildcards `List<? extends Number>`, `List<?>`, `List<? super Integer>` and `Number`, `static <T extends Comparable<T>> T max(T a, T b)`; the call stack shows the type arguments chosen for each call, such as `<Integer>max`); lambda expressions and method references (`forEach`, `sort`, `merge`, `Comparator`, `java.util.function`); streams (`filter`, `map`, `flatMap`, `collect`, `Collectors`, `IntStream`; elements flow one at a time as in real Java) and `Optional`; threads (`Thread`, `extends Thread`, `join`, `Thread.sleep`, `synchronized`, `AtomicInteger`, `ExecutorService` and `Future`, `wait`/`notify`, `CountDownLatch`, `ReentrantLock`, `ConcurrentHashMap`; threads switch only where one stops, so they always run in the same order, and unsynchronized reads and writes get a data race candidate mark; [ADR-023](docs/adr/ADR-023-threads.md)).
 
 Not yet supported: `float`, record patterns (`case Point(int x, int y)`), `sealed`, generic `record`s, some stream operations (such as `parallelStream`), non-`static` inner classes, `Semaphore`, `CompletableFuture`, file I/O.
 
@@ -53,7 +53,7 @@ Not yet supported: `float`, record patterns (`case Point(int x, int y)`), `seale
 The same engine as the screen is also distributed as a standalone Java interpreter (0.x; the trace format may change). It runs Java in the browser alone and returns the execution process (the trace) at the granularity of each expression evaluation, so you can build it into your own visualizations, automatic grading, or learning-log analysis.
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.3.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.4.js';
 
 const result = run(`public class Main {
     public static void main(String[] args) {
@@ -67,7 +67,7 @@ result.trace;    // array of events (start and end of each evaluation, each with
 const dbg = createDebugger(result);   // human-sized stepping, the same as the screen
 ```
 
-There is also a Node CLI (`node java-interpreter-cli-0.1.3.mjs Main.java --trace out.json`). See [docs/library.en.md](docs/library.en.md) for the API, the trace format, the JSON form of values, Known Limitations, and versioning; [lib/example.html](lib/example.html) is a minimal example.
+There is also a Node CLI (`node java-interpreter-cli-0.1.4.mjs Main.java --trace out.json`). See [docs/library.en.md](docs/library.en.md) for the API, the trace format, the JSON form of values, Known Limitations, and versioning; [lib/example.html](lib/example.html) is a minimal example.
 
 ## Running locally
 

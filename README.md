@@ -1,6 +1,6 @@
 # JavaVisualizer
 
-<!-- 反映済み: ADR-026 -->
+<!-- 反映済み: ADR-027 -->
 
 > 🚀 **[Live Demo](https://tntetsu.github.io/JavaVisualizer/)** — GitHub Pages でホスト中
 
@@ -44,7 +44,7 @@ Java のプログラムは、JavaVisualizer に組み込んだ Java のインタ
 
 ## 使える Java の範囲
 
-`int`・`long`・`double`・`char`・`boolean`・`String`・配列（1 次元・2 次元）、`if`・`while`・`do`／`while`・`for`・拡張 `for`・`switch`（`switch` 式も。`case Integer i when i > 10 ->` の型パターンと `case null` も）、メソッド（`static`・インスタンス・再帰・オーバーロード・可変長引数 `int... xs`）、クラス（フィールド・コンストラクタ・継承・`super`・抽象クラス・インターフェース・`enum`・`record`・`Iterable`／`Iterator` を実装して拡張 `for` で回す）、例外（`try`／`catch`／`finally`・try-with-resources（`try (資源)`）・`throw`・自作の例外）、`System.out.println`・`printf`・`String` の主なメソッド・`Math`・`Integer.parseInt`・`Arrays`（`Arrays.asList` は本物と同じく配列のビュー。`Arrays.deepToString` も）・`Scanner`・`Random`（種を決めれば本物と同じ乱数の列。`Collections.shuffle` も）、`ArrayList`・`HashMap`・`HashSet`（`TreeMap`・`LinkedHashMap` などを含む。`HashMap` の順序も本物と同じ）・`Iterator`・キューとスタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。並びは本物の `println` と同じ）・`StringBuilder`・ラッパー型とジェネリクスの型、自作の総称クラス・総称メソッド・総称のインターフェースと、その継承・実装（`class Box<T>`・`interface Transformer<A, B>`・`class IntBox implements Box<Integer>`。ワイルドカード `List<? extends Number>`・`List<?>`・`List<? super Integer>` と `Number` も・`static <T extends Comparable<T>> T max(T a, T b)`。コールスタックに `<Integer>max` のように決まった型引数が出る）、ラムダ式・メソッド参照（`forEach`・`sort`・`merge`・`Comparator`・`java.util.function`）、ストリーム（`filter`・`map`・`flatMap`・`collect`・`Collectors`・`IntStream`。本物と同じく要素ごとに進む）と `Optional`、スレッド（`Thread`・`extends Thread`・`join`・`Thread.sleep`・`synchronized`・`AtomicInteger`、`ExecutorService` と `Future`・`wait`／`notify`・`CountDownLatch`・`ReentrantLock`・`ConcurrentHashMap`。止まる所だけで切り替わるので、いつも同じ順に動く。同期なしの読み書きには競合の候補の印。[ADR-023](docs/adr/ADR-023-threads.md)）。
+`int`・`long`・`double`・`char`・`boolean`・`String`・配列（1 次元・2 次元）、`if`・`while`・`do`／`while`・`for`・拡張 `for`・`switch`（`switch` 式も。`case Integer i when i > 10 ->` の型パターンと `case null` も）、ラベルつきの `break`・`continue`（`break outer;`）、メソッド（`static`・インスタンス・再帰・オーバーロード・可変長引数 `int... xs`）、クラス（フィールド・コンストラクタ・継承・`super`・抽象クラス・インターフェース・`enum`・`record`・`Iterable`／`Iterator` を実装して拡張 `for` で回す）、例外（`try`／`catch`／`finally`・try-with-resources（`try (資源)`）・`throw`・自作の例外）、`System.out.println`・`printf`・`String` の主なメソッド・`Math`・`Integer.parseInt`・`Arrays`（`Arrays.asList` は本物と同じく配列のビュー。`Arrays.deepToString` も）・`Scanner`・`Random`（種を決めれば本物と同じ乱数の列。`Collections.shuffle` も）、`ArrayList`・`HashMap`・`HashSet`（`TreeMap`・`LinkedHashMap` などを含む。`HashMap` の順序も本物と同じ）・`Iterator`・キューとスタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。並びは本物の `println` と同じ）・`StringBuilder`・ラッパー型とジェネリクスの型、自作の総称クラス・総称メソッド・総称のインターフェースと、その継承・実装（`class Box<T>`・`interface Transformer<A, B>`・`class IntBox implements Box<Integer>`。ワイルドカード `List<? extends Number>`・`List<?>`・`List<? super Integer>` と `Number` も・`static <T extends Comparable<T>> T max(T a, T b)`。コールスタックに `<Integer>max` のように決まった型引数が出る）、ラムダ式・メソッド参照（`forEach`・`sort`・`merge`・`Comparator`・`java.util.function`）、ストリーム（`filter`・`map`・`flatMap`・`collect`・`Collectors`・`IntStream`。本物と同じく要素ごとに進む）と `Optional`、スレッド（`Thread`・`extends Thread`・`join`・`Thread.sleep`・`synchronized`・`AtomicInteger`、`ExecutorService` と `Future`・`wait`／`notify`・`CountDownLatch`・`ReentrantLock`・`ConcurrentHashMap`。止まる所だけで切り替わるので、いつも同じ順に動く。同期なしの読み書きには競合の候補の印。[ADR-023](docs/adr/ADR-023-threads.md)）。
 
 まだ使えないもの：`float`、レコードのパターン（`case Point(int x, int y)`）・`sealed`・ジェネリクスの `record`、ストリームの一部（`parallelStream` など）、`static` でない内部クラス、`Semaphore`・`CompletableFuture`、ファイルの読み書き。
 
@@ -53,7 +53,7 @@ Java のプログラムは、JavaVisualizer に組み込んだ Java のインタ
 画面と同じエンジンを、Java のインタープリター単体としても配っている（0.x。トレースの形式は変わりうる）。ブラウザだけで Java を実行し、実行の過程（トレース）を式の評価の単位で受け取れるので、自分の可視化・自動採点・学習ログの分析に組み込める。
 
 ```js
-import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.3.js';
+import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.4.js';
 
 const result = run(`public class Main {
     public static void main(String[] args) {
@@ -67,7 +67,7 @@ result.trace;    // イベントの配列（式・文の評価の始めと終わ
 const dbg = createDebugger(result);   // 画面と同じ「人」の単位のステップ実行
 ```
 
-Node の CLI（`node java-interpreter-cli-0.1.3.mjs Main.java --trace out.json`）もある。API・トレースの形式・値の JSON の形・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
+Node の CLI（`node java-interpreter-cli-0.1.4.mjs Main.java --trace out.json`）もある。API・トレースの形式・値の JSON の形・扱えないもの（Known Limitations）・版の付け方は [docs/library.md](docs/library.md)、最小の利用例は [lib/example.html](lib/example.html)。
 
 ## 動かし方
 

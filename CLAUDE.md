@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-026 -->
+<!-- 反映済み: ADR-027 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -173,4 +173,5 @@ Java で分かったこと：
 - 記録は書き込みを数え、書き込みのない外側のフレームは写さない（共通コアの `TrackingRecorder`・`TrackedMap`・`noteHeapWrite`。ADR-014・ADR-016）。評価器に、物の中身を書き換える所を足したら `noteHeapWrite()` を呼ぶ。組み込みのメソッドを足したら、読むだけかを考えて `READ_ONLY`・`PURE_CLASSES`（`interpreter.js`）を直す。知らせ忘れは `tests/write-tracking.test.js`（追跡あり・なしのトレースを全プログラムで比べる）が見つける。書き換える形は `tests/cases/write_tracking_outer.java` に足す
 - 自作の総称クラス・総称メソッド（ADR-015）：実行は本物と同じく型消去で、型引数は見せ方にだけ使う。静的な検査が型パラメータの表（`check.js` の `tvars`）で `T` を型として扱い、呼び出しごとに型引数を決めて印（`typeArgMap`・`new` の `objType`）を付け、評価器がフレームの名前（`<Integer>max`・`Box<String>`）と変数の型（`Integer a`）に使う。型の置き換えは `src/engine/generics.js`。JDI のフレームの名前はメソッドの名前だけなので、`tests/tools/state-changes.js` は名前から型引数を外して比べる。総称のインターフェース・総称クラスの継承（ADR-025）は、`generics.js` の `superTypeArgs`・`superView`（`IntBox` を `Box<Integer>` として見る）で親のメソッドの型を置き換える。ラムダ式の値は自分のインターフェースを持たないので、`default` メソッドは静的な検査の印 `recvType` で探す。ワイルドカード（ADR-026）は、静的な検査の `expr` が式の型を求めるたびにキャプチャ（`CAP#n`。上限・下限を `captures` に持つ）にし、評価器への印（`markType`）ではキャプチャを戻す（評価器・画面は `CAP#n` を知らない）。誤りの文面の `CAP#n` は、`err` が文面ごとに 1 から振り直す
 - エラーを作る場所で、日本語の説明と `javac` の英語の文面を対にする（`compileError(日本語, loc, javac)`）。対になっていることは `tests/messages-en.test.js` が調べる
+- ラベル（`outer:`。ADR-027）は新しいノード型にせず、パーサーがラベルの付いた文に列挙されない `labels`（`[{ name, loc }]`）を持たせる。ループ・`switch` は `loopControl` で自分のラベルの合図だけを受け止め、ループでない文は `evaluate` の `exit` の後で受け止める。到達の解析（`hasBreak`）はラベルつきの `break` を入れ子の深さによらず数える
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

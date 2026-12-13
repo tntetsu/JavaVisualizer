@@ -1663,10 +1663,9 @@ function* forOfIterable(node, coll, env, rt, d, callDepth) {
       declare(ienv, node.left.name, vt, t ? assignConvert(v, t) : v);
       return ienv.bindings.get(node.left.name);
     });
-    const r = yield evaluate(node.body, ienv, rt, d, callDepth);
-    if (r instanceof BreakSignal) break;
-    if (r instanceof ContinueSignal) continue;
-    if (isSignal(r)) return r;
+    const c = loopControl(yield evaluate(node.body, ienv, rt, d, callDepth), node);
+    if (c === 'break') break;
+    if (c && c !== 'next') return c;
   }
   return undefined;
 }
@@ -1678,6 +1677,20 @@ function* forOfIterable(node, coll, env, rt, d, callDepth) {
  * @param {JScope} env
  * @param {object} rt createRuntime() の戻り値
  */
+/** 文にそのラベルが付いているか（ラベル: 文。ADR-027） */
+const hasLabel = (node, name) => !!node.labels?.some(l => l.name === name);
+
+/**
+ * ループの本体の結果の扱い（ADR-027）：'break'（このループを抜ける）・'next'（次の回へ）・外へ渡す合図・null（ふつうに終わった）。
+ * ラベルなしの break・continue はいちばん内側のループのもの、ラベルつきはそのラベルの付いたループのもの
+ */
+function loopControl(r, node) {
+  if (!isSignal(r)) return null;
+  if (r instanceof BreakSignal) return !r.label || hasLabel(node, r.label) ? 'break' : r;
+  if (r instanceof ContinueSignal) return !r.label || hasLabel(node, r.label) ? 'next' : r;
+  return r;
+}
+
 export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   if (!node) return undefined;
   // 型の名前（System・Math・クラス名）と、そこから組み込みのオブジェクトを取り出すだけの参照（System.out）は、
@@ -1687,6 +1700,8 @@ export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   const tok = rt.recorder.enter(node, env, depth, callDepth);
   const v = yield* _eval(node, env, rt, depth, callDepth);
   rt.recorder.exit(tok, v);
+  // ラベル: 文 の中からの break ラベル; は、その文の後へ抜ける（ループでない文も。ADR-027）
+  if (node.labels && v instanceof BreakSignal && v.label && hasLabel(node, v.label)) return undefined;
   // 静的な検査が「ここで Integer などから取り出す」と印を付けた式が null なら、本物と同じく intValue() の呼び出しの
   // NullPointerException（int c = map.get(w); の形。ADR-009）
   if (v === null && node.unboxFrom) throw unboxNpe(node.unboxFrom, node, env, rt);
@@ -1786,19 +1801,17 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'WhileStatement':
       while (yield ev(node.test)) {
-        const r = yield ev(node.body);
-        if (r instanceof BreakSignal) break;
-        if (r instanceof ContinueSignal) continue;
-        if (isSignal(r)) return r;
+        const c = loopControl(yield ev(node.body), node);
+        if (c === 'break') break;
+        if (c && c !== 'next') return c;
       }
       return undefined;
 
     case 'DoWhileStatement':
       do {
-        const r = yield ev(node.body);
-        if (r instanceof BreakSignal) break;
-        if (r instanceof ContinueSignal) continue;
-        if (isSignal(r)) return r;
+        const c = loopControl(yield ev(node.body), node);
+        if (c === 'break') break;
+        if (c && c !== 'next') return c;
       } while (yield ev(node.test));
       return undefined;
 
@@ -1807,9 +1820,9 @@ function* _eval(node, env, rt, depth, callDepth) {
       if (node.init) yield ev(node.init, fenv);
       for (;;) {
         if (node.test && !(yield ev(node.test, fenv))) break;
-        const r = yield ev(node.body, fenv);
-        if (r instanceof BreakSignal) break;
-        if (isSignal(r) && !(r instanceof ContinueSignal)) return r;
+        const c = loopControl(yield ev(node.body, fenv), node);
+        if (c === 'break') break;
+        if (c && c !== 'next') return c;
         if (node.update) yield ev(node.update, fenv);
       }
       return undefined;
@@ -1849,17 +1862,17 @@ function* _eval(node, env, rt, depth, callDepth) {
           declare(ienv, node.left.name, t, assignConvert(items[i], t));
           return ienv.bindings.get(node.left.name);
         });
-        const r = yield ev(node.body, ienv);
-        if (r instanceof BreakSignal) break;
-        if (r instanceof ContinueSignal) continue;
-        if (isSignal(r)) return r;
+        const c = loopControl(yield ev(node.body, ienv), node);
+        if (c === 'break') break;
+        if (c && c !== 'next') return c;
       }
       return undefined;
     }
 
     case 'SwitchStatement': {
       const r = yield runSwitch(node, env, rt, d, callDepth);
-      return r instanceof BreakSignal || r instanceof YieldSignal ? undefined : r;
+      // ラベルなしの break は switch を抜ける。ほかのラベルへの break は外へ渡す（ADR-027）
+      return (r instanceof BreakSignal && (!r.label || hasLabel(node, r.label))) || r instanceof YieldSignal ? undefined : r;
     }
     case 'SwitchExpression': {
       // switch 式：当てはまった case の値（-> の右の式、または yield の値。ADR-008）
@@ -1869,8 +1882,9 @@ function* _eval(node, env, rt, depth, callDepth) {
     }
     case 'YieldStatement': return new YieldSignal(yield ev(node.argument));
 
-    case 'BreakStatement': return new BreakSignal();
-    case 'ContinueStatement': return new ContinueSignal();
+    // ラベルつきのときだけ label を持たせる（ラベルなしの合図は今までと同じ物。ADR-027）
+    case 'BreakStatement': return node.label ? Object.assign(new BreakSignal(), { label: node.label }) : new BreakSignal();
+    case 'ContinueStatement': return node.label ? Object.assign(new ContinueSignal(), { label: node.label }) : new ContinueSignal();
     case 'ReturnStatement': return new ReturnSignal(node.argument ? yield ev(node.argument) : undefined);
 
     case 'ThrowStatement': {

@@ -580,8 +580,9 @@ export function parse(src) {
       }
       case 'SwitchStatement': return switchNode(n, 'SwitchStatement');
       case 'BreakStatement': case 'ContinueStatement': {
-        if (child(n, 'Identifier', 'Label')) unsupported('ラベル付きの break・continue', n);
-        return mk(n.name, n, { label: null });
+        // break ラベル;・continue ラベル;（ADR-027）
+        const lab = child(n, 'Identifier', 'Label');
+        return mk(n.name, n, { label: lab ? text(lab) : null });
       }
       case 'ReturnStatement': {
         const e = kids(n).find(c => c.name !== 'return' && c.name !== ';');
@@ -622,7 +623,15 @@ export function parse(src) {
         const p = child(n, 'ParenthesizedExpression');
         return mk('SynchronizedStatement', n, { object: expr(kids(p).find(c => c.name !== '(' && c.name !== ')')), body: block(child(n, 'Block')) });
       }
-      case 'LabeledStatement': return unsupported('ラベル付きの文', n);
+      case 'LabeledStatement': {
+        // ラベル: 文（ADR-027）。新しいノードは作らず、中の文に列挙されない labels（外側のラベルから順）を持たせる
+        // （トレースのノード型・画面は変わらない。評価器は labels を見て、そのラベルへの break・continue を受け止める）
+        const lab = child(n, 'Label', 'Identifier');
+        const body = stmt(kids(n).at(-1));
+        const labels = [{ name: text(lab), loc: pm.loc(lab.from) }, ...(body.labels ?? [])];
+        Object.defineProperty(body, 'labels', { value: labels, enumerable: false, configurable: true });
+        return body;
+      }
       case 'AssertStatement': return unsupported('assert 文', n);
       case 'YieldStatement': return mk('YieldStatement', n, { argument: expr(kids(n).find(c => c.name !== 'yield' && c.name !== ';')) });
       case 'ClassDeclaration': return unsupported('メソッドの中のクラス', n);

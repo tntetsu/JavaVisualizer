@@ -44,8 +44,6 @@ const WHAT_EN = {
   'クラスの中のクラス（内部クラス・入れ子のクラス）': 'nested and inner classes',
   'static 初期化ブロック': 'static initializers',
   '初期化ブロック': 'instance initializers',
-  'ラベル付きの break・continue': 'labeled break and continue',
-  'ラベル付きの文': 'labeled statements',
   'assert 文': 'assert statements',
   'yield': 'yield',
   'メソッドの中のクラス': 'local classes',

@@ -74,7 +74,7 @@ test('コンパイルエラー・構文エラーを作る呼び出しには、ja
 test('「まだ対応していません」の構文の名前は、すべて英語の表にある', () => {
   const src = readFileSync(join(ENGINE, 'parse.js'), 'utf8');
   const names = [...src.matchAll(/unsupported\('([^']+)'/g)].map(m => m[1]);
-  assert.ok(names.length > 20);
+  assert.ok(names.length > 15);   // 扱えるようにした構文は外れていく（2026-12-13 にラベルを外して 20。ADR-027）
   const untranslated = names.filter(n => /[぀-ヿ一-鿿]/.test(whatToEnglish(n)));
   assert.deepEqual(untranslated, []);
   // 型「…」・文「…」・式「…」の形

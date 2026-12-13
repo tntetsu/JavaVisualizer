@@ -1555,3 +1555,82 @@ test('ADR-023 追記（ライブラリ）例 5：プール・Future・CountDownL
   }
   assert.equal(javai.repr(at(16).lock, r), 'java.util.concurrent.locks.ReentrantLock@?[Unlocked]', 'lock() の前の写し');
 });
+
+// ── ADR-027 ラベルつきの break・continue ──
+
+const SEARCH = main([
+  '        int[][] g = { {1, 2}, {3, 4} };',
+  '        int found = -1;',
+  '        search:',
+  '        for (int r = 0; r < 2; r++) {',
+  '            for (int c = 0; c < 2; c++) {',
+  '                if (g[r][c] == 2) {',
+  '                    found = r * 10 + c;',
+  '                    break search;',
+  '                }',
+  '            }',
+  '        }',
+  '        System.out.println(found);',
+].join('\n'));
+
+test('ADR-027 例 1：break search; は外側のループまで一度に抜け、「人」のステップは代入の次にループの後の文で止まる', () => {
+  assert.deepEqual(output(SEARCH), ['1']);
+  const lines = stops(SEARCH).map(s => s.line);
+  assert.deepEqual(lines.slice(-2), [9, 14], '代入（9 行目）の次は、ループの後の println（14 行目）');
+  // 新しいノード型は足さない（ラベルはトレースに出ない。画面のビューはそのまま）
+  const types = new Set(new JavaDebugger(SEARCH).trace.map(e => e.nodeType));
+  assert.ok(!types.has('LabeledStatement'));
+});
+
+test('ADR-027 例 2：continue rows; は外側のループの次の回へ進み、外側の for の更新（i++）は実行する', () => {
+  const src = main([
+    '        int pairs = 0;',
+    '        rows:',
+    '        for (int i = 0; i < 4; i++) {',
+    '            for (int j = 0; j < 4; j++) {',
+    '                if (j > i) continue rows;',
+    '                pairs++;',
+    '            }',
+    '        }',
+    '        System.out.println(pairs);',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['10']);
+});
+
+test('ADR-027 例 3：ループでない文（ブロック・if）のラベルへの break は、その文の後へ抜ける。switch の中から外のループへ抜けられる', () => {
+  const src = main([
+    '        int x;',
+    '        block:',
+    '        {',
+    '            x = 1;',
+    '            if (x == 1) break block;',
+    '            x = 2;',
+    '        }',
+    '        String log = "";',
+    '        scan:',
+    '        for (char ch : "ab#c!d".toCharArray()) {',
+    '            switch (ch) {',
+    '                case \'#\': continue scan;',
+    '                case \'!\': break scan;',
+    '                default: log += ch;',
+    '            }',
+    '        }',
+    '        System.out.println(x + " " + log);',
+  ].join('\n'));
+  assert.deepEqual(output(src), ['1 abc']);
+});
+
+test('ADR-027 例 4：ラベルの誤りは javac と同じ文面のコンパイルエラー（ないラベル・ループでないラベルへの continue・同じ名前の入れ子・ラムダ式の中から外のラベル）', () => {
+  const cases = [
+    ['        for (int i = 0; i < 3; i++) {\n            if (i == 1) break outer;\n        }', 'undefined label: outer'],
+    ['        block:\n        {\n            continue block;\n        }', 'not a loop label: block'],
+    ['        a: b: for (int i = 0; i < 3; i++) {\n            continue a;\n        }', 'not a loop label: a'],
+    ['        outer:\n        for (int i = 0; i < 3; i++) {\n            outer:\n            while (i > 5) { }\n        }', 'label outer already in use'],
+    ['        outer:\n        for (int i = 0; i < 3; i++) {\n            Runnable r = () -> { while (true) { break outer; } };\n        }', 'undefined label: outer'],
+  ];
+  for (const [body, javac] of cases) {
+    const e = compileError(main(body));
+    assert.ok(e, body);
+    assert.equal(e.javac, javac, body);
+  }
+});

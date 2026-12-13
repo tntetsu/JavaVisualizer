@@ -553,44 +553,55 @@ const hasPattern = (c) => c.tests.some(t => t.type === 'TypePattern');
 
 const isTrueLiteral = (n) => n && n.type === 'Literal' && n.jtype === 'boolean' && n.value === true;
 
-/** 文の中に、その文自身を抜ける break があるか（入れ子のループ・switch の break は数えない） */
-function hasBreak(n, top = true) {
+const LOOP_TYPES = /^(WhileStatement|DoWhileStatement|ForStatement|ForOfStatement)$/;
+const BREAK_TARGETS = /^(WhileStatement|DoWhileStatement|ForStatement|ForOfStatement|SwitchStatement)$/;
+
+/**
+ * 文（ループ・switch の本体・case の並び）の中に、その文 s 自身を抜ける break があるか。
+ * ラベルなしの break は、入れ子のループ・switch の中のものを数えない。ラベルつきの break は、s のラベル（labels）へのものを、
+ * 入れ子の深さによらず数える（ADR-027）。unlabeled：ラベルなしの break を数えるか
+ */
+function hasBreak(n, labels = [], unlabeled = true) {
+  return hasJumpTo(n, 'BreakStatement', BREAK_TARGETS, labels, unlabeled);
+}
+
+/** 同じく、その文自身に対する continue があるか（ラベルなしは、入れ子のループの中のものを数えない） */
+function hasContinue(n, labels = []) {
+  return hasJumpTo(n, 'ContinueStatement', LOOP_TYPES, labels, true);
+}
+
+function hasJumpTo(n, type, targets, labels, unlabeled) {
   if (!n || typeof n !== 'object') return false;
-  if (Array.isArray(n)) return n.some(x => hasBreak(x, top));
-  if (n.type === 'BreakStatement') return true;
-  if (!top && /^(WhileStatement|DoWhileStatement|ForStatement|ForOfStatement|SwitchStatement)$/.test(n.type)) return false;
+  if (Array.isArray(n)) return n.some(x => hasJumpTo(x, type, targets, labels, unlabeled));
+  if (n.type === type) return n.label ? labels.some(l => l.name === n.label) : unlabeled;
+  const inner = unlabeled && !targets.test(n.type);
   for (const k of Object.keys(n)) {
     if (k === 'loc' || k === 'end' || k === 'range') continue;
-    if (hasBreak(n[k], false)) return true;
+    if (hasJumpTo(n[k], type, targets, labels, inner)) return true;
   }
   return false;
 }
 
-/** 文の中に、その文自身に対する continue があるか（入れ子のループの continue は数えない） */
-function hasJump(n, type, top = true) {
-  if (!n || typeof n !== 'object') return false;
-  if (Array.isArray(n)) return n.some(x => hasJump(x, type, top));
-  if (n.type === type) return true;
-  if (!top && /^(WhileStatement|DoWhileStatement|ForStatement|ForOfStatement)$/.test(n.type)) return false;
-  for (const k of Object.keys(n)) {
-    if (k === 'loc' || k === 'end' || k === 'range') continue;
-    if (hasJump(n[k], type, false)) return true;
-  }
-  return false;
-}
+/** ラベル: 文 の中に、そのラベルへの break があるか（ラベルの付いた文の後へ抜けられる。ADR-027） */
+const breaksToLabel = (s) => !!s?.labels && hasBreak(s, s.labels, false);
 
 function canComplete(s) {
+  return canCompleteInner(s) || breaksToLabel(s);
+}
+
+function canCompleteInner(s) {
   if (!s) return true;
+  const L = s.labels ?? [];
   switch (s.type) {
     case 'ReturnStatement': case 'ThrowStatement': case 'BreakStatement': case 'ContinueStatement': case 'YieldStatement': return false;
     case 'BlockStatement': return s.body.every(canComplete);
     case 'IfStatement': return !s.alternate || canComplete(s.consequent) || canComplete(s.alternate);
-    case 'WhileStatement': return !isTrueLiteral(s.test) || hasBreak(s.body);
-    case 'DoWhileStatement': return ((canComplete(s.body) || hasJump(s.body, 'ContinueStatement')) && !isTrueLiteral(s.test)) || hasBreak(s.body);
-    case 'ForStatement': return (s.test !== null && !isTrueLiteral(s.test)) || hasBreak(s.body);
+    case 'WhileStatement': return !isTrueLiteral(s.test) || hasBreak(s.body, L);
+    case 'DoWhileStatement': return ((canComplete(s.body) || hasContinue(s.body, L)) && !isTrueLiteral(s.test)) || hasBreak(s.body, L);
+    case 'ForStatement': return (s.test !== null && !isTrueLiteral(s.test)) || hasBreak(s.body, L);
     case 'SwitchStatement': {
       if (!s.cases.some(c => c.default) && !s.exhaustive) return true;
-      if (s.cases.some(c => hasBreak(c.consequent))) return true;
+      if (s.cases.some(c => hasBreak(c.consequent, L))) return true;
       if (s.arrow) return s.cases.some(c => c.consequent.every(canComplete));
       const last = s.cases[s.cases.length - 1];
       return last.consequent.every(canComplete);
@@ -601,6 +612,41 @@ function canComplete(s) {
       return canComplete(s.block) || s.handlers.some(h => canComplete(h.body));
   }
   return true;
+}
+
+// ── ラベル（JLS 14.7・14.15・14.16。ADR-027） ─────────────────────────────
+
+/** ラベルの誤り（javac と同じ）：囲む文にないラベル・ループでないラベルへの continue・外側と同じ名前のラベル */
+function checkLabels(body) {
+  const walk = (n, active) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(x => walk(x, active)); return; }
+    // ラムダ式の本体からは、外側のラベルは見えない（javac も undefined label）
+    if (n.type === 'LambdaExpression') { walk(n.body, []); return; }
+    let act = active;
+    const labels = n.labels ?? [];
+    labels.forEach((l, i) => {
+      if (act.some(a => a.name === l.name)) {
+        throw err(`ラベル ${l.name} は、外側の文でもう使っています（入れ子の文には別の名前のラベルを付けます）`, l.loc, `label ${l.name} already in use`);
+      }
+      // ループのラベルは、ループに直接付けたもの（a: b: for の a は、ラベル付きの文 b: … に付いているので、ループのラベルではない。javac と同じ）
+      act = [...act, { name: l.name, loop: i === labels.length - 1 && LOOP_TYPES.test(n.type) }];
+    });
+    if ((n.type === 'BreakStatement' || n.type === 'ContinueStatement') && n.label) {
+      const t = act.findLast(a => a.name === n.label);
+      if (!t) {
+        throw err(`ラベル ${n.label} が見つかりません（break・continue のラベルは、その文を囲む文に付けたものだけを使えます）`, n.loc, `undefined label: ${n.label}`);
+      }
+      if (n.type === 'ContinueStatement' && !t.loop) {
+        throw err(`ラベル ${n.label} はループに付いていないので、continue では使えません（continue のラベルは for・while・do に付けます）`, n.loc, `not a loop label: ${n.label}`);
+      }
+    }
+    for (const k of Object.keys(n)) {
+      if (k === 'loc' || k === 'end' || k === 'range') continue;
+      walk(n[k], act);
+    }
+  };
+  walk(body, []);
 }
 
 // ── 確実な代入（JLS 16 章の簡略版）と到達できない文（JLS 14.22） ─────────────────
@@ -703,6 +749,13 @@ function checkFlow(body, params) {
   }
 
   function stmt(s, da) {
+    const d = stmtInner(s, da);
+    // ラベル: 文 の中の break ラベル; の後は、その文の後へ来る（そこで入りうる変数は入っているものとして扱う＝ゆるめ。ADR-027）
+    if (!breaksToLabel(s) || da === ALL) return d;
+    return d === ALL ? union(da, assignedNames(s)) : d;
+  }
+
+  function stmtInner(s, da) {
     if (!s) return da;
     switch (s.type) {
       case 'BlockStatement': return block(s.body, da);
@@ -725,13 +778,13 @@ function checkFlow(body, params) {
       case 'WhileStatement': {
         const c = cond(s.test, da);
         stmt(s.body, c.t);
-        if (isTrueLiteral(s.test)) return hasBreak(s.body) ? union(da, assignedNames(s.body)) : ALL;
+        if (isTrueLiteral(s.test)) return hasBreak(s.body, s.labels) ? union(da, assignedNames(s.body)) : ALL;
         return c.f;
       }
       case 'DoWhileStatement': {
         const b = stmt(s.body, da);
         const c = cond(s.test, b === ALL ? union(da, assignedNames(s.body)) : b);
-        if (hasBreak(s.body)) return union(inter(c.f, da), assignedNames(s.body));
+        if (hasBreak(s.body, s.labels)) return union(inter(c.f, da), assignedNames(s.body));
         return c.f;
       }
       case 'ForStatement': {
@@ -739,7 +792,7 @@ function checkFlow(body, params) {
         const c = s.test ? cond(s.test, d) : { t: d, f: ALL };
         const b = stmt(s.body, c.t);
         expr(s.update, b === ALL ? c.t : b);
-        if (hasBreak(s.body)) return union(inter(c.f, d), assignedNames(s.body));
+        if (hasBreak(s.body, s.labels)) return union(inter(c.f, d), assignedNames(s.body));
         return c.f;
       }
       case 'ForOfStatement': { const d = expr(s.right, da); stmt(s.body, plus(d, s.left.name)); return d; }
@@ -1130,6 +1183,7 @@ export function check(ast, classes) {
       captured = [];
       stmt(m.body, locals, ctx);
       checkCaptured();
+      checkLabels(m.body);
       checkFlow(m.body, m.params);
       if (m.returnType && m.returnType !== 'void' && canComplete(m.body)) {
         throw err(`メソッド ${m.name} の最後まで進むと、値を返さずに終わってしまいます（return で ${m.returnType} の値を返します）`,

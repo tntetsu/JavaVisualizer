@@ -130,6 +130,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-13**：`main` が捕まえられなかった例外で終わっても、本物と同じく、ほかのスレッドが終わるまで動かしてから `main` の例外で終えるようにした（画面とライブラリ 0.1.5。0.1.3 で本物と違うまま残し、田中さんに尋ねていたもの。[ADR-023](adr/ADR-023-threads.md) の追記（ライブラリ）の例 6）
 
+**2026-12-28**：あふれたら例外にする計算 `Math.addExact`・`subtractExact`・`multiplyExact`・`incrementExact`・`decrementExact`・`negateExact`・`toIntExact`・`absExact`（`int`・`long` の版）を足した（台帳 XR-065）。`ArithmeticException` の日本語の説明は「整数を 0 で割りました」に決まっていたので、メッセージに合わせて、0 での割り算とあふれを書き分け、プログラムが自分で作った例外には付けないようにした。`Math::max`・`Math::addExact` などのメソッド参照が「型 Math が見つかりません」で止まっていたのも直した
+
 ## 5. MVP の対象範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`public class Main { public static void main(String[] args) { … } }` と、同じファイルの中のほかのクラス。`import java.util.*;`（`Scanner` など）は読み飛ばす（使えるクラスは用意したものだけ）

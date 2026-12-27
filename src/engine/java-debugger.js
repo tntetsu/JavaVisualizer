@@ -37,7 +37,6 @@ export const JAVA_NODE_CATEGORIES = Object.freeze({
 
 /** よく出る実行時の例外の、初学者向けの説明（Phase 3 で messages-en.js と合わせて整える） */
 const EXCEPTION_HINTS = {
-  ArithmeticException: '整数を 0 で割りました',
   ArrayIndexOutOfBoundsException: '配列の範囲の外の添字を使いました',
   StringIndexOutOfBoundsException: '文字列の範囲の外の位置を使いました',
   NullPointerException: 'null（何も指していない参照）のフィールドやメソッドを使いました',
@@ -51,9 +50,18 @@ const EXCEPTION_HINTS = {
   NoSuchElementException: '入力欄に、読む値（行）がもうありません',
 };
 
+/** ArithmeticException の説明は、メッセージで決まる（0 での割り算と、Math.addExact などのあふれ。プログラムが自分で作ったものには付けない） */
+const ARITHMETIC_HINTS = {
+  '/ by zero': '整数を 0 で割りました',
+  'integer overflow': '結果が int の範囲（-2147483648〜2147483647）に収まりません',
+  'long overflow': '結果が long の範囲（-9223372036854775808〜9223372036854775807）に収まりません',
+  'Overflow to represent absolute value of Integer.MIN_VALUE': 'int の最小の値の絶対値は、int の範囲（-2147483648〜2147483647）に収まりません',
+  'Overflow to represent absolute value of Long.MIN_VALUE': 'long の最小の値の絶対値は、long の範囲（-9223372036854775808〜9223372036854775807）に収まりません',
+};
+
 /** 捕まえられなかった例外のメッセージ（日本語の説明＋Java の表示）。detail はエンジンが作った具体的な説明（NullPointerException） */
 function uncaughtMessage(exc, loc, detail = null) {
-  const hint = detail ?? EXCEPTION_HINTS[exc.cls.name];
+  const hint = detail ?? (exc.cls.name === 'ArithmeticException' ? ARITHMETIC_HINTS[throwableMessage(exc)] : EXCEPTION_HINTS[exc.cls.name]);
   const where = loc ? `（${loc.line}行目）` : '';
   return `実行時エラー${where}: ${hint ? `${hint}。` : ''}${throwableString(exc)}`;
 }

@@ -78,6 +78,8 @@ const MUTATIONS = [
     from: "        if (inner !== null) yield* take(inner)();", to: "        if (inner !== null) { const xs = [...take(inner)()]; yield* xs.reverse(); }", test: 'tests/adr-examples.test.js' },
   { name: 'Scanner：new Scanner(文字列) が、その文字列でなく入力欄を読む（ADR-005 追記）', file: 'src/engine/interpreter.js',
     from: "        if (isString(args[0])) return createScanner({ text: args[0].s.replace(/\\r\\n?/g, '\\n'), pos: 0 });", to: "", test: 'tests/oracle.test.js' },
+  { name: 'Math.addExact など：あふれても例外にしない（台帳 XR-065）', file: 'src/engine/builtins.js',
+    from: "if (BigInt.asIntN(long ? 64 : 32, r) !== r) throw", to: "if (false) throw", test: 'tests/oracle.test.js' },
   { name: 'Arrays.asList：配列のビューでなく写しにする（リストの set が配列に見えない。ADR-024）', file: 'src/engine/builtins.js',
     from: "        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(args[0]);",
     to: "        if (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem)) return makeAsList(makeArray(args[0].__jelem, args[0]));", test: 'tests/adr-examples.test.js' },

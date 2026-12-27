@@ -338,6 +338,32 @@ function floorDivMod(kind, a, b) {
   return (kind === 'div' ? q : x - q * y) | 0;
 }
 
+/**
+ * Math.addExact など：int か long の範囲に収まらない結果を、あふれさせずに ArithmeticException にする（台帳 XR-065）。
+ * 引数に long があれば long の版、なければ int の版。calc は BigInt の計算
+ */
+const exact = (calc) => (args) => {
+  const long = args.some(isLong);
+  const r = calc(...args.map(a => (isLong(a) ? a : BigInt(num(a)))));
+  if (BigInt.asIntN(long ? 64 : 32, r) !== r) throw new JavaError('ArithmeticException', `${long ? 'long' : 'integer'} overflow`);
+  return long ? r : Number(r);
+};
+
+/** Math.toIntExact(long)：int に収まらなければ例外 */
+function toIntExact(v) {
+  const r = isLong(v) ? v : BigInt(num(v));
+  if (BigInt.asIntN(32, r) !== r) throw new JavaError('ArithmeticException', 'integer overflow');
+  return Number(r);
+}
+
+/** Math.absExact：最小の値だけは、絶対値が同じ型に収まらない（文面は本物と同じ） */
+function absExact(v) {
+  if (isLong(v) ? v === -(1n << 63n) : num(v) === -2147483648) {
+    throw new JavaError('ArithmeticException', `Overflow to represent absolute value of ${isLong(v) ? 'Long' : 'Integer'}.MIN_VALUE`);
+  }
+  return absOrMinMax('abs', [v]);
+}
+
 function absOrMinMax(name, args) {
   const [a, b] = args;
   const pick = (f) => {
@@ -398,6 +424,9 @@ export function createBuiltins() {
       round: ([v]) => mathRound(v),
       floorDiv: ([a, b]) => floorDivMod('div', a, b),
       floorMod: ([a, b]) => floorDivMod('mod', a, b),
+      addExact: exact((a, b) => a + b), subtractExact: exact((a, b) => a - b), multiplyExact: exact((a, b) => a * b),
+      incrementExact: exact(a => a + 1n), decrementExact: exact(a => a - 1n), negateExact: exact(a => -a),
+      toIntExact: ([v]) => toIntExact(v), absExact: ([v]) => absExact(v),
       random: () => makeDouble((nextBits(26) * 2 ** 27 + nextBits(27)) * 2 ** -53),
     })],
     ['Integer', new JBuiltin('Integer', {

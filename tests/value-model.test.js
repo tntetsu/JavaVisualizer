@@ -168,3 +168,19 @@ test('Arrays.asList のリスト（ADR-024）：長さは変えられず、ほ�
   assert.deepEqual(Object.getOwnPropertyDescriptor(l, '1'), { value: 'b', writable: true, enumerable: true, configurable: true });
   assert.equal(Object.getOwnPropertyDescriptor(l, '2'), undefined);
 });
+
+test('ArithmeticException の日本語の説明は、メッセージに合わせる（0 での割り算・あふれ・自分で作ったもの。台帳 XR-065）', () => {
+  const message = (body) => {
+    try { new JavaDebugger(`public class Main {\n    public static void main(String[] args) {\n        ${body}\n    }\n}\n`); } catch (e) { return e.message; }
+    return null;
+  };
+  const cases = [
+    ['int z = 0; System.out.println(1 / z);', '整数を 0 で割りました。java.lang.ArithmeticException: / by zero'],
+    ['System.out.println(Math.addExact(Integer.MAX_VALUE, 1));',
+      '結果が int の範囲（-2147483648〜2147483647）に収まりません。java.lang.ArithmeticException: integer overflow'],
+    ['System.out.println(Math.multiplyExact(Long.MAX_VALUE, 2));',
+      '結果が long の範囲（-9223372036854775808〜9223372036854775807）に収まりません。java.lang.ArithmeticException: long overflow'],
+    ['throw new ArithmeticException("x");', 'java.lang.ArithmeticException: x'],
+  ];
+  for (const [body, want] of cases) assert.equal(message(body), `実行時エラー（3行目）: ${want}`);
+});

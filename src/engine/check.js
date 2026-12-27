@@ -358,6 +358,19 @@ function ofElemType(args) {
   return 'Object';
 }
 
+/**
+ * Math.addExact など、あふれたら例外にする計算の引数の形（台帳 XR-065）。戻り値の型は、toIntExact のほかは、
+ * 当てはまる最初の形の引数の型（int の版か long の版）
+ */
+const EXACT2 = { params: [['int', 'int'], ['long', 'long']] };
+const EXACT1 = { params: [['int'], ['long']] };
+const MATH_EXACT = {
+  addExact: EXACT2, subtractExact: EXACT2, multiplyExact: EXACT2,
+  incrementExact: EXACT1, decrementExact: EXACT1, negateExact: EXACT1, absExact: EXACT1,
+  toIntExact: { params: [['long']], ret: 'int' },
+};
+const exactReturn = (args) => (args.includes(null) ? null : args.some(a => unboxType(a) === 'long') ? 'long' : 'int');
+
 const STATIC_RETURNS = {
   Math: {
     sqrt: 'double', pow: 'double', cbrt: 'double', floor: 'double', ceil: 'double', sin: 'double', cos: 'double',
@@ -367,6 +380,7 @@ const STATIC_RETURNS = {
     floorDiv: (args) => (args.includes('long') ? 'long' : args.includes(null) ? null : 'int'),
     floorMod: (args) => (args.includes('long') ? 'long' : args.includes(null) ? null : 'int'),
     abs: (args) => (args[0] === null ? null : promote(args[0], 'int')),
+    ...Object.fromEntries(Object.entries(MATH_EXACT).map(([k, m]) => [k, m.ret ?? exactReturn])),
     max: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
     min: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
   },
@@ -1373,7 +1387,7 @@ export function check(ast, classes) {
       else if (ot && classes.get(baseType(ot))) body(findMethods(classes.get(baseType(ot)), n.name)[0]?.returnType);
       return;
     }
-    knownType(o.name, o.loc);
+    if (o.name !== 'Math') knownType(o.name, o.loc);   // Math は型の表にない（変数の型には使わない）
     const cls = classes.get(o.name);
     if (cls) {
       if (n.name === 'new') { body(o.name); return; }
@@ -1403,7 +1417,10 @@ export function check(ast, classes) {
     }
     if (STATIC_RETURNS[o.name] || BOXES[o.name]) {
       if (!(STATIC_RETURNS[o.name]?.[n.name]) && !(n.name in WRAPPER_METHODS)) throw invalid();
-      body(STATIC_RETURNS[o.name]?.[n.name] ?? WRAPPER_METHODS[n.name]);
+      const r = STATIC_RETURNS[o.name]?.[n.name] ?? WRAPPER_METHODS[n.name];
+      // Math::abs・Math::addExact の戻り値の型は、受け取る引数の型で決まる
+      const ps = o.name === 'Math' ? fd?.params?.map(p => (p ? unboxType(p) : null)) : null;
+      body(typeof r === 'function' && ps?.length && ps.every(p => p && isPrimitiveType(p)) ? r(ps) : r);
     }
   }
 
@@ -2308,6 +2325,14 @@ export function check(ast, classes) {
       }
       // Executors.newFixedThreadPool(上限)・newSingleThreadExecutor()（ADR-023 段階 2）
       if (b === 'Executors') return tableCallType(EXECUTORS_STATIC, 'Executors', n, name, argTypes, c.loc);
+      // Math.addExact など：引数は int か long だけ（double は渡せない）。ラッパー型は取り出す（null なら例外）
+      if (b === 'Math' && Object.hasOwn(MATH_EXACT, name)) {
+        tableCallType(MATH_EXACT, 'Math', n, name, argTypes, c.loc);
+        const r = STATIC_RETURNS.Math[name];
+        const t = typeof r === 'function' ? r(argTypes) : r;
+        argTypes.forEach((a, i) => markUnbox(n.arguments[i], a, t ?? 'long'));
+        return t;
+      }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
       const r = STATIC_RETURNS[b]?.[name];

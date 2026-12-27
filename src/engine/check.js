@@ -359,31 +359,37 @@ function ofElemType(args) {
 }
 
 /**
- * Math.addExact など、あふれたら例外にする計算の引数の形（台帳 XR-065）。戻り値の型は、toIntExact のほかは、
- * 当てはまる最初の形の引数の型（int の版か long の版）
+ * Math のメソッドの引数の形（本物の宣言の順）と戻り値の型。rets は形ごとの型で、書かなければ引数の型と同じ
+ * （abs・max・addExact など）。float の形は、round(int) が round(float) を選んで int を返すために要る
  */
-const EXACT2 = { params: [['int', 'int'], ['long', 'long']] };
+const D1 = { params: [['double']], rets: ['double'] };
+const D2 = { params: [['double', 'double']], rets: ['double'] };
+const NUM1 = { params: [['int'], ['long'], ['float'], ['double']] };
+const NUM2 = { params: [['int', 'int'], ['long', 'long'], ['float', 'float'], ['double', 'double']] };
 const EXACT1 = { params: [['int'], ['long']] };
-const MATH_EXACT = {
+const EXACT2 = { params: [['int', 'int'], ['long', 'long']] };
+const FLOOR = [['int', 'int'], ['long', 'int'], ['long', 'long']];
+const MATH_METHODS = {
+  sqrt: D1, cbrt: D1, floor: D1, ceil: D1, sin: D1, cos: D1, tan: D1, log: D1, log10: D1, exp: D1,
+  pow: D2, hypot: D2, atan2: D2, random: { params: [[]], rets: ['double'] },
+  round: { params: [['float'], ['double']], rets: ['int', 'long'] },
+  abs: NUM1, max: NUM2, min: NUM2,
+  floorDiv: { params: FLOOR, rets: ['int', 'long', 'long'] }, floorMod: { params: FLOOR, rets: ['int', 'int', 'long'] },
   addExact: EXACT2, subtractExact: EXACT2, multiplyExact: EXACT2,
   incrementExact: EXACT1, decrementExact: EXACT1, negateExact: EXACT1, absExact: EXACT1,
-  toIntExact: { params: [['long']], ret: 'int' },
+  toIntExact: { params: [['long']], rets: ['int'] },
 };
-const exactReturn = (args) => (args.includes(null) ? null : args.some(a => unboxType(a) === 'long') ? 'long' : 'int');
+/** 引数の型に当てはまる最初の形の番号（なければ -1）。分からない型（null）は何にでも当てはまる */
+const mathForm = (m, args) => m.params.findIndex(ps => ps.length === args.length && ps.every((p, i) => args[i] === null || widens(unboxType(args[i]), p)));
+/** 戻り値の型。形によって型が違い、引数の型が分からなければ null */
+function mathReturn(m, args) {
+  if (m.rets?.length === 1) return m.rets[0];
+  const i = args.includes(null) ? -1 : mathForm(m, args);
+  return i < 0 ? null : m.rets?.[i] ?? m.params[i][0];
+}
 
 const STATIC_RETURNS = {
-  Math: {
-    sqrt: 'double', pow: 'double', cbrt: 'double', floor: 'double', ceil: 'double', sin: 'double', cos: 'double',
-    tan: 'double', log: 'double', log10: 'double', exp: 'double', hypot: 'double', atan2: 'double', random: 'double',
-    // round(double) は long、それ以外（int・long・char・float）は round(float) が選ばれて int
-    round: (args) => (args[0] === null ? null : unboxType(args[0]) === 'double' ? 'long' : 'int'),
-    floorDiv: (args) => (args.includes('long') ? 'long' : args.includes(null) ? null : 'int'),
-    floorMod: (args) => (args.includes('long') ? 'long' : args.includes(null) ? null : 'int'),
-    abs: (args) => (args[0] === null ? null : promote(args[0], 'int')),
-    ...Object.fromEntries(Object.entries(MATH_EXACT).map(([k, m]) => [k, m.ret ?? exactReturn])),
-    max: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
-    min: (args) => (args.includes(null) ? null : promote(args[0], args[1])),
-  },
+  Math: Object.fromEntries(Object.entries(MATH_METHODS).map(([k, m]) => [k, (args) => mathReturn(m, args)])),
   Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
   Integer: { parseInt: 'int', valueOf: 'Integer', toString: 'String', toBinaryString: 'String', toHexString: 'String', compare: 'int', sum: 'int', max: 'int', min: 'int' },
   Double: { parseDouble: 'double', toString: 'String', isNaN: 'boolean', compare: 'int' },
@@ -1418,9 +1424,13 @@ export function check(ast, classes) {
     if (STATIC_RETURNS[o.name] || BOXES[o.name]) {
       if (!(STATIC_RETURNS[o.name]?.[n.name]) && !(n.name in WRAPPER_METHODS)) throw invalid();
       const r = STATIC_RETURNS[o.name]?.[n.name] ?? WRAPPER_METHODS[n.name];
-      // Math::abs・Math::addExact の戻り値の型は、受け取る引数の型で決まる
-      const ps = o.name === 'Math' ? fd?.params?.map(p => (p ? unboxType(p) : null)) : null;
-      body(typeof r === 'function' && ps?.length && ps.every(p => p && isPrimitiveType(p)) ? r(ps) : r);
+      // Math::abs・Math::addExact などは、受け取る引数の型で形が決まる（当てはまる形がなければ誤り）
+      const ps = o.name === 'Math' && fd?.params?.length ? fd.params.map(p => (p && (isPrimitiveType(p) || BOXES[p] || p === 'String') ? p : null)) : null;
+      if (ps && mathForm(MATH_METHODS[n.name], ps) < 0) {
+        const forms = MATH_METHODS[n.name].params.map(xs => `${n.name}(${xs.join(', ')})`).join('・');
+        throw err(`メソッド参照 ${n.text} は、ここで渡される引数（${fd.params.join(', ')}）では呼べません（${forms}）`, n.loc, 'incompatible types: invalid method reference');
+      }
+      body(typeof r === 'function' && ps ? r(ps) : r);
     }
   }
 
@@ -2325,13 +2335,13 @@ export function check(ast, classes) {
       }
       // Executors.newFixedThreadPool(上限)・newSingleThreadExecutor()（ADR-023 段階 2）
       if (b === 'Executors') return tableCallType(EXECUTORS_STATIC, 'Executors', n, name, argTypes, c.loc);
-      // Math.addExact など：引数は int か long だけ（double は渡せない）。ラッパー型は取り出す（null なら例外）
-      if (b === 'Math' && Object.hasOwn(MATH_EXACT, name)) {
-        tableCallType(MATH_EXACT, 'Math', n, name, argTypes, c.loc);
-        const r = STATIC_RETURNS.Math[name];
-        const t = typeof r === 'function' ? r(argTypes) : r;
-        argTypes.forEach((a, i) => markUnbox(n.arguments[i], a, t ?? 'long'));
-        return t;
+      // Math：引数の数と型を確かめ、ラッパー型は取り出す（null なら例外）。CAP#n の値は上限の型として見る（ADR-026）
+      if (b === 'Math' && Object.hasOwn(MATH_METHODS, name)) {
+        const ts = argTypes.map(t => { while (isCap(t)) t = captures.get(t).upper; return t === 'null' ? '<null>' : t; });
+        tableCallType(MATH_METHODS, 'Math', n, name, ts, c.loc);
+        const form = MATH_METHODS[name].params[mathForm(MATH_METHODS[name], ts)];
+        ts.forEach((t, i) => markUnbox(n.arguments[i], t, form[i]));
+        return mathReturn(MATH_METHODS[name], ts);
       }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);

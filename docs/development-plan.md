@@ -132,6 +132,8 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 
 **2026-12-28**：あふれたら例外にする計算 `Math.addExact`・`subtractExact`・`multiplyExact`・`incrementExact`・`decrementExact`・`negateExact`・`toIntExact`・`absExact`（`int`・`long` の版）を足した（台帳 XR-065）。`ArithmeticException` の日本語の説明は「整数を 0 で割りました」に決まっていたので、メッセージに合わせて、0 での割り算とあふれを書き分け、プログラムが自分で作った例外には付けないようにした。`Math::max`・`Math::addExact` などのメソッド参照が「型 Math が見つかりません」で止まっていたのも直した
 
+**2026-12-28**：`Math` のすべてのメソッドで、引数の数と型を本物と同じように検査するようにした（`Math.sqrt("a")`・`Math.floorMod(1.5, 2)`・`Math.max(1)` はコンパイルエラー。前は `NaN` などを出して動いていた）。`null` のラッパー型を渡すと `NullPointerException` になる。`Math.floorMod(long, int)` は本物と同じく `int` を返す（前は `long` で、`int x = Math.floorMod(5L, 2);` が誤ってコンパイルエラーになっていた）。引数の形と戻り値の型は `check.js` の表 `MATH_METHODS` にまとめた
+
 ## 5. MVP の対象範囲（Phase 2）
 
 - **プログラムの形**：1 つのファイル。`public class Main { public static void main(String[] args) { … } }` と、同じファイルの中のほかのクラス。`import java.util.*;`（`Scanner` など）は読み飛ばす（使えるクラスは用意したものだけ）

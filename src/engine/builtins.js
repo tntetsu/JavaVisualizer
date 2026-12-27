@@ -323,14 +323,15 @@ function mathRound(v) {
   return r >= 2147483647 ? 2147483647 : r <= -2147483648 ? -2147483648 : r;
 }
 
-/** Math.floorDiv・floorMod（負の数の方向に切り捨てる割り算とその余り。int か long） */
+/** Math.floorDiv・floorMod（負の数の方向に切り捨てる割り算とその余り。int か long。floorMod(long, int) は int を返す） */
 function floorDivMod(kind, a, b) {
   if (isLong(a) || isLong(b)) {
     const x = isLong(a) ? a : BigInt(num(a)), y = isLong(b) ? b : BigInt(num(b));
     if (y === 0n) throw new JavaError('ArithmeticException', '/ by zero');
     let q = x / y;
     if ((x % y !== 0n) && ((x < 0n) !== (y < 0n))) q -= 1n;
-    return BigInt.asIntN(64, kind === 'div' ? q : x - q * y);
+    if (kind === 'mod') return isLong(b) ? x - q * y : Number(x - q * y);
+    return BigInt.asIntN(64, q);
   }
   const x = num(a), y = num(b);
   if (y === 0) throw new JavaError('ArithmeticException', '/ by zero');

@@ -19,10 +19,14 @@ import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 
+const COVERAGE = { repo: ROOT, paths: ['src', 'tests', 'samples', 'scripts/coverage-check.mjs', 'scripts/test.mjs', 'scripts/lib/alone-tests.mjs', 'package.json'] };
+
 /** 印の名前 → 確かめる対象（リポジトリと、その中のパス） */
 export const TARGETS = {
   // npm run coverage:check：テストとカバレッジの抜け
-  coverage: { repo: ROOT, paths: ['src', 'tests', 'samples', 'scripts/coverage-check.mjs', 'package.json'] },
+  coverage: COVERAGE,
+  // 同じ確認の途中：単独で流すテストがまだ（--defer-alone。npm run test:alone が coverage に仕上げる。HAR-023）
+  'coverage-part': COVERAGE,
   // npm run test:dom：画面の回帰（エンジン・言語プロファイル・画面の入口・サンプルの表示）
   'test-dom': { repo: ROOT, paths: ['src', 'samples', 'scripts/build.mjs'] },
 };

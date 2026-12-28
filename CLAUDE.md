@@ -112,6 +112,7 @@ npm install                     # 兄弟ディレクトリに ../JSInterpreter-c
 npm test                        # 全テスト（本物の Java との比較に java が必要。初回は約 2 分、本物の結果を tests/.cache/ に残すので 2 回目からは十数秒）
 npm run coverage                # 同じテストを、src/ の行・分岐の網羅率の計測つきで（Node 組み込み。表はテストの出力の最後）
 npm run coverage:check          # カバレッジの抜けの確認：テストが通っていない行のうち、理由（tests/coverage-allowlist.json）のないものを一覧にする
+npm run test:alone              # 単独で流すテスト（深い再帰の画面）だけ。coverage:check・mutation:check を -- --defer-alone で流したあとに（HAR-023）
 npm run test:dom                # 画面の回帰テスト：HEAD（--base で変更可）と作業中のソースで、全サンプル × 5 位置 × 全タブの表示を比べる（約 4 分）
 node scripts/capture-dom.mjs --base-visualizer <画面のタグ>   # 比べる相手だけ古い画面でビルドする（画面のタグを上げるとき）
 npm run mutation:check          # わざと壊す確認（mutation）：表の壊し方をテストが見つけるか（前に通ってから壊すファイル・テストのファイル・壊し方が変わった通りだけ。-- --all で全部）
@@ -162,7 +163,7 @@ Java で分かったこと（Phase 5 で足したもの）：
   2. 届かない行（静的な検査が先に止める守りの行など）なら、`tests/coverage-allowlist.json` に理由（why）を書いて登録する。登録は行の中身で照らし合わせ（行番号は使わない）、通るようになった登録は「古い登録」と出るので外す。古い登録は失敗にはしない（Node のカバレッジは、テストのファイルごとの結果を合わせるとき、実際には通っていない守りの行を「通った」と数えることがある。2026-11-26 に、テストのファイルを足しただけで起きた）
   - テストを足すと、本物との食い違いが見つかることが多い（2026-11-26 には `StringBuilder.delete` のメッセージ、`printf` の途中までの出力、`Math.round(int)` の型など 9 件）。その場合は直して、報告する
   - 2026-11-26 時点：行 99.0%・分岐 89.8%、通っていない 57 行はすべて理由つきで登録済み
-  - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）は、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 377 秒 → 同時に 247 秒。HAR-015、台帳 XR-022）。終わりを `while pgrep -f …` で待たない（hook が止める）。落ちたら、落ちたものだけを流し直す
+  - 3 つの確認（`coverage:check`・`test:dom`・`mutation:check`）は、1 つのコマンドで `&` と `wait` で同時に流し、`run_in_background` で終わりの知らせを待つ（順に 377 秒 → 同時に 247 秒。HAR-015、台帳 XR-022）。`coverage:check` と `mutation:check` には `-- --defer-alone` を付け、3 つとも終わってから `npm run test:alone` を流す（深い再帰の画面のテストは、同時に流すとメモリが足りずに時間切れになりうるので、単独で流す。流すまでコミットの印が付かない。HAR-023）。終わりを `while pgrep -f …` で待たない（hook が止める）。落ちたら、落ちたものだけを流し直す
   - わざと壊す確認（mutation）は、ふだん（コミットの前）は変わった通りだけを流す（`npm run mutation:check`。コミットするファイルに関わる通りの印を **hook が照らし合わせる**）。全部の通り（`-- --all`）は高々 1 日 1 回、人の手で流す。CI には載せない（Cpp-HAR-036・HAR-017、台帳 XR-034）
   - CI（push のたびのテスト）も `npm run coverage:check` で流すので、理由のない行が残っていると push の時点で失敗する
 - テスト：`npm test` は初回が約 2 分、2 回目からは十数秒（510 件ほど。本物の Java の結果は `tests/.cache/` に、プログラム・入力・道具・JDK の版のハッシュで残す。`tests/tools/real-cache.js`。HAR-004）。`tests/cases/*.java`（同じ名前の `.stdin` は入力）・`tests/compile-errors/*.java` に足すと、本物の Java との比較に自動で入る

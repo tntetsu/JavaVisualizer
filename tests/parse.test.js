@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse } from '../src/engine/parse.js';
+import { parse, splitGenericClosers } from '../src/engine/parse.js';
 
 const wrap = (body) => `public class Main {\n    public static void main(String[] args) {\n${body}\n    }\n}\n`;
 const syntaxError = (src) => {
@@ -166,3 +166,12 @@ for (const [src, want] of TREES) {
     assert.equal(paren(e.right), want);
   });
 }
+
+test('型引数の閉じかっこ：>> は、型引数を 2 つ閉じるときだけ分け、位置は元のソースに戻す（台帳 XR-069）', () => {
+  const src = 'new HashMap<A, List<B>>() + x';
+  const s = splitGenericClosers(src);
+  assert.equal(s.src, 'new HashMap<A, List<B> >() + x');
+  assert.deepEqual([s.src.indexOf('('), s.src.indexOf('+')].map(s.back), [src.indexOf('('), src.indexOf('+')]);
+  // シフト・比較・文字列の中は、そのまま
+  for (const t of ['a >> b', 'x < y && z >> w', 'A < b >> 2', '"List<List<A>>"']) assert.equal(splitGenericClosers(t).src, t);
+});

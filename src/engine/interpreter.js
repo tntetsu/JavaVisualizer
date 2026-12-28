@@ -125,7 +125,7 @@ function* runSwitch(node, env, rt, d, callDepth) {
         if (same(t)) { idx = i; break; }
         continue;
       }
-      if (v === null || !instanceOf(v, t.varType)) continue;
+      if (v === null || !instanceOf(v, t.varType, rt)) continue;
       // 型が合った case を CaseMatch として記録し、その中でパターンの変数を作る（when の条件はそのあとに評価する）
       const penv = new JScope(env, 'block');
       const c = node.cases[i];
@@ -207,8 +207,9 @@ function stringMethodParams(name, argNodes) {
     case 'equals': return 'Object';
     case 'contains': return 'CharSequence';
     case 'replace': return charArg ? 'char, char' : 'CharSequence, CharSequence';
+    case 'split': return n === 2 ? 'String, int' : 'String';
     case 'formatted': return 'Object[]';
-    case 'compareTo': case 'equalsIgnoreCase': case 'startsWith': case 'endsWith': case 'concat': case 'split': return 'String';
+    case 'compareTo': case 'equalsIgnoreCase': case 'startsWith': case 'endsWith': case 'concat': return 'String';
   }
   return '';
 }
@@ -402,6 +403,7 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
     str: (v) => stringOf(v, rt),
     write: (text) => rt.recorder.write(text),   // rt.recorder を見る（ライブラリの repr が使い捨ての記録器に差し替える。ADR-017 決定 5）
     intern: rt.intern,
+    unsupported: (ja, en) => { throw compileError(`${ja}はまだ対応していません`, rt.callSite?.loc, `${en} is not supported yet`); },
     equals: (a, b) => javaEquals(a, b, rt),
     compareTo: (a, b) => javaCompareTo(a, b, rt),
     hashCode: (v) => javaHashCode(v, rt),
@@ -666,7 +668,7 @@ function* lvalue(node, env, rt, d, callDepth) {
       if (arr === null) throw npeAt(node.loc, `Cannot ${store ? 'store to' : 'load from'} ${arrayKind(node.objType)}`, node.object, env, rt);
       if (idx < 0 || idx >= arr.length) throw new JavaError('ArrayIndexOutOfBoundsException', `Index ${idx} out of bounds for length ${arr.length}`, node.loc);
     };
-    return { type: arr?.__jelem, get: () => { check(false); return arr[idx]; }, set: (v) => { check(true); noteHeapWrite(); arr[idx] = v; } };
+    return { type: arr?.__jelem, get: () => { check(false); return arr[idx]; }, set: (v) => { check(true); checkArrayStore(arr, v, node.loc, rt); noteHeapWrite(); arr[idx] = v; } };
   }
   if (node.type === 'MemberExpression') {
     const name = node.property.name;
@@ -695,6 +697,26 @@ function* lvalue(node, env, rt, d, callDepth) {
     return fieldLvalue(obj, name, node.loc, rt);
   }
   throw compileError('ここには代入できません', node.loc, 'unexpected type');
+}
+
+/** 実行時のクラスの名前（getClass().getName() と同じ形。java.lang.Integer・Main$Point・[I） */
+function runtimeClassName(v) {
+  if (isArray(v)) return arrayDescriptor(v.__jelem);
+  if (isJObject(v)) return v.cls.binaryName;
+  const n = typeName(v);
+  return isString(v) ? 'java.lang.String' : isPrimitiveType(n) ? `java.lang.${boxType(n)}` : n;
+}
+
+/** 配列（要素の型は作ったときのもの）に参照型の値を入れられるか。Object[] の変数から Integer[] に String を入れると ArrayStoreException（JLS 10.5） */
+function checkArrayStore(arr, v, loc, rt) {
+  const e = arr.__jelem;
+  if (v === null || e === undefined || isPrimitiveType(e) || arrayElemFits(v, e, rt)) return;
+  throw new JavaError('ArrayStoreException', runtimeClassName(v), loc);
+}
+/** 値 v が要素の型 e の配列に入るか。型パラメータなど、実行時に決まらない型の配列は確かめない */
+function arrayElemFits(v, e, rt) {
+  const known = isArrayType(e) || BOXES[e] || e === 'String' || e === 'Number' || rt.classes.has(baseType(e));
+  return !known || instanceOf(v, e, rt);
 }
 
 // 読み書きは、データ競合の候補を探すためにスケジューラーに知らせる（ADR-023。スレッドが 1 つのうちは何もしない）
@@ -1473,9 +1495,24 @@ function unop(op, v, loc) {
   throw compileError(`演算子「${op}」は ${typeName(v)} には使えません`, loc, `bad operand type ${typeName(v)} for unary operator '${op}'`);
 }
 
+/** 要素の型 a の配列は、要素の型 b の配列でもあるか（Integer[] は Object[]・Number[]。int[] は int[] だけ） */
+function elemSubtype(a, b, rt) {
+  const x = baseType(a), y = baseType(b);
+  if (x === y) return !isArrayType(a) || !isArrayType(b) || elemSubtype(elemTypeOf(a), elemTypeOf(b), rt);
+  if (isPrimitiveType(a) || isPrimitiveType(b)) return false;
+  if (y === 'Object') return true;
+  if (isArrayType(a) || isArrayType(b)) return isArrayType(a) && isArrayType(b) && elemSubtype(elemTypeOf(a), elemTypeOf(b), rt);
+  if (y === 'Number') return /^(Integer|Long|Double|Short|Byte)$/.test(x);
+  if (y === 'Comparable' && (x === 'String' || BOXES[x])) return true;
+  const k = rt?.classes.get(x) ?? BUILTIN_CLASSES.get(x);
+  // 実行時の型の表にない組（List と ArrayList の配列など）は確かめずに通す
+  return k ? isSubtypeName(k, y) : !(x === 'String' || BOXES[x]);
+}
+
 /** 値が型 t のインスタンスか（instanceof・キャスト） */
-function instanceOf(v, t) {
+function instanceOf(v, t, rt = null) {
   if (v === null) return false;
+  if (isArrayType(t)) return isArray(v) && (v.__jelem === undefined || elemSubtype(v.__jelem, elemTypeOf(t), rt));
   t = baseType(t);
   if (t === 'Object') return true;
   if (t === 'Iterable' && (isList(v) || isSet(v))) return true;   // コレクションは Iterable（ADR-021）
@@ -1494,7 +1531,6 @@ function instanceOf(v, t) {
   if (BOXES[t]) return argDistance(v, BOXES[t]) === 0;
   if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
-  if (isArrayType(t)) return isArray(v);
   if (isJObject(v)) return isSubtypeName(v.cls, t);
   return false;
 }
@@ -1532,6 +1568,8 @@ function isConstantExpression(n) {
 }
 
 // ── 初期化子・配列 ────────────────────────────────────────────────────────────
+
+const castError = (v, to, loc) => new JavaError('ClassCastException', `class ${runtimeClassName(v)} cannot be cast to class ${to}`, loc);
 
 /** 変数の初期化子を評価する（配列の初期化子 { … } の要素の型は、パーサーが宣言の型から決めてある） */
 function* evalInit(init, env, rt, d, callDepth) {
@@ -2115,15 +2153,17 @@ function* _eval(node, env, rt, depth, callDepth) {
       const v = yield ev(node.argument);
       // 型パラメータへのキャスト（(T) x・(T[]) new Object[n]）は、消去した型で確かめる（本物と同じ。ADR-015）
       const t = node.erasedType ?? node.targetType;
+      // (int) Object の値：中がその型のラッパー型でなければ ClassCastException（広げない。台帳 XR-069）
+      if (node.unboxCast && v !== null && !instanceOf(v, node.unboxCast)) throw castError(v, `java.lang.${node.unboxCast}`, node.loc);
       if (isPrimitiveType(t)) return coerce(v, t);
-      if (v !== null && !instanceOf(v, t)) {
+      if (v !== null && !instanceOf(v, t, rt)) {
         throw new JavaError('ClassCastException', `class ${typeName(v)} cannot be cast to class ${t}`, node.loc);
       }
       return v;
     }
     case 'InstanceofExpression': {
       const v = yield ev(node.expression);
-      const ok = instanceOf(v, node.targetType);
+      const ok = instanceOf(v, node.targetType, rt);
       // o instanceof String s：当てはまれば s に入れる（今のブロックの変数にする。ADR-008）
       if (ok && node.binding) declare(env, node.binding.name, node.targetType, v);
       return ok;

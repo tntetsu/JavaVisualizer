@@ -230,6 +230,7 @@ export const BUILTIN_CLASSES = new Map([
   lang('NullPointerException', RuntimeException),
   lang('ClassCastException', RuntimeException),
   lang('NegativeArraySizeException', RuntimeException),
+  lang('ArrayStoreException', RuntimeException),   // Object[] の変数が指す Integer[] に String を入れたとき（台帳 XR-069）
   lang('IllegalStateException', RuntimeException),
   lang('UnsupportedOperationException', RuntimeException),
   lang('NumberFormatException', IllegalArgumentException),

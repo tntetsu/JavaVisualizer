@@ -12,10 +12,12 @@ import {
   isInt, isLong, isDouble, isChar, isBool, isString, isArray, num, doubleToString, shortestDecimal,
 } from './values.js';
 
+import { isJavaWhitespace, strip, stripLeading, stripTrailing, isBlank, trim, javaRegExp, splitJava } from './strings.js';
+
 export class JBuiltin {
   constructor(name, members, pkg = 'java.lang') {
     this.name = name;
-    this.members = members;
+    this.members = Object.assign(Object.create(null), members);   // JS の Object.prototype の valueOf・toString などを拾わない（台帳 XR-069）
     this.pkg = pkg;
   }
   toString() { return `class ${this.name}`; }
@@ -201,9 +203,10 @@ function signPad(body, negative, flags, width) {
 
 // ── 数の解析 ──────────────────────────────────────────────────────────────────
 
-export function parseIntJava(s, radix = 10) {
+/** 整数の文字列を読む（Integer.parseInt は bits = 32、Long.parseLong は bits = 64）。BigInt を返す */
+function parseWhole(s, radix, bits) {
   const str = s === null ? null : s.s;
-  const fail = () => new JavaError('NumberFormatException', str === null ? 'Cannot parse null string: null' : `For input string: "${str}"${radix !== 10 ? ` under radix ${radix}` : ''}`);
+  const fail = () => new JavaError('NumberFormatException', str === null ? `Cannot parse null string${bits === 32 ? ': null' : ''}` : `For input string: "${str}"${radix !== 10 ? ` under radix ${radix}` : ''}`);
   if (str === null || str === '') throw fail();
   const digits = radix === 10 ? /^[+-]?\d+$/ : radix === 16 ? /^[+-]?[0-9a-fA-F]+$/ : radix === 2 ? /^[+-]?[01]+$/ : /^[+-]?[0-7]+$/;
   if (!digits.test(str)) throw fail();
@@ -212,13 +215,16 @@ export function parseIntJava(s, radix = 10) {
   const prefix = radix === 16 ? '0x' : radix === 2 ? '0b' : radix === 8 ? '0o' : '';
   let v = BigInt(prefix + body);
   if (neg) v = -v;
-  if (v > 2147483647n || v < -2147483648n) throw fail();
-  return Number(v);
+  if (BigInt.asIntN(bits, v) !== v) throw fail();
+  return v;
 }
+export const parseIntJava = (s, radix = 10) => Number(parseWhole(s, radix, 32));
+const parseLongJava = (s, radix = 10) => parseWhole(s, radix, 64);
+const toLong = (v) => (isLong(v) ? v : BigInt(num(v)));
 
 export function parseDoubleJava(s) {
   if (s === null) throw new JavaError('NullPointerException', null);
-  const t = s.s.trim();
+  const t = trim(s.s);
   if (/^[+-]?(NaN|Infinity)$/.test(t)) return makeDouble(Number(t));
   if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[fFdD]?$/.test(t)) {
     throw new JavaError('NumberFormatException', t === '' ? 'empty String' : `For input string: "${s.s}"`);
@@ -267,14 +273,16 @@ export function callStringMethod(str, name, args, ctx) {
       return s.length - t.length;
     }
     case 'isEmpty': return s.length === 0;
-    case 'isBlank': return s.trim() === '';
+    case 'isBlank': return isBlank(s);
     case 'contains': return s.includes(ctx.str(a0));
     case 'startsWith': return s.startsWith(a0.s);
     case 'endsWith': return s.endsWith(a0.s);
     case 'toUpperCase': return S(s.toUpperCase());
     case 'toLowerCase': return S(s.toLowerCase());
-    case 'trim': return S(s.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, ''));
-    case 'strip': return S(s.trim());
+    case 'trim': return S(trim(s));
+    case 'strip': return S(strip(s));
+    case 'stripLeading': return S(stripLeading(s));
+    case 'stripTrailing': return S(stripTrailing(s));
     case 'concat': return S(s + a0.s);
     case 'repeat': {
       if (a0 < 0) throw argErr(`count is negative: ${a0}`);
@@ -287,11 +295,10 @@ export function callStringMethod(str, name, args, ctx) {
     }
     case 'toCharArray': return makeArray('char', [...s].map(c => makeChar(c.charCodeAt(0))));
     case 'split': {
-      // 正規表現の split（Java は末尾の空の要素を取り除く）
-      const parts = s.split(new RegExp(a0.s));
-      while (parts.length > 1 && parts[parts.length - 1] === '') parts.pop();
-      if (s === '') return makeArray('String', [S('')]);
-      return makeArray('String', parts.map(S));
+      if (a0 === null) throw new JavaError('NullPointerException', null);
+      const re = javaRegExp(a0.s);
+      if (!re) ctx.unsupported(`正規表現「${a0.s}」`, `the regular expression "${a0.s}"`);
+      return makeArray('String', splitJava(s, re, args.length > 1 ? args[1] : 0).map(S));
     }
     case 'hashCode': {
       let h = 0;
@@ -433,7 +440,7 @@ export function createBuiltins() {
     ['Integer', new JBuiltin('Integer', {
       MAX_VALUE: 2147483647, MIN_VALUE: -2147483648,
       parseInt: ([s, r]) => parseIntJava(s, r ?? 10),
-      valueOf: ([s]) => (isString(s) ? parseIntJava(s) : s),
+      valueOf: ([s, r]) => (isString(s) || s === null ? parseIntJava(s, r ?? 10) : num(s)),
       toString: ([v, r]) => S(r ? (v < 0 ? '-' : '') + Math.abs(v).toString(r) : String(v)),
       toBinaryString: ([v]) => S((v >>> 0).toString(2)),
       toHexString: ([v]) => S((v >>> 0).toString(16)),
@@ -442,22 +449,36 @@ export function createBuiltins() {
       max: ([a, b]) => Math.max(a, b),
       min: ([a, b]) => Math.min(a, b),
     })],
-    ['Long', new JBuiltin('Long', { MAX_VALUE: 9223372036854775807n, MIN_VALUE: -9223372036854775808n })],
+    ['Long', new JBuiltin('Long', {
+      MAX_VALUE: 9223372036854775807n, MIN_VALUE: -9223372036854775808n,
+      parseLong: ([s, r]) => parseLongJava(s, r ?? 10),
+      valueOf: ([s, r]) => (isString(s) || s === null ? parseLongJava(s, r ?? 10) : toLong(s)),
+      toString: ([v, r]) => S(toLong(v).toString(r ?? 10)),
+      toBinaryString: ([v]) => S(BigInt.asUintN(64, toLong(v)).toString(2)),
+      toHexString: ([v]) => S(BigInt.asUintN(64, toLong(v)).toString(16)),
+      compare: ([a, b]) => (toLong(a) < toLong(b) ? -1 : toLong(a) > toLong(b) ? 1 : 0),
+      sum: ([a, b]) => BigInt.asIntN(64, toLong(a) + toLong(b)),
+      max: ([a, b]) => (toLong(a) > toLong(b) ? toLong(a) : toLong(b)),
+      min: ([a, b]) => (toLong(a) < toLong(b) ? toLong(a) : toLong(b)),
+    })],
     ['Double', new JBuiltin('Double', {
       MAX_VALUE: makeDouble(Number.MAX_VALUE), MIN_VALUE: makeDouble(Number.MIN_VALUE),
       POSITIVE_INFINITY: makeDouble(Infinity), NEGATIVE_INFINITY: makeDouble(-Infinity), NaN: makeDouble(NaN),
       parseDouble: ([s]) => parseDoubleJava(s),
+      valueOf: ([s]) => (isString(s) || s === null ? parseDoubleJava(s) : makeDouble(num(s))),
       toString: ([v]) => S(doubleToString(num(v))),
       isNaN: ([v]) => Number.isNaN(num(v)),
       compare: ([a, b]) => (num(a) < num(b) ? -1 : num(a) > num(b) ? 1 : 0),
     })],
     ['Character', new JBuiltin('Character', {
+      valueOf: ([c]) => c,
+      toString: ([c]) => S(String.fromCodePoint(num(c))),
       isDigit: ([c]) => /\p{Nd}/u.test(String.fromCharCode(c.code)),
       isLetter: ([c]) => /\p{L}/u.test(String.fromCharCode(c.code)),
       isLetterOrDigit: ([c]) => /[\p{L}\p{Nd}]/u.test(String.fromCharCode(c.code)),
       isUpperCase: ([c]) => /\p{Lu}/u.test(String.fromCharCode(c.code)),
       isLowerCase: ([c]) => /\p{Ll}/u.test(String.fromCharCode(c.code)),
-      isWhitespace: ([c]) => /[\t\n\x0b\f\r\x1c-\x1f ]/.test(String.fromCharCode(c.code)),
+      isWhitespace: ([c]) => isJavaWhitespace(String.fromCodePoint(num(c))),   // char でも、コードポイントの int でも
       toUpperCase: ([c]) => makeChar(String.fromCharCode(c.code).toUpperCase().charCodeAt(0)),
       toLowerCase: ([c]) => makeChar(String.fromCharCode(c.code).toLowerCase().charCodeAt(0)),
       getNumericValue: ([c]) => { const d = parseInt(String.fromCharCode(c.code), 36); return Number.isNaN(d) ? -1 : d; },
@@ -546,14 +567,14 @@ const DOUBLE_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$|^[+-]?(NaN|Infinity)$
 export function createScanner(input) {
   const noSuch = (msg = null) => new JavaError('NoSuchElementException', msg);
   const mismatch = (msg = null) => new JavaError('InputMismatchException', msg);
-  const skipSpace = () => { while (input.pos < input.text.length && /\s/.test(input.text[input.pos])) input.pos++; };
+  const skipSpace = () => { while (input.pos < input.text.length && isJavaWhitespace(input.text[input.pos])) input.pos++; };
   /** 次のトークン（読み進めない）。なければ null */
   const peek = () => {
     let i = input.pos;
-    while (i < input.text.length && /\s/.test(input.text[i])) i++;
+    while (i < input.text.length && isJavaWhitespace(input.text[i])) i++;
     if (i >= input.text.length) return null;
     let j = i;
-    while (j < input.text.length && !/\s/.test(input.text[j])) j++;
+    while (j < input.text.length && !isJavaWhitespace(input.text[j])) j++;
     return { tok: input.text.slice(i, j), end: j };
   };
   const take = () => { const p = peek(); if (!p) throw noSuch(); input.pos = p.end; return p.tok; };

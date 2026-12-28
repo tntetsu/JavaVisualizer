@@ -42,6 +42,7 @@ const EXCEPTION_HINTS = {
   NullPointerException: 'null（何も指していない参照）のフィールドやメソッドを使いました',
   NumberFormatException: '数として読めない文字列を数に変換しようとしました',
   NegativeArraySizeException: '配列の長さに負の数を指定しました',
+  ArrayStoreException: '配列に、その配列の要素の型ではない値を入れようとしました',
   ClassCastException: 'その型には変換（キャスト）できません',
   // 本物の Java はもっと深くまで動くので、止まらない再帰と決めつけない（台帳 XR-018。CppVisualizer の ADR-004 追記と同じ考え）
   StackOverflowError: `メソッドの呼び出しが深くなりすぎました（このツールで扱える深さは ${MAX_CALL_DEPTH.toLocaleString()} 段までです）。`

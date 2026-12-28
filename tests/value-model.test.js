@@ -184,3 +184,15 @@ test('ArithmeticException の日本語の説明は、メッセージに合わせ
   ];
   for (const [body, want] of cases) assert.equal(message(body), `実行時エラー（3行目）: ${want}`);
 });
+
+test('split：まだ置き換えられない正規表現は、違う答えを出さずに「まだ対応していません」と知らせる（台帳 XR-069）', () => {
+  const run = (re) => new JavaDebugger(`public class Main {\n    public static void main(String[] args) {\n        System.out.println("a b".split("${re}").length);\n    }\n}\n`);
+  // 文字の種類の名前・入れ子の [ ]・&&・JS にない記号・途中で終わる \\・JS が読めない書き方
+  for (const re of ['\\\\p{IsHan}', '[a[b]]', '[a-z&&b]', '\\\\G', '\\\\', '(a']) {
+    assert.throws(() => run(re), /まだ対応していません/, re);
+  }
+  // [ ] の中の \\s・\\S・\\p{…}・\\Q…\\E は置き換える
+  for (const [re, n] of [['[\\\\s,]', 2], ['[\\\\S]', 2], ['[\\\\p{Blank}]', 2], ['\\\\Q b', 1]]) {
+    assert.deepEqual(joinConsoleLines(run(re).consoleLogs).map(l => l.text), [String(n)], re);
+  }
+});

@@ -12,6 +12,7 @@
  * （ArrayList<Integer> → 'ArrayList<Integer>'。ADR-007）。自作の総称クラス・メソッドの型パラメータは typeParams（ADR-015）。var は 'var'。
  */
 import { parser } from '@lezer/java';
+import { isBlank, stripLeading, stripTrailing } from './strings.js';
 import { registerEnglish, whatToEnglish } from './messages-en.js';
 
 /** 構文エラー（コンパイルエラーのうち、構文の誤り）。message は日本語の説明、javac は本物の javac の文面 */
@@ -129,34 +130,55 @@ function unescape(body) {
 function textBlockValue(raw) {
   const inner = raw.slice(3, -3).replace(/^[ \t]*\r?\n/, '');
   const lines = inner.split(/\r?\n/);
-  const sig = lines.filter((l, i) => l.trim() !== '' || i === lines.length - 1);
-  const indent = Math.min(...sig.map(l => l.match(/^[ \t]*/)[0].length));
-  return unescape(lines.map(l => l.slice(indent).replace(/[ \t]+$/, '')).join('\n'));
+  const sig = lines.filter((l, i) => !isBlank(l) || i === lines.length - 1);
+  const indent = Math.min(...sig.map(l => l.length - stripLeading(l).length));
+  return unescape(lines.map(l => stripTrailing(l.slice(indent))).join('\n'));
 }
 
 /**
- * Java のソースを AST に変換する。
- * @param {string} src
- * @returns {object} Program
- * @throws {JavaSyntaxError}
- */
-/**
- * 入れ子の型引数の閉じかっこ（Map<String, List<Integer>> m）を、@lezer/java はシフト演算子の >> として読んでしまう。
- * 型の文脈（大文字で始まる型名の < が閉じていない所）で、>> のあとに空白が続くときだけ、同じ長さの「> >」に置き換える
- * （文字の位置が変わらないので、ハイライトの位置はずれない。ADR-007）
+ * 入れ子の型引数の閉じかっこ（new HashMap<A, List<B>>()）を、@lezer/java はシフト演算子の >>・>>> として読んでしまう。
+ * 型引数を閉じる > の間に空白を差し込んだ写しを作って読ませ、位置は back で元のソースに戻す（ハイライトの位置はずれない。
+ * ADR-007、台帳 XR-069）。型引数かどうかは、> から前へ、型に書ける文字だけをたどって「型名<」が > の数だけあるかで決める
+ * @returns {{ src: string, back: (off: number) => number }}
  */
 export function splitGenericClosers(src) {
-  return src.replace(/>> /g, (m, off) => {
-    // 同じ行の、この位置より前で閉じていない「型名<」の数（2 つ以上なら入れ子の型引数の閉じかっこ）
-    const line = src.slice(src.lastIndexOf('\n', off - 1) + 1, off);
-    let depth = 0;
-    // 型名の直後の < と、総称メソッドの型パラメータの < （<T extends Comparable<T>> T max の先頭。ADR-015）を数える
-    for (const t of line.matchAll(/[A-Z]\w*\s*<|(<)(?=\s*[A-Z]\w*\s*(?:extends\b|,|>))|[<>]/g)) {
-      if (t[0] === '>') depth = Math.max(0, depth - 1);
-      else if (t[0] !== '<' || t[1]) depth++;
-    }
-    return depth >= 2 ? '> >' : m;
-  });
+  const at = [];   // 空白を差し込む位置（元のソースの位置。小さい順）
+  const b = src.includes('>>') ? blankLiterals(src) : '';
+  for (const m of b.matchAll(/>>+/g)) {
+    // 後ろがシフトの右の値（数・符号・文字）なら型引数ではない
+    if (/^\s*[\d\-+~!'"=]/.test(b.slice(m.index + m[0].length))) continue;
+    if (closesTypeArgs(b, m.index, m[0].length)) for (let k = 1; k < m[0].length; k++) at.push(m.index + k);
+  }
+  if (!at.length) return { src, back: (off) => off };
+  let out = '', from = 0;
+  for (const p of at) { out += `${src.slice(from, p)} `; from = p; }
+  const inserted = at.map((p, k) => p + k);   // 差し込んだ空白の、写しの中での位置
+  return {
+    src: out + src.slice(from),
+    back: (off) => {
+      let lo = 0, hi = inserted.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (inserted[mid] < off) lo = mid + 1; else hi = mid; }
+      return off - lo;
+    },
+  };
+}
+
+/** 位置 at から n 個並んだ > が、どれも型引数の閉じかっこか */
+function closesTypeArgs(b, at, n) {
+  let depth = n;
+  for (let i = at - 1; i >= 0; i--) {
+    const c = b[i];
+    if (c === '>') { if (b[i - 1] === '-') return false; depth++; }
+    else if (c === '<') {
+      // < の前は型の名前（大文字で始まる）か、総称メソッドの型パラメータの始まり（static <T extends Comparable<T>> T max）
+      const before = b.slice(Math.max(0, i - 200), i);
+      const typeName = /(?:^|[^\w$])[A-Z][\w$]*\s*$/.test(before);
+      const opener = /(?:^|[\s{};.])$/.test(before) && /^<\s*(?:[A-Z?]|int\b|long\b|double\b|char\b|boolean\b)/.test(b.slice(i, i + 12));
+      if (!typeName && !opener) return false;
+      if (--depth === 0) return true;
+    } else if (c === '&' ? b[i - 1] === '&' || b[i + 1] === '&' : !/[\w$\s,.?[\]]/.test(c)) return false;
+  }
+  return false;
 }
 
 /**
@@ -245,11 +267,18 @@ export function maskSwitchPatterns(src) {
   return { masked: out.join(''), patterns, nullDefaults, recordPattern };
 }
 
-export function parse(src) {
-  src = splitGenericClosers(src);
+/**
+ * Java のソースを AST に変換する。
+ * @param {string} source
+ * @returns {object} Program
+ * @throws {JavaSyntaxError}
+ */
+export function parse(source) {
+  const { src, back } = splitGenericClosers(source);   // ここから先の位置は写し（src）のもの。外に出すときに back で戻す
   const sw = maskSwitchPatterns(src);
   const tree = parser.parse(maskModuleWords(sw.masked));
-  const pm = makePosMapper(src);
+  const pm0 = makePosMapper(source);
+  const pm = { loc: (o) => pm0.loc(back(o)), end: (o) => pm0.end(back(o)), line: (o) => pm0.line(back(o)) };
   if (sw.recordPattern !== null) {
     const p = pm.loc(sw.recordPattern);
     throw new JavaUnsupportedError('レコードのパターン（case 型(…)）', p.line, p.column);
@@ -265,7 +294,8 @@ export function parse(src) {
     throw new JavaSyntaxError(msg, line, 1, javac);
   }
 
-  const text = (n) => src.slice(n.from, n.to);
+  const text = (n) => source.slice(back(n.from), back(n.to));
+  const range = (n) => [back(n.from), back(n.to)];
   const kids = (n) => {
     const out = [];
     for (let c = n.firstChild; c; c = c.nextSibling) if (c.name !== 'LineComment' && c.name !== 'BlockComment') out.push(c);
@@ -274,7 +304,7 @@ export function parse(src) {
   const child = (n, ...names) => kids(n).find(c => names.includes(c.name)) ?? null;
   const children = (n, ...names) => kids(n).filter(c => names.includes(c.name));
   const mk = (type, n, props) => ({
-    type, ...props, loc: pm.loc(n.from), end: STATEMENT_TYPES.has(type) ? null : pm.end(n.to), range: [n.from, n.to],
+    type, ...props, loc: pm.loc(n.from), end: STATEMENT_TYPES.has(type) ? null : pm.end(n.to), range: range(n),
   });
   const unsupported = (what, n) => { const p = pm.loc(n.from); throw new JavaUnsupportedError(what, p.line, p.column); };
   const qualifiedImports = [];   // 完全な名前で書いた java.util などのクラス（import したものとして数える）
@@ -362,6 +392,9 @@ export function parse(src) {
     });
   }
 
+  /** 名前の後ろに書いた []（String args[]・int board[][]）の分の型の続き */
+  const dimsOf = (n) => '[]'.repeat(children(n, 'Dimension').length);
+
   /** 引数の並び。最後の T... xs（可変長引数）は T[] xs にして、varargs の印を付ける（ADR-020） */
   function params(fp) {
     const ps = children(fp, 'FormalParameter', 'SpreadParameter');
@@ -370,7 +403,7 @@ export function parse(src) {
     return ps.map(p => {
       const def = child(p, 'Definition') ?? child(child(p, 'VariableDeclarator'), 'Definition');
       const spread = p.name === 'SpreadParameter';
-      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) + (spread ? '[]' : ''), ...(spread ? { varargs: true } : {}) });
+      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) + (spread ? '[]' : '') + dimsOf(p), ...(spread ? { varargs: true } : {}) });
     });
   }
 
@@ -572,7 +605,7 @@ export function parse(src) {
         const colon = ks.findIndex(c => c.name === ':');
         return mk('ForOfStatement', n, {
           left: mk('Identifier', def, { name: text(def) }),
-          varType: typeOf(typeChild(spec)),
+          varType: typeOf(typeChild(spec)) + dimsOf(spec),
           final: modifiers(spec).includes('final'),
           right: expr(ks[colon + 1]),
           body: bodyStmt(n),
@@ -594,7 +627,7 @@ export function parse(src) {
         const resources = n.name === 'TryStatement' ? undefined : children(child(n, 'ResourceSpecification'), 'Resource').map(r => {
           const def = child(r, 'Definition');
           // close() の呼び出しのイベントの位置（資源の変数の名前・式。ADR-020）
-          const closeNode = (n) => ({ type: 'ResourceClose', loc: pm.loc(n.from), end: pm.end(n.to), range: [n.from, n.to] });
+          const closeNode = (n) => ({ type: 'ResourceClose', loc: pm.loc(n.from), end: pm.end(n.to), range: range(n) });
           if (!def) return Object.assign(expr(kids(r)[0]), { closeNode: closeNode(kids(r)[0]) });
           const t = typeOf(typeChild(r));
           const initNode = kids(r).find(c => c.from > def.to && c.name !== 'AssignOp');
@@ -788,7 +821,7 @@ export function parse(src) {
         // -2147483648・-9223372036854775808L は、符号まで含めて 1 つのリテラル（JLS 3.10.1）
         if (text(op) === '-' && a.name === 'IntegerLiteral') {
           const l = literal(a);
-          if (l.decimal) return { ...l, value: (-BigInt(l.value)).toString(), raw: `-${l.raw}`, loc: pm.loc(n.from), end: pm.end(n.to), range: [n.from, n.to] };
+          if (l.decimal) return { ...l, value: (-BigInt(l.value)).toString(), raw: `-${l.raw}`, loc: pm.loc(n.from), end: pm.end(n.to), range: range(n) };
         }
         return mk('UnaryExpression', n, { operator: text(op), prefix: true, argument: expr(a) });
       }
@@ -904,5 +937,5 @@ export function parse(src) {
     body.push(classDecl(c, nested));
     body.push(...nested);
   }
-  return { type: 'Program', body, imports: [...imports, ...qualifiedImports], loc: { line: 1, column: 1 }, end: null, range: [0, src.length] };
+  return { type: 'Program', body, imports: [...imports, ...qualifiedImports], loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
 }

@@ -249,7 +249,12 @@ function assignable(from, to, classes, node) {
   // Number には、数のラッパー型と、包めば数のラッパー型になるプリミティブ型が入る（ADR-026）
   if (to === 'Number') return NUMBER_BOXES.has(from) || NUMBER_BOXES.has(boxType(from));
   if (isPrimitiveType(from)) return boxType(from) === to;   // ボクシング（int → Integer）
-  if (isArrayType(from) || isArrayType(to)) return from === to;
+  // 参照型の配列は、要素の型が入るなら入る（Integer[] → Object[]・Number[]。int[] は Object[] に入らない。JLS 4.10.3、台帳 XR-069）
+  if (isArrayType(from) && isArrayType(to)) {
+    const fe = elemTypeOf(from), te = elemTypeOf(to);
+    return !isPrimitiveType(fe) && !isPrimitiveType(te) && assignable(fe, te, classes);
+  }
+  if (isArrayType(from) || isArrayType(to)) return false;
   // ジェネリクス：型の名前が継承の関係にあり、型引数が同じ（<> や型引数なしはどれとも合う）
   const fb = baseType(from), tb = baseType(to);
   // 自作のクラスから、実装したインターフェースの型（RangeIterator → Iterator<Integer>。ADR-021）
@@ -338,7 +343,7 @@ function incompatible(from, to, loc) {
 const STRING_METHODS = {
   length: 'int', charAt: 'char', substring: 'String', indexOf: 'int', lastIndexOf: 'int', equals: 'boolean',
   equalsIgnoreCase: 'boolean', compareTo: 'int', isEmpty: 'boolean', isBlank: 'boolean', contains: 'boolean',
-  startsWith: 'boolean', endsWith: 'boolean', toUpperCase: 'String', toLowerCase: 'String', trim: 'String', strip: 'String',
+  startsWith: 'boolean', endsWith: 'boolean', toUpperCase: 'String', toLowerCase: 'String', trim: 'String', strip: 'String', stripLeading: 'String', stripTrailing: 'String',
   concat: 'String', repeat: 'String', replace: 'String', toCharArray: 'char[]', split: 'String[]', hashCode: 'int',
   toString: 'String', intern: 'String', formatted: 'String',
 };
@@ -388,12 +393,25 @@ function mathReturn(m, args) {
   return i < 0 ? null : m.rets?.[i] ?? m.params[i][0];
 }
 
+/** 文字列や数をラッパー型にするメソッドの引数の形（Long.valueOf(true) や Integer.parseInt(5) は誤り。台帳 XR-069） */
+const L1 = { params: [['long']] }, L2 = { params: [['long', 'long']] };
+const WRAPPER_STATIC = {
+  Integer: { parseInt: { params: [['String'], ['String', 'int']] }, valueOf: { params: [['String'], ['String', 'int'], ['int']] } },
+  Long: {
+    parseLong: { params: [['String'], ['String', 'int']] }, valueOf: { params: [['String'], ['String', 'int'], ['long']] },
+    toString: { params: [['long'], ['long', 'int']] }, toBinaryString: L1, toHexString: L1, compare: L2, sum: L2, max: L2, min: L2,
+  },
+  Double: { parseDouble: { params: [['String']] }, valueOf: { params: [['String'], ['double']] } },
+};
+
 const STATIC_RETURNS = {
   Math: Object.fromEntries(Object.entries(MATH_METHODS).map(([k, m]) => [k, (args) => mathReturn(m, args)])),
   Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
   Integer: { parseInt: 'int', valueOf: 'Integer', toString: 'String', toBinaryString: 'String', toHexString: 'String', compare: 'int', sum: 'int', max: 'int', min: 'int' },
-  Double: { parseDouble: 'double', toString: 'String', isNaN: 'boolean', compare: 'int' },
+  Long: { parseLong: 'long', valueOf: 'Long', toString: 'String', toBinaryString: 'String', toHexString: 'String', compare: 'int', sum: 'long', max: 'long', min: 'long' },
+  Double: { parseDouble: 'double', valueOf: 'Double', toString: 'String', isNaN: 'boolean', compare: 'int' },
   Character: {
+    valueOf: 'Character', toString: 'String',
     isDigit: 'boolean', isLetter: 'boolean', isLetterOrDigit: 'boolean', isUpperCase: 'boolean', isLowerCase: 'boolean',
     isWhitespace: 'boolean', toUpperCase: 'char', toLowerCase: 'char', getNumericValue: 'int',
   },
@@ -2343,9 +2361,16 @@ export function check(ast, classes) {
         ts.forEach((t, i) => markUnbox(n.arguments[i], t, form[i]));
         return mathReturn(MATH_METHODS[name], ts);
       }
+      const ws = WRAPPER_STATIC[b];
+      if (ws && Object.hasOwn(ws, name)) {
+        const ts = argTypes.map(t => { while (isCap(t)) t = captures.get(t).upper; return t; });
+        tableCallType(ws, b, n, name, ts, c.loc);
+        const form = ws[name].params.find(ps => ps.length === ts.length && ps.every((p, i) => isPrimitiveType(p) && ts[i] !== null && ts[i] !== 'null' && widens(unboxType(ts[i]), p)));
+        form?.forEach((p, i) => markUnbox(n.arguments[i], ts[i], p));
+      }
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
-      const r = STATIC_RETURNS[b]?.[name];
+      const r = Object.hasOwn(STATIC_RETURNS[b] ?? {}, name) ? STATIC_RETURNS[b][name] : null;   // JS の valueOf・toString を拾わない
       return typeof r === 'function' ? r(argTypes) : r ?? null;
     }
     if (ot.startsWith('class:')) {
@@ -2365,7 +2390,7 @@ export function check(ast, classes) {
       return SCANNER_METHODS[name];
     }
     if (ot === 'Random' && !classes.has('Random')) return randomCallType(n, name, argTypes, c.loc);
-    if (ot === 'String') return STRING_METHODS[name] ?? null;
+    if (ot === 'String') return Object.hasOwn(STRING_METHODS, name) ? STRING_METHODS[name] : null;
     if (STREAM_TYPES.has(baseType(ot)) && !classes.has(baseType(ot))) return streamCallType(n, name, ot, argTypes, fnTargets, c.loc);
     // コレクションの、ラムダ式を受け取るメソッド（ADR-010）
     const lam = lambdaMethodType(n, ot, name, argTypes, fnTargets);
@@ -2793,14 +2818,26 @@ export function check(ast, classes) {
         if (tvars.has(baseType(n.targetType.replace(/(\[\])+$/, '')))) {
           markType(n, 'erasedType', substType(n.targetType, Object.fromEntries([...tvars].map(([k, b]) => [k, b ? baseType(b) : 'Object']))));
         }
-        if (t !== null && isPrimitiveType(n.targetType) !== isPrimitiveType(t) && t !== 'null') {
-          if (!(t === 'Object' || n.targetType === 'Object')) {
-            throw err(`${t} は ${n.targetType} にキャストできません（文字列と数の変換は Integer.parseInt・String.valueOf を使います）`, n.loc, `incompatible types: ${t} cannot be converted to ${n.targetType}`);
+        const bad = (hint = '') => err(`${t} は ${n.targetType} にキャストできません${hint}`, n.loc, `incompatible types: ${t} cannot be converted to ${n.targetType}`);
+        const strNum = '（文字列と数の変換は Integer.parseInt・String.valueOf を使います）';
+        if (t === null || t === 'null') { if (t === 'null' && isPrimitiveType(n.targetType)) throw err(`null は ${n.targetType} にキャストできません`, n.loc, `incompatible types: <null> cannot be converted to ${n.targetType}`); }
+        else if (isPrimitiveType(n.targetType) && !isPrimitiveType(t)) {
+          // 参照型 → 基本型（JLS 5.5）：ラッパー型は、取り出してから広げる向きだけ（(double) Integer は書ける、(char) Integer は書けない）。
+          // Object・Number などは、その基本型のラッパー型だと確かめてから取り出す（中が Integer の Object に (double) は ClassCastException）
+          const box = boxType(n.targetType);
+          if (BOXES[t]) {
+            if (!widens(BOXES[t], n.targetType)) throw bad();
+            markUnbox(n.argument, t, n.targetType);
+          } else {
+            if (!assignable(box, tvars.has(t) ? tvars.get(t) ?? 'Object' : t, classes)) throw bad(strNum);
+            markType(n, 'unboxCast', box);
+            markUnbox(n.argument, box, n.targetType);
           }
+        } else if (isPrimitiveType(t) && !isPrimitiveType(n.targetType)) {
+          // 基本型 → 参照型：包んだ型が入るもの（(Integer) 5・(Object) 5・(Number) 5）だけ。(Double) 5 は書けない
+          if (!assignable(boxType(t), n.targetType, classes)) throw bad(strNum);
         }
-        if (t === 'boolean' && n.targetType !== 'boolean' && isPrimitiveType(n.targetType)) {
-          throw err(`boolean は ${n.targetType} にキャストできません`, n.loc, `incompatible types: boolean cannot be converted to ${n.targetType}`);
-        }
+        if (t !== n.targetType && isPrimitiveType(t ?? '') && isPrimitiveType(n.targetType) && (t === 'boolean' || n.targetType === 'boolean')) throw bad();
         return n.targetType;
       }
       case 'InstanceofExpression':

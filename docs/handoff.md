@@ -2,11 +2,11 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-28。台帳 XR-066 の Java の分（HAR-023）を写した。確認は通った。java-interpreter は 0.1.7 まで公開済み）
+## 0. 最新（2026-12-28。深い再帰の画面のテストを単独で流す形（HAR-023、台帳 XR-066）を写して push した。java-interpreter は 0.1.7 まで公開済み。残っている作業はない）
 
 ### 今の状態
 
-- **HAR-023（台帳 XR-066 の Java の分）＝ 確認は通った。push と CI の結果は次の引継ぎの更新で書く**：田中さん「XRを読んで進めてください」。深い再帰の画面のテストを単独で流す形を CppVisualizer の HAR-043 から写した（[HAR-023](harness/HAR-023-deep-recursion-alone.md)）。変えたもの：`scripts/lib/alone-tests.mjs`・`scripts/test.mjs`（新しい）、`coverage-check.mjs`・`harness-stamp.mjs`・`mutation-check.mjs`・`commit-gate.py`・`package.json`・`tests/harness.test.js`・CLAUDE.md・ハーネスの README。ハーネスと文書のテスト 52 件は通った。3 つの確認（`--defer-alone`）と `npm run test:alone` も通った（表示は 35 本・2485 件同じ、わざと壊す確認（mutation）44 通り）
+- **HAR-023（台帳 XR-066 の Java の分）＝ 済み・コミット `28ea29e`・push 済み（CI run 52249549280 の build 成功）**：田中さん「XRを読んで進めてください」「確認が通ったらコミットして push まで進めてください」。深い再帰の画面のテストを単独で流す形を CppVisualizer の HAR-043 から写した（[HAR-023](harness/HAR-023-deep-recursion-alone.md)）。変えたもの：`scripts/lib/alone-tests.mjs`・`scripts/test.mjs`（新しい）、`coverage-check.mjs`・`harness-stamp.mjs`・`mutation-check.mjs`・`commit-gate.py`・`package.json`・`tests/harness.test.js`・CLAUDE.md・ハーネスの README。ハーネスと文書のテスト 52 件は通った。3 つの確認（`--defer-alone`）と `npm run test:alone` も通った（表示は 35 本・2485 件同じ、わざと壊す確認（mutation）44 通り）。公開はしていない（表示は変わらない）。台帳 XR-066 は、4 つのリポジトリとも済んだので done にした（`41de18e`。push 済み）
 - **0.1.3**（`9ca7017`）：スレッド・ADR-022・024〜026 をライブラリに入れた。デッドロック・shutdown() 忘れは `runtime-error`（`'Deadlock'`・`'PoolNotShutdown'`）、ほかのスレッドの例外の 1 行は `stderr`、`flows`・`races` は Go と同じ形（ADR-023 の追記（ライブラリ））。Release `java-interpreter-v0.1.3`、公開 run 49052385952 成功
 - **0.1.4**（`f47c2ba`）：ラベルつきの break／continue（[ADR-027](adr/ADR-027-labeled-break-continue.md)。新しいノード型は作らず、ラベルの付いた文に列挙されない `labels`。トレースの形・画面は同じ）。CI run 49054409322 build 成功、Release `java-interpreter-v0.1.4`、公開 run 49054656083 は build・deploy とも成功（公開版の `lib/java-interpreter-0.1.4.js` と、最新の `lib/java-interpreter.js` が 0.1.4 なのを確かめた）。田中さん「確認が通ったら push と 0.1.4 の Release まで進めてください」
 - **0.1.5**（`9084f48`）：`main` が捕まえられなかった例外で終わっても、本物と同じく、ほかのスレッドが終わるまで動かしてから `main` の例外で終える（画面も同じ。後で進めなくなったら `'Deadlock'` で、main の 1 行は `stderr`。ADR-023 の追記（ライブラリ）例 6、本物との比べ `tests/cases/uncaught_main_with_thread.java`）。0.1.4 と比べて違うのはこの題材だけ。CI run 49056254794 成功、Release `java-interpreter-v0.1.5`、公開 run 49056445326 は build・deploy とも成功（公開版の `lib/java-interpreter-0.1.5.js` が 200、最新の `lib/java-interpreter.js` が 0.1.5）。田中さん「確認が通ったら push と 0.1.5 の Release まで進めてください」
@@ -19,9 +19,8 @@
 
 ### 次にやること
 
-1. HAR-023 の続き：確認が通ったら、HAR-023 の「結果」を書いてコミットし、台帳 XR-066 の JavaVisualizer の行を「済み」にする（PyVisualizer の分は、そのリポジトリのセッションが作業中）。push もしてよい（田中さん「確認が通ったらコミットして push まで進めてください」「台帳 XR-066 の push も進めてください」2026-12-28）
-2. 画面に新しいタグ `multilang-2026.12.15`（JS の入力欄。JS のプロファイルと文書だけ）ができた。依頼元によると Java の画面は 35 本とも違い 0 で、`VISUALIZER_REF` は急いで上げなくてよい（次に画面のタグを上げるときに一緒に）
-3. XR-066 のほかに、台帳の「まだ」に Java で直すものはない。次の作業は田中さんに尋ねる
+1. 画面に新しいタグ `multilang-2026.12.15`（JS の入力欄。JS のプロファイルと文書だけ）ができた。依頼元によると Java の画面は 35 本とも違い 0 で、`VISUALIZER_REF` は急いで上げなくてよい（次に画面のタグを上げるときに一緒に）
+2. 台帳の「まだ」に Java で直すものはない。次の作業は田中さんに尋ねる
 
 ### 利用者とのやり取りで決まっていること
 

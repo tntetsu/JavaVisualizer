@@ -15,6 +15,7 @@ import {
   JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num,
 } from './values.js';
 import { JClass, ObjectClass, makeObject } from './objects.js';
+import { isBigInteger, bigCompare } from './bigint.js';
 import { JBuiltin, createRandom } from './builtins.js';
 
 const S = (s) => makeString(s);
@@ -33,6 +34,7 @@ export function naturalCompare(a, b, ctx) {
     for (let i = 0; i < n; i++) if (a.s.charCodeAt(i) !== b.s.charCodeAt(i)) return a.s.charCodeAt(i) - b.s.charCodeAt(i);
     return a.s.length - b.s.length;
   }
+  if (isBigInteger(a) && isBigInteger(b)) return bigCompare(a, b);   // ADR-037
   if (isBool(a) && isBool(b)) return (a ? 1 : 0) - (b ? 1 : 0);
   if (isLong(a) && isLong(b)) return a < b ? -1 : a > b ? 1 : 0;
   if ((isInt(a) || isDouble(a) || isChar(a)) && (isInt(b) || isDouble(b) || isChar(b))) {

@@ -234,6 +234,11 @@ public class TraceStates {
                 ObjectReference sync = (ObjectReference) o.getValue(fieldOf(t, "sync"));
                 return "CountDownLatch(" + repr(sync.getValue(fieldOf(sync.referenceType(), "state")), depth) + ")";
             }
+            case "java.math.BigInteger" -> {   // ADR-037：符号と、上からの 32 ビットごとの組
+                java.math.BigInteger b = java.math.BigInteger.ZERO;
+                for (Value w : ((ArrayReference) o.getValue(t.fieldByName("mag"))).getValues()) b = b.shiftLeft(32).add(java.math.BigInteger.valueOf(((IntegerValue) w).value() & 0xffffffffL));
+                return (((IntegerValue) o.getValue(t.fieldByName("signum"))).value() < 0 ? b.negate() : b).toString();
+            }
             case "java.util.ArrayList" -> {
                 int size = ((IntegerValue) o.getValue(t.fieldByName("size"))).value();
                 ArrayReference data = (ArrayReference) o.getValue(t.fieldByName("elementData"));

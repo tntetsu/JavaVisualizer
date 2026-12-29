@@ -53,6 +53,7 @@ const METHODS = {
   Runnable: 'run',
   PrintStream: 'append,charset,checkError,close,flush,format,nullOutputStream,print,printf,println,write,writeBytes',
   InputStream: 'available,close,mark,markSupported,nullInputStream,read,readAllBytes,readNBytes,reset,skip,skipNBytes,transferTo',
+  BigInteger: 'abs,add,and,andNot,bitCount,bitLength,byteValue,byteValueExact,clearBit,compareTo,divide,divideAndRemainder,doubleValue,flipBit,floatValue,gcd,getLowestSetBit,intValue,intValueExact,isProbablePrime,longValue,longValueExact,max,min,mod,modInverse,modPow,multiply,negate,nextProbablePrime,not,or,parallelMultiply,pow,probablePrime,remainder,setBit,shiftLeft,shiftRight,shortValue,shortValueExact,signum,sqrt,sqrtAndRemainder,subtract,testBit,toByteArray,valueOf,xor',
   List: 'add,addAll,addFirst,addLast,clear,contains,containsAll,copyOf,forEach,get,getFirst,getLast,indexOf,isEmpty,iterator,lastIndexOf,listIterator,of,parallelStream,remove,removeAll,removeFirst,removeIf,removeLast,replaceAll,retainAll,reversed,set,size,sort,spliterator,stream,subList,toArray',
   ArrayList: 'add,addAll,addFirst,addLast,clear,clone,contains,containsAll,ensureCapacity,forEach,get,getFirst,getLast,indexOf,isEmpty,iterator,lastIndexOf,listIterator,parallelStream,remove,removeAll,removeFirst,removeIf,removeLast,replaceAll,retainAll,reversed,set,size,sort,spliterator,stream,subList,toArray,trimToSize',
   LinkedList: 'add,addAll,addFirst,addLast,clear,clone,contains,containsAll,descendingIterator,element,forEach,get,getFirst,getLast,indexOf,isEmpty,iterator,lastIndexOf,listIterator,offer,offerFirst,offerLast,parallelStream,peek,peekFirst,peekLast,poll,pollFirst,pollLast,pop,push,remove,removeAll,removeFirst,removeFirstOccurrence,removeIf,removeLast,removeLastOccurrence,replaceAll,retainAll,reversed,set,size,sort,spliterator,stream,subList,toArray',
@@ -128,6 +129,7 @@ const FIELDS = {
   Byte: 'BYTES,MAX_VALUE,MIN_VALUE,SIZE,TYPE',
   System: 'err,in,out',
   Thread: 'MAX_PRIORITY,MIN_PRIORITY,NORM_PRIORITY',
+  BigInteger: 'ONE,TEN,TWO,ZERO',
   Collections: 'EMPTY_LIST,EMPTY_MAP,EMPTY_SET',
   TimeUnit: 'DAYS,HOURS,MICROSECONDS,MILLISECONDS,MINUTES,NANOSECONDS,SECONDS',
 };

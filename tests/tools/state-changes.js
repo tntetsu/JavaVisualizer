@@ -3,7 +3,7 @@
  *
  * 本物の Java 側（tests/tools/TraceStates.java）と同じ時点・同じ書き方にする。
  */
-import { isArray, isList, isSet, isMap, isEntry, isLambda, isObject, isString, isChar, isDouble, doubleToString, quoteString } from '../../src/engine/values.js';
+import { isArray, isList, isSet, isMap, isEntry, isLambda, isObject, isBigInteger, isString, isChar, isDouble, doubleToString, quoteString } from '../../src/engine/values.js';
 import { isStringBuilder } from '../../src/engine/collections.js';
 import { isThrowable, ObjectClass, AtomicIntegerClass, ThreadClass, ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass } from '../../src/engine/objects.js';
 import { isBuiltin } from '../../src/engine/builtins.js';
@@ -39,6 +39,7 @@ export function srepr(v, depth = 0) {
   if (isEntry(v)) return depth >= 3 ? '…=…' : `${srepr(v.key, depth + 1)}=${srepr(v.value, depth + 1)}`;
   if (isList(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
   if (isArray(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
+  if (isBigInteger(v)) return String(v);   // ADR-037
   if (isObject(v)) {
     // 入れ子のクラスは、JDI と同じく Main$Point と書く（例外も Main$BankException）
     const cn = v.cls.local ? v.cls.binaryName : v.cls.outer ? v.cls.qualifiedName.replace(/\./g, '$') : v.cls.name;

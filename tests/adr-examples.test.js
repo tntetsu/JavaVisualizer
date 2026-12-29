@@ -1904,10 +1904,10 @@ const saysJaEn = (src, ja, en) => {
   assert.equal(e.javac, en);
 };
 
-test('ADR-034 例 1：BigInteger は「Java にはありますが、まだ対応していません」、BigIntegr はつづりの注意（日英）', () => {
-  saysJaEn(main('        BigInteger b = null;'), 'BigInteger（java.math.BigInteger）は Java にはありますが、このツールはまだ対応していません', 'java.math.BigInteger exists in Java, but it is not supported yet');
-  saysJaEn(main('        System.out.println(BigInteger.valueOf(3));'), 'は Java にはありますが、', 'java.math.BigInteger exists in Java, but it is not supported yet');
-  saysJaEn(main('        BigIntegr b = null;'), '型 BigIntegr が見つかりません（クラス名のつづりを確かめてください）', 'cannot find symbol');
+test('ADR-034 例 1：BigDecimal は「Java にはありますが、まだ対応していません」、BigDecimol はつづりの注意（日英）', () => {
+  saysJaEn(main('        BigDecimal b = null;'), 'BigDecimal（java.math.BigDecimal）は Java にはありますが、このツールはまだ対応していません', 'java.math.BigDecimal exists in Java, but it is not supported yet');
+  saysJaEn(main('        System.out.println(BigDecimal.valueOf(3));'), 'は Java にはありますが、', 'java.math.BigDecimal exists in Java, but it is not supported yet');
+  saysJaEn(main('        BigDecimol b = null;'), '型 BigDecimol が見つかりません（クラス名のつづりを確かめてください）', 'cannot find symbol');
   saysJaEn(main('        System.out.println(java.util.Lisst.of(1));'), '「Lisst」という変数は宣言されていません', 'cannot find symbol');
 });
 
@@ -2076,4 +2076,43 @@ test('ADR-036 例 5：Arrays.sort(配列) は、自作の compareTo・enum の�
   const P = '    static class P implements Comparable<P> { int k; P(int k) { this.k = k; } public int compareTo(P o) { return k - o.k; } public String toString() { return "P" + k; } }';
   assert.deepEqual(output(`import java.util.*;\n${withMethods(P, '        P[] ps = { new P(5), new P(4), new P(9) };\n        Arrays.sort(ps);\n        System.out.println(Arrays.toString(ps));')}`), ['[P4, P5, P9]']);
   assert.deepEqual(output(`import java.util.*;\n${main('        String[] s = { "b", null };\n        try { Arrays.sort(s); } catch (NullPointerException e) { System.out.println("npe"); }')}`), ['npe']);
+});
+
+// ── ADR-037 BigInteger と、== で比べられる型の組 ──
+
+const big = (...body) => `import java.math.BigInteger;\n${main(body.map(l => `        ${l}`).join('\n'))}`;
+
+test('ADR-037 例 1：階乗の途中の BigInteger は、変数の値が数で見える', () => {
+  const src = big('BigInteger r = BigInteger.ONE;', 'for (int i = 2; i <= 30; i++) {', '    r = r.multiply(BigInteger.valueOf(i));', '}', 'System.out.println(r);');
+  assert.deepEqual(output(src), ['265252859812191058636308480000000']);
+  const { trace } = new JavaDebugger(src);
+  const seen = [...new Set(trace.map(e => e.env.find(f => 'r' in f)?.r).filter(v => v !== undefined && v !== null).map(v => javai.repr(v)))];
+  assert.deepEqual(seen.slice(0, 4), ['1', '2', '6', '24']);
+  assert.equal(trace.find(e => e.callStack.at(-1)?.varTypes?.r).callStack.at(-1).varTypes.r, 'BigInteger');
+});
+
+test('ADR-037 例 2：BigInteger は + で足せない。a.add(5) も誤り。toByteArray は「まだ対応していません」', () => {
+  const bad = (line) => { const e = compileError(big('BigInteger a = BigInteger.TEN;', line)); return [e.loc.line, e.javac]; };
+  assert.deepEqual(bad('BigInteger b = a + a;'), [5, "bad operand types for binary operator '+'"]);
+  assert.deepEqual(bad('BigInteger b = a.add(5);'), [5, 'no suitable method found for add(int)']);
+  assert.deepEqual(bad('byte[] b = a.toByteArray();'), [5, 'BigInteger.toByteArray(…) exists in Java, but it is not supported yet']);
+});
+
+test('ADR-037 例 3：BigInteger.valueOf(500) どうしの == は false、equals は true。valueOf(5) は同じ物', () => {
+  assert.deepEqual(output(big('BigInteger a = BigInteger.valueOf(500), b = BigInteger.valueOf(500);', 'System.out.println((a == b) + " " + a.equals(b) + " " + (BigInteger.valueOf(5) == BigInteger.valueOf(5)));')), ['false true true']);
+});
+
+test("ADR-037 例 4：s == 'a'・s == 5 はコンパイルエラー。Object と String、Number と Integer は比べられる", () => {
+  for (const [c, javac, ja] of [["s == 'a'", "bad operand types for binary operator '=='", /1 文字の文字列は "a" のように/], ['s != 5', "bad operand types for binary operator '!='", /String と int は比べられません/], ['w == s', 'incomparable types: Integer and String', /Integer と String は比べられません/]]) {
+    const e = compileError(main(`        String s = "a"; Integer w = 5;\n        System.out.println(${c});`));
+    assert.deepEqual([e?.loc.line, e?.javac], [4, javac], c);
+    assert.match(e.message, ja);
+  }
+  assert.deepEqual(output(main('        String s = "a"; Integer w = 5; Object o = s; Number n = w;\n        System.out.println((o == s) + " " + (n == w) + " " + (w == 5) + " " + (s == null));')), ['true true true false']);
+});
+
+test('ADR-037：BigInteger の JSON の形・repr・typeName', () => {
+  const { trace } = new JavaDebugger(big('BigInteger r = BigInteger.TWO.pow(70);', 'System.out.println(r);'));
+  const r = trace.at(-1).env.find(f => 'r' in f)?.r ?? trace.findLast(e => e.env.some(f => f.r)).env.find(f => f.r).r;
+  assert.deepEqual([javai.toJSON(r), javai.repr(r), javai.typeName(r)], [{ type: 'BigInteger', value: '1180591620717411303424' }, '1180591620717411303424', 'BigInteger']);
 });

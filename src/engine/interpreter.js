@@ -28,6 +28,7 @@ import {
   ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS, lookupOrder,
 } from './objects.js';
 import { Threads } from './threads.js';
+import { BIGINTEGER_METHODS, isBigInteger, bigHashCode, parseBigInteger, callBigIntegerMethod } from './bigint.js';
 import { missingMethod, missingField, missingInherited } from './known-names.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom, JBuiltin } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
@@ -532,6 +533,7 @@ export function stringOf(v, rt, inherited = false) {
 export function javaEquals(a, b, rt) {
   if (a === null || b === null) return a === b;
   if (isString(a)) return isString(b) && a.s === b.s;
+  if (isBigInteger(a)) return isBigInteger(b) && a.v === b.v;   // ADR-037
   if (isList(a) && NON_LIST_KINDS.has(a.__jlist)) return a === b;   // ArrayDeque・PriorityQueue は Object の equals（ADR-019）
   if (isList(a)) return callListMethod(a, 'equals', [b], rt.bctx) === true;
   if (isMap(a)) return callMapMethod(a, 'equals', [b], rt.bctx) === true;
@@ -579,6 +581,7 @@ export function javaHashCode(v, rt) {
   if (isInt(v)) return v;
   if (isLong(v)) return Number(BigInt.asIntN(32, v ^ (BigInt.asUintN(64, v) >> 32n)));
   if (isChar(v)) return v.code;
+  if (isBigInteger(v)) return bigHashCode(v);
   if (isBool(v)) return v ? 1231 : 1237;
   if (isDouble(v)) {
     const buf = new DataView(new ArrayBuffer(8));
@@ -778,6 +781,7 @@ function* lvalue(node, env, rt, d, callDepth) {
 /** 実行時のクラスの名前（getClass().getName() と同じ形。java.lang.Integer・Main$Point・[I） */
 function runtimeClassName(v) {
   if (isArray(v)) return arrayDescriptor(v.__jelem);
+  if (isBigInteger(v)) return 'java.math.BigInteger';
   if (isJObject(v)) return v.cls.binaryName;
   const n = typeName(v);
   return isString(v) ? 'java.lang.String' : isPrimitiveType(n) ? `java.lang.${boxType(n)}` : n;
@@ -1149,10 +1153,11 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
   const o = node.object;
   // ArrayList::new・HashMap::new・StringBuilder::new（組み込みのクラスのコンストラクタ）
   const lib = o.type === 'Identifier' && node.name === 'new' && !localScope(o.name, env) && !rt.classes.has(o.name) ? o.name : null;
-  if (lib && (lib === 'ArrayList' || lib === 'StringBuilder' || MAP_KINDS.has(lib) || SET_KINDS.has(lib) || QUEUE_KINDS.has(lib))) {
+  if (lib && (lib === 'ArrayList' || lib === 'StringBuilder' || lib === 'BigInteger' || MAP_KINDS.has(lib) || SET_KINDS.has(lib) || QUEUE_KINDS.has(lib))) {
     const f = { __type__: 'JLambda', name: node.text };
     const make = (args) => (lib === 'ArrayList' ? makeList(Array.isArray(args[0]) ? args[0] : [])
       : lib === 'StringBuilder' ? makeStringBuilder(args, rt.bctx)
+        : lib === 'BigInteger' ? parseBigInteger(args[0])
         : QUEUE_KINDS.has(lib) ? constructQueue(lib, args, null, rt.bctx)
         : MAP_KINDS.has(lib) ? constructMap(lib, args, {}, rt.bctx) : constructSet(lib, args, null, rt.bctx));
     Object.defineProperty(f, '__fn', { value: { native: make, iface: node.fnType }, enumerable: false });
@@ -1178,7 +1183,7 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
   } else if (typeName && isBuiltin(target)) {
     // Integer::sum・Math::max・String::valueOf は static、String::length・String::compareTo は 1 つ目の引数のメソッド
     const isStatic = typeof target.members[name] === 'function';
-    arity = isStatic ? undefined : name === 'compareTo' || name === 'equals' || name === 'compareToIgnoreCase' ? 2 : 1;
+    arity = isStatic ? undefined : target.name === 'BigInteger' ? 1 + BIGINTEGER_METHODS[name].params[0].length : name === 'compareTo' || name === 'equals' || name === 'compareToIgnoreCase' ? 2 : 1;
     call = function* (args, depth, cd, loc) {
       return yield (isStatic ? invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd)
         : invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd));
@@ -1712,8 +1717,8 @@ function elemSubtype(a, b, rt) {
   if (isPrimitiveType(a) || isPrimitiveType(b)) return false;
   if (y === 'Object') return true;
   if (isArrayType(a) || isArrayType(b)) return isArrayType(a) && isArrayType(b) && elemSubtype(elemTypeOf(a), elemTypeOf(b), rt);
-  if (y === 'Number') return /^(Integer|Long|Double|Short|Byte)$/.test(x);
-  if (y === 'Comparable' && (x === 'String' || BOXES[x])) return true;
+  if (y === 'Number') return /^(Integer|Long|Double|Short|Byte|BigInteger)$/.test(x);
+  if (y === 'Comparable' && (x === 'String' || x === 'BigInteger' || BOXES[x])) return true;
   const k = rt?.classes.get(x) ?? BUILTIN_CLASSES.get(x);
   // 実行時の型の表にない組（List と ArrayList の配列など）は確かめずに通す
   return k ? isSubtypeName(k, y) : !(x === 'String' || BOXES[x]);
@@ -1739,6 +1744,7 @@ function instanceOf(v, t, rt = null) {
   if (SET_KINDS.has(t)) return isSet(v) && (v.__jset === t || (t === 'HashSet' && v.__jset === 'LinkedHashSet'));
   if (t === 'StringBuilder') return isStringBuilder(v);
   if (BOXES[t]) return argDistance(v, BOXES[t]) === 0;
+  if (isBigInteger(v)) return /^(BigInteger|Number|Comparable)$/.test(t);   // ADR-037
   if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
   if (t === 'Comparable' && (isString(v) || isNumeric(v) || isBool(v))) return true;   // (Comparable<String>) x（ADR-032）
@@ -2358,6 +2364,15 @@ function* _eval(node, env, rt, depth, callDepth) {
         if (args[0] === null) throw new JavaError('NullPointerException', 'Cannot invoke "String.length()" because "s" is null', node.loc);   // 本物は StringReader の中で落ちる
         return createScanner(rt.input);
       }
+      if (name === 'BigInteger' && !rt.classes.has('BigInteger')) {   // new BigInteger("123")・new BigInteger("ff", 16)（ADR-037）
+        const args = yield* evAll(node.arguments);
+        try {
+          return parseBigInteger(args[0], args.length > 1 ? num(args[1]) : 10);
+        } catch (e) {
+          if (e instanceof JavaError && !e.loc) e.loc = node.loc;
+          throw e;
+        }
+      }
       if (name === 'Random' && !rt.classes.has('Random')) {
         // new Random()・new Random(種)（ADR-022）
         const args = yield* evAll(node.arguments);
@@ -2640,6 +2655,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     else if ((isList(obj) || isSet(obj)) && name === 'iterator') r = makeIterator(obj, rt.bctx);
     else if (isIterator(obj)) r = callIteratorMethod(obj, name, args, rt.bctx);
     else if (isStream(obj)) r = callStreamMethod(obj, name, args, rt.bctx);
+    else if (isBigInteger(obj)) r = callBigIntegerMethod(obj, name, args);   // ADR-037
     else if (isOptional(obj)) r = callOptionalMethod(obj, name, args, rt.bctx);
     else if (isQueueKind(obj)) r = callQueueMethod(obj, name, args, rt.bctx, node.argTypes);   // ADR-019
     else if (isList(obj)) r = callListMethod(obj, name, args, rt.bctx, node.argTypes);
@@ -2659,7 +2675,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
 
 /** 中身を書き換えない組み込みのクラス（static のメソッドだけ。値を作って返す） */
 const PURE_CLASSES = new Set(['Class', 'Objects', 'Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
-  'Stream', 'IntStream', 'Optional', 'Collectors']);
+  'Stream', 'IntStream', 'Optional', 'Collectors', 'BigInteger']);
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
 const READ_ONLY = new Set(['getClass', 'get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
   'peek', 'element', 'getFirst', 'getLast', 'peekFirst', 'peekLast', 'empty', 'search',
@@ -2746,6 +2762,7 @@ function classNames(v, rt) {
   else if (isList(v)) name = /^(List|Collection)$/.test(v.__jlist) ? null : `java.util.${v.__jlist}`;
   else if (isSet(v)) name = v.__jset === 'Set' || v.__jview ? null : `java.util.${v.__jset}`;
   else if (isMap(v)) name = v.kind === 'Map' ? null : v.kind === 'ConcurrentHashMap' ? 'java.util.concurrent.ConcurrentHashMap' : `java.util.${v.kind}`;
+  else if (isBigInteger(v)) name = 'java.math.BigInteger';
   else if (isOptional(v)) name = `java.util.${v.kind}`;
   else if (isJObject(v)) name = CONCURRENT_CLASSES.has(v.cls) && v.cls.name === 'ExecutorService' ? null : v.cls.binaryName;
   else if (isBuiltin(v)) name = v.name === 'Class' ? 'java.lang.Class' : /^(Scanner|Random)$/.test(v.name) ? `java.util.${v.name}` : null;

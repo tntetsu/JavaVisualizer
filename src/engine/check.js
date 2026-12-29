@@ -15,6 +15,7 @@
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
+import { BIGINTEGER_METHODS } from './bigint.js';
 import { hasMethod, hasField, missingMethod, missingClass } from './known-names.js';
 import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
@@ -244,6 +245,8 @@ const isFn = (n) => n && (n.type === 'LambdaExpression' || n.type === 'MethodRef
 const ownerText = (base) => `${/^(Map|Set|Collection|List|Queue|Deque)$/.test(base) ? 'interface' : 'class'} ${base}<${MAP_TYPES.has(base) ? 'K,V' : 'E'}>`;
 const isIterableType = (t) => t !== null && (LIST_TYPES.has(baseType(t)) || SET_TYPES.has(baseType(t)) || QUEUE_TYPES.has(baseType(t)));
 
+/** java.math.BigInteger か（自作の同じ名前のクラスがなければ。ADR-037） */
+const isBigType = (t, classes) => t === 'BigInteger' && !classes.has(t);
 function assignable(from, to, classes, node) {
   if (from === '<lambda>') return to === null || fiDescriptor(to, classes) !== null;   // ラムダ式は関数型インターフェースに入る
   if (from === null || to === null || to === 'var') return true;
@@ -259,7 +262,7 @@ function assignable(from, to, classes, node) {
   }
   if (tvars.has(to)) return from === 'null';
   // Comparable<String> c = "a";（String・ラッパー型は、自分と比べられる。ADR-032）
-  if (baseType(to) === 'Comparable' && (from === 'String' || BOXES[from] || BOXES[boxType(from)])) return !typeArgs(to).length || argContained(boxType(from), typeArgs(to)[0], classes);
+  if (baseType(to) === 'Comparable' && (from === 'String' || isBigType(from, classes) || BOXES[from] || BOXES[boxType(from)])) return !typeArgs(to).length || argContained(boxType(from), typeArgs(to)[0], classes);
   if (isPrimitiveType(to)) {
     // ラッパー型からの取り出し（Integer → int・long。アンボクシングのあと拡大変換。ADR-007）
     if (BOXES[from]) return widens(BOXES[from], to);
@@ -275,6 +278,7 @@ function assignable(from, to, classes, node) {
   if (from === 'null') return true;
   if (to === 'Object') return true;
   // Number には、数のラッパー型と、包めば数のラッパー型になるプリミティブ型が入る（ADR-026）
+  if (to === 'Number' && isBigType(from, classes)) return true;   // ADR-037
   if (to === 'Number') return NUMBER_BOXES.has(from) || NUMBER_BOXES.has(boxType(from));
   if (isPrimitiveType(from)) return boxType(from) === to;   // ボクシング（int → Integer）
   // 参照型の配列は、要素の型が入るなら入る（Integer[] → Object[]・Number[]。int[] は Object[] に入らない。JLS 4.10.3、台帳 XR-069）
@@ -410,6 +414,9 @@ const NUM2 = { params: [['int', 'int'], ['long', 'long'], ['float', 'float'], ['
 const EXACT1 = { params: [['int'], ['long']] };
 const EXACT2 = { params: [['int', 'int'], ['long', 'long']] };
 const FLOOR = [['int', 'int'], ['long', 'int'], ['long', 'long']];
+// ほかのクラスと親子の関係を持たない、組み込みのクラス（== で比べられる相手を決める。ADR-037）
+const SOLID = new Set([...Object.keys(BOXES), 'String', 'StringBuilder', 'BigInteger']);
+
 const MATH_METHODS = {
   sqrt: D1, cbrt: D1, floor: D1, ceil: D1, sin: D1, cos: D1, tan: D1, log: D1, log10: D1, exp: D1,
   pow: D2, hypot: D2, atan2: D2, random: { params: [[]], rets: ['double'] },
@@ -432,6 +439,7 @@ function mathReturn(m, args) {
 /** 文字列や数をラッパー型にするメソッドの引数の形（Long.valueOf(true) や Integer.parseInt(5) は誤り。台帳 XR-069） */
 const L1 = { params: [['long']] }, L2 = { params: [['long', 'long']] };
 const WRAPPER_STATIC = {
+  BigInteger: { valueOf: { overloaded: true, params: [['long']] } },   // ADR-037
   Integer: { parseInt: { params: [['String'], ['String', 'int']] }, valueOf: { params: [['String'], ['String', 'int'], ['int']] } },
   Long: {
     parseLong: { params: [['String'], ['String', 'int']] }, valueOf: { params: [['String'], ['String', 'int'], ['long']] },
@@ -449,6 +457,7 @@ const OBJECTS_STATIC = {
   requireNonNullElse: { params: [['Object', 'Object']], ret: 'Object' },
 };
 const STATIC_RETURNS = {
+  BigInteger: { valueOf: 'BigInteger' },
   Objects: { hash: 'int', ...Object.fromEntries(Object.entries(OBJECTS_STATIC).map(([k, m]) => [k, m.ret])) },
   Math: Object.fromEntries(Object.entries(MATH_METHODS).map(([k, m]) => [k, (args) => mathReturn(m, args)])),
   Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
@@ -508,6 +517,7 @@ const STATIC_FIELDS = {
   Long: { MAX_VALUE: 'long', MIN_VALUE: 'long' },
   Double: { MAX_VALUE: 'double', MIN_VALUE: 'double', POSITIVE_INFINITY: 'double', NEGATIVE_INFINITY: 'double', NaN: 'double' },
   Math: { PI: 'double', E: 'double' },
+  BigInteger: { ZERO: 'BigInteger', ONE: 'BigInteger', TWO: 'BigInteger', TEN: 'BigInteger' },   // ADR-037
   System: { out: 'PrintStream', in: 'InputStream' },
   TimeUnit: Object.fromEntries(['NANOSECONDS', 'MICROSECONDS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS', 'DAYS'].map(k => [k, 'TimeUnit'])),
 };
@@ -622,6 +632,8 @@ const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', '
   'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator',
   'Queue', 'Deque', 'LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 
+/** java.math のクラス（import が要る。ADR-037） */
+const JAVA_MATH = new Set(['BigInteger']);
 /** java.io のクラス（import が要る。try (資源) の Closeable と、その close() の IOException。ADR-020） */
 const JAVA_IO = new Set(['Closeable', 'IOException']);
 /** java.util.concurrent.atomic のクラス（import が要る。ADR-023） */
@@ -638,9 +650,9 @@ const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']
 function importedUtil(imports) {
   const out = new Set();
   for (const line of imports ?? []) {
-    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic|concurrent\.locks|concurrent)\.)?|(io)\.)(\*|\w+)\s*;/);
+    const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic|concurrent\.locks|concurrent)\.)?|(io|math)\.)(\*|\w+)\s*;/);
     if (!m) continue;
-    const all = m[2] === 'io' ? JAVA_IO : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC
+    const all = m[2] === 'io' ? JAVA_IO : m[2] === 'math' ? JAVA_MATH : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC
       : m[1] === 'concurrent.locks' ? JAVA_LOCKS : m[1] === 'concurrent' ? JAVA_CONCURRENT : JAVA_UTIL;
     if (m[3] === '*') all.forEach(n => out.add(n)); else out.add(m[3]);
   }
@@ -1149,7 +1161,7 @@ export function check(ast, classes) {
       const want = typeArgs(bound)[0];
       // Comparable<? super T> も（ADR-026）
       const ok = (x) => !want || argContained(x, want, classes);
-      if (t === 'String' || BOXES[t]) return ok(t);
+      if (t === 'String' || BOXES[t] || isBigType(t, classes)) return ok(t);
       const cls = classes.get(baseType(t));
       for (const k of cls ? lookupOrder(cls) : []) {
         const i = (k.node?.interfaces ?? []).find(x => baseType(x) === 'Comparable');
@@ -1458,7 +1470,7 @@ export function check(ast, classes) {
     delete n.name;
   };
   const needImport = (name, loc) => {
-    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
+    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_MATH.has(name) ? 'java.math' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
       : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : JAVA_CONCURRENT.has(name) ? 'java.util.concurrent'
       : JAVA_LOCKS.has(name) ? 'java.util.concurrent.locks' : null;
     if (pkg && !classes.has(name) && !imported.has(name)) {
@@ -1740,6 +1752,7 @@ export function check(ast, classes) {
       return;
     }
     if (base === 'StringBuilder') return;
+    if (isBigType(base, classes)) { needImport(base, loc); return; }
     if (base === 'Class' && !classes.has(base)) {
       if (targs.length > 1) throw err(`Class の型引数は 1 個です（${targs.length} 個書いています）`, loc, 'wrong number of type arguments; required 1');
       return;
@@ -1760,7 +1773,7 @@ export function check(ast, classes) {
       throw err(`型パラメータ ${base} の .class は書けません（実行するときには、型引数は残っていません）`, n.loc, 'cannot select from a type variable');
     }
     if (base === 'void') return 'Class<Void>';
-    if (BUILTIN_NAMES.has(base) && !classes.has(base)) { if (JAVA_UTIL.has(base) || STREAM_PKG.has(base)) needImport(base, n.loc); } else knownType(t, n.loc);
+    if (BUILTIN_NAMES.has(base) && !classes.has(base)) { if (JAVA_UTIL.has(base) || JAVA_MATH.has(base) || STREAM_PKG.has(base)) needImport(base, n.loc); } else knownType(t, n.loc);
     return `Class<${boxType(t)}>`;
   }
 
@@ -1896,6 +1909,7 @@ export function check(ast, classes) {
     if (!isTypeName) {
       const ot = expr(o, locals, ctx);
       if (ot === 'PrintStream') body('void');
+      else if (isBigType(ot, classes)) { if (!Object.hasOwn(BIGINTEGER_METHODS, n.name)) throw noMethod(ot, n.name, n.loc); body(BIGINTEGER_METHODS[n.name].ret); }
       else if (ot && classes.get(baseType(ot))) body(findMethods(classes.get(baseType(ot)), n.name)[0]?.returnType);
       return;
     }
@@ -1926,6 +1940,12 @@ export function check(ast, classes) {
       const R = { stream: E ? `Stream<${E}>` : 'Stream', size: 'int', isEmpty: 'boolean' }[n.name];
       if (R === undefined) throw invalid();
       body(R);
+      return;
+    }
+    // BigInteger::add・BigInteger::valueOf・BigInteger::new（ADR-037）
+    if (isBigType(o.name, classes)) {
+      if (n.name !== 'new' && n.name !== 'valueOf' && !Object.hasOwn(BIGINTEGER_METHODS, n.name)) throw invalid();
+      body(n.name === 'new' || n.name === 'valueOf' ? o.name : BIGINTEGER_METHODS[n.name].ret);
       return;
     }
     if (STATIC_RETURNS[o.name] || BOXES[o.name]) {
@@ -2252,6 +2272,46 @@ export function check(ast, classes) {
     return open(a, b) || open(b, a);
   }
 
+  /** 参照型 a と b の値が、同じ物を指すことがないと分かるか（== で比べるとコンパイルエラーになる組。分からない型は false。ADR-037） */
+  function unrelated(a, b) {
+    const arr = (t) => t.endsWith('[]');
+    if (arr(a) && arr(b)) {
+      const x = a.slice(0, -2), y = b.slice(0, -2);
+      return isPrimitiveType(x) || isPrimitiveType(y) ? x !== y : unrelated(x, y);
+    }
+    if (arr(a) || arr(b)) { const o = baseType(arr(a) ? b : a); return SOLID.has(o) || classes.has(o) || Object.hasOwn(COLL_SUPER, o); }
+    const x = baseType(a), y = baseType(b);
+    if (x === y || subtypeOf(a, b) || subtypeOf(b, a) || assignable(a, b, classes) || assignable(b, a, classes)) return false;
+    if (SOLID.has(x) || SOLID.has(y)) {
+      const o = SOLID.has(x) ? y : x, solid = SOLID.has(x) ? x : y;
+      if (classes.get(o)?.kind === 'interface') return solid !== 'BigInteger';   // BigInteger は final ではない
+      return SOLID.has(o) || classes.has(o) || Object.hasOwn(COLL_SUPER, o) || o === 'Number';
+    }
+    return classes.has(x) && classes.has(y) && !castable(a, b);
+  }
+
+  /** == と != の両側の型の組が正しいか（JLS 15.21。s == 'a'・a == 5・p == q（無関係のクラス）は誤り。ADR-037） */
+  function checkComparable(n, a, b) {
+    const known = (t) => t !== null && t !== 'void' && t !== '<lambda>';
+    if (!known(a) || !known(b)) return;
+    const op = n.operator, pa = isPrimitiveType(a), pb = isPrimitiveType(b);
+    const show = (t) => (t === 'null' ? '<null>' : t);
+    const incomparable = () => err(`「${op}」で ${a} と ${b} は比べられません（同じになることがない型の組です）`, n.loc, `incomparable types: ${show(a)} and ${show(b)}`);
+    if (pa || pb) {
+      const x = pa ? a : BOXES[a], y = pb ? b : BOXES[b];
+      if (!x || !y) {
+        const pair = [a, b];
+        const hint = pair.includes('String') && pair.includes('char') ? '。1 文字の文字列は "a" のように " " で書き、equals で比べます'
+          : pair.includes('null') ? '。null と比べられるのは、クラス型・配列などの変数だけです'
+          : pair.includes('BigInteger') ? '。BigInteger どうしを equals か compareTo で比べます' : '';
+        throw err(`「${op}」で ${a} と ${b} は比べられません${hint}`, n.loc, `bad operand types for binary operator '${op}'`);
+      }
+      if ((x === 'boolean') !== (y === 'boolean')) throw incomparable();
+      return;
+    }
+    if (a !== 'null' && b !== 'null' && !isCap(a) && !isCap(b) && !tvars.has(baseType(a)) && !tvars.has(baseType(b)) && unrelated(a, b)) throw incomparable();
+  }
+
   /** ラムダ式・メソッド参照の本体の型（調べたあと。分からなければ null） */
   function bodyTypeOf(a) { return a && a.bodyType && a.bodyType !== '<lambda>' ? a.bodyType : null; }
 
@@ -2483,7 +2543,7 @@ export function check(ast, classes) {
     if (!m.params.some(fits)) {
       const forms = m.params.map(ps => `${name}(${ps.join(', ')})`).join('・');
       throw err(`${clsName} の ${name} に渡す引数の数か型が合いません（${forms}）`, n.loc,
-        m.params.length > 1 ? `no suitable method found for ${name}(${argTypes.join(',')})` : `method ${name} in class ${clsName} cannot be applied to given types;`);
+        m.params.length > 1 || m.overloaded ? `no suitable method found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})` : `method ${name} in class ${clsName} cannot be applied to given types;`);
     }
     return m.ret;
   }
@@ -2990,6 +3050,12 @@ export function check(ast, classes) {
       if (!(name in SCANNER_METHODS)) throw noMethod('Scanner', name, c.loc);
       return SCANNER_METHODS[name];
     }
+    if (isBigType(ot, classes)) {   // ADR-037
+      const r = tableCallType(BIGINTEGER_METHODS, 'BigInteger', n, name, argTypes, c.loc);
+      const form = BIGINTEGER_METHODS[name]?.params.find(ps => ps.length === argTypes.length);
+      form?.forEach((p, i) => markUnbox(n.arguments[i], argTypes[i], p));
+      return r;
+    }
     if (ot === 'Random' && !classes.has('Random')) return randomCallType(n, name, argTypes, c.loc);
     if (ot === 'String') return Object.hasOwn(STRING_METHODS, name) ? STRING_METHODS[name] : null;
     if (STREAM_TYPES.has(baseType(ot)) && !classes.has(baseType(ot))) return streamCallType(n, name, ot, argTypes, fnTargets, c.loc);
@@ -3233,6 +3299,7 @@ export function check(ast, classes) {
           if (!eq || isPrimitiveType(b0)) markUnbox(n.left, a0, a);
           if (!eq || isPrimitiveType(a0)) markUnbox(n.right, b0, b);
         }
+        if (eq) checkComparable(n, a0, b0);
         if (['==', '!=', '<', '>', '<=', '>='].includes(op)) {
           if (op !== '==' && op !== '!=' && a !== null && b !== null && (!isNumericType(a) || !isNumericType(b))) {
             throw err(`「${op}」で比べられるのは数どうしだけです（${a} と ${b}）`, n.loc, `bad operand types for binary operator '${op}'`);
@@ -3423,6 +3490,16 @@ export function check(ast, classes) {
         }
         if (/^(ExecutorService|Future|Callable|Lock)$/.test(name) && !classes.has(name)) {
           throw err(`インターフェース ${name} は new で作れません（${name === 'ExecutorService' ? 'Executors.newFixedThreadPool(…) で作ります' : name === 'Lock' ? 'ReentrantLock を new します' : '実装したクラスを new します'}）`, n.loc, `${name} is abstract; cannot be instantiated`);
+        }
+        if (isBigType(name, classes)) {   // new BigInteger("123")・new BigInteger("ff", 16)（ADR-037）
+          const ok = argTypes.length >= 1 && argTypes.length <= 2 && (argTypes[0] === null || argTypes[0] === 'String')
+            && (argTypes.length === 1 || argTypes[1] === null || widens(unboxType(argTypes[1]), 'int'));
+          if (!ok) {
+            throw err('BigInteger を作るときに渡せるのは、数字の文字列（String）です（整数から作るときは BigInteger.valueOf(5) を使います）', n.loc,
+              argTypes.length ? `no suitable constructor found for BigInteger(${argTypes.map(t => (t === 'null' ? '<null>' : t)).join(',')})` : 'no suitable constructor found for BigInteger(no arguments)');
+          }
+          markUnbox(n.arguments[1], argTypes[1], 'int');
+          return 'BigInteger';
         }
         // new Random()・new Random(種)（ADR-022）
         if (name === 'Random' && !classes.has(name)) {

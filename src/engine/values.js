@@ -11,6 +11,7 @@
  * | String | JString（{ s }。不変。同一性を持つので == と equals の違いが出る。リテラルは実行ごとに共有＝intern） |
  * | 配列 | JS の配列＋列挙されない印 __jelem（要素の型の文字列。'int'・'int[]'・'String'） |
  * | クラスのインスタンス | { __type__: 'JObject', cls, fields: {…} }（objects.js） |
+ * | BigInteger | JBigInteger（{ v: BigInt }。不変。同一性を持つ。ADR-037） |
  * | null | JS の null |
  */
 import { registerEnglish } from './messages-en.js';
@@ -61,6 +62,13 @@ export class JString {
   constructor(s) { this.s = s; }
   toString() { return this.s; }
 }
+
+/** java.math.BigInteger（不変。計算とメソッドは bigint.js。ADR-037） */
+export class JBigInteger {
+  constructor(v) { this.v = v; }
+  toString() { return this.v.toString(); }
+}
+export const isBigInteger = (v) => v instanceof JBigInteger;
 
 export const makeDouble = (v) => new JDouble(v);
 export const makeChar = (c) => new JChar(c);
@@ -133,6 +141,7 @@ export function typeName(v) {
   if (isLambda(v)) return 'lambda';
   if (isArray(v)) return `${v.__jelem}[]`;
   if (isObject(v)) return v.cls.name;
+  if (isBigInteger(v)) return 'BigInteger';
   return typeof v;
 }
 

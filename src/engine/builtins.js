@@ -12,6 +12,7 @@ import {
   isInt, isLong, isDouble, isChar, isBool, isString, isArray, num, doubleToString, shortestDecimal,
 } from './values.js';
 
+import { isBigInteger, BIGINTEGER_STATIC } from './bigint.js';
 import { isJavaWhitespace, strip, stripLeading, stripTrailing, isBlank, trim, javaRegExp, splitJava } from './strings.js';
 
 export class JBuiltin {
@@ -92,6 +93,7 @@ function boxedName(v) {
   if (Array.isArray(v) && /^(ArrayList|LinkedList|Stack|ArrayDeque|PriorityQueue)$/.test(v.__jlist ?? '')) return `java.util.${v.__jlist}`;
   if (v && v.__type__ === 'JMap') return `java.util.${v.kind}`;
   if (Array.isArray(v) && v.__jset) return `java.util.${v.__jset}`;
+  if (isBigInteger(v)) return 'java.math.BigInteger';
   return 'java.lang.Object';
 }
 
@@ -140,12 +142,17 @@ export function javaFormat(fmt, args, ctx) {
     switch (conv) {
       case 'd': {
         if (arg === null) return pad('null', flags, width);
+        if (isBigInteger(arg)) arg = arg.v;
         if (!isInt(arg) && !isLong(arg)) throw badConv();
         let s = (arg < 0 ? -BigInt(arg) : BigInt(arg)).toString();
         if (flags.includes(',')) s = group(s);
         return signPad(s, arg < 0, flags, width);
       }
       case 'x': case 'X': case 'o': {
+        if (isBigInteger(arg)) {   // 幅が決まっていないので、負の数は - を付けて書く（ADR-037）
+          const s = (arg.v < 0n ? -arg.v : arg.v).toString(conv === 'o' ? 8 : 16);
+          return signPad(conv === 'X' ? s.toUpperCase() : s, arg.v < 0n, flags, width);
+        }
         if (!isInt(arg) && !isLong(arg)) throw badConv();
         const bits = isLong(arg) ? 64 : 32;
         const u = BigInt.asUintN(bits, BigInt(arg));
@@ -514,6 +521,7 @@ export function createBuiltins() {
         return x ?? d;
       },
     }, 'java.util')],
+    ['BigInteger', new JBuiltin('BigInteger', BIGINTEGER_STATIC, 'java.math')],   // ADR-037
     ['Arrays', new JBuiltin('Arrays', {
       toString: ([a], ctx) => S(a === null ? 'null' : `[${a.map(x => ctx.str(x)).join(', ')}]`),
       // Arrays.deepToString：入れ子の配列を何段でも [[1, 2], [3, 4]] の形で（ADR-024）

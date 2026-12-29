@@ -6,7 +6,7 @@
  */
 import { java } from '@codemirror/lang-java';
 import { JavaDebugger, ExecutionError } from '../engine/java-debugger.js';
-import { JDouble, JChar, JString, isArray, isList, isSet, isMap, isEntry, isObject, num, literalOf } from '../engine/values.js';
+import { JDouble, JChar, JString, isArray, isList, isSet, isMap, isEntry, isObject, isBigInteger, num, literalOf } from '../engine/values.js';
 import { isClass } from '../engine/objects.js';
 import { isBuiltin } from '../engine/builtins.js';
 import { messageToEnglish } from '../engine/messages-en.js';
@@ -56,7 +56,7 @@ export const javaValueModel = {
       case 'bigint':  return 'number';
       case 'function': return 'native';
     }
-    if (v instanceof JDouble) return 'number';
+    if (v instanceof JDouble || isBigInteger(v)) return 'number';   // BigInteger は数として見せる（ADR-037）
     if (v instanceof JChar || v instanceof JString) return 'string';
     if (isObject(v) && v.__enum) return 'string';   // enum の定数は Color.GREEN と 1 語で書く（ADR-008）
     if (v.__type__ === 'JSFunction') return 'function';   // 呼び出し先のメソッド（ADR-003 追記）
@@ -72,7 +72,7 @@ export const javaValueModel = {
     if (isObject(v)) return 'object';
     return 'other';
   },
-  numberValue: (v) => num(v),
+  numberValue: (v) => (isBigInteger(v) ? Number(v.v) : num(v)),
   literal(v) {
     if (v === undefined) return 'void';
     if (isObject(v) && v.__enum) return `${v.cls.name}.${v.__enum.name}`;

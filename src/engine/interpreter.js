@@ -25,9 +25,10 @@ import {
   JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, outerClassOf, functionMethodOf,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
   ThreadClass, AtomicIntegerClass,
-  ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS,
+  ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS, lookupOrder,
 } from './objects.js';
 import { Threads } from './threads.js';
+import { missingMethod, missingField, missingInherited } from './known-names.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom, JBuiltin } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
@@ -156,6 +157,9 @@ function* runSwitch(node, env, rt, d, callDepth) {
 }
 
 const compileError = (msg, loc, javac) => new JavaCompileError(msg, loc, javac);
+/** 見つからないメソッド・フィールド：Java にはあって、まだ対応していないものは、そう言い切る（ADR-034） */
+const noMethod = (owner, name, loc) => { const [ja, en] = missingMethod(owner, name); return compileError(ja, loc, en); };
+const noField = (owner, name, loc) => { const [ja, en] = missingField(owner, name); return compileError(ja, loc, en); };
 const npe = (loc, msg = null) => new JavaError('NullPointerException', msg, loc);
 
 // ── NullPointerException の詳しいメッセージ（JEP 358。Java 21 を -g 付きでコンパイルしたときと同じ文面。ADR-006） ──
@@ -2202,7 +2206,7 @@ function* _eval(node, env, rt, depth, callDepth) {
         throw compileError(`配列に ${name} はありません（長さは length）`, node.loc, 'cannot find symbol');
       }
       if (isBuiltin(obj)) {
-        if (!(name in obj.members)) throw compileError(`${obj.name}.${name} はありません`, node.loc, 'cannot find symbol');
+        if (!(name in obj.members)) throw noField(obj.name, name, node.loc);
         return obj.members[name];
       }
       if (isClass(obj)) return staticLvalue(findStaticField(obj, name) ?? (() => { throw compileError(`クラス ${obj.name} に static フィールド ${name} はありません`, node.loc, 'cannot find symbol'); })(), rt, node.loc).get();
@@ -2419,7 +2423,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   if (isBuiltin(obj) && !(name in obj.members) && /^(equals|hashCode|toString)$/.test(name)) return objectMethod(obj, name, args, rt, node.loc);   // Class・Random などの物が Object から継いだもの
   if (isBuiltin(obj)) {
     const f = obj.members[name];
-    if (typeof f !== 'function') throw compileError(`${obj.name}.${name}(…) はありません（まだ対応していないメソッドかもしれません）`, callee.loc, 'cannot find symbol');
+    if (typeof f !== 'function') throw noMethod(obj.name, name, callee.loc);
     try {
       return f(args, rt.bctx);
     } catch (e) {
@@ -2444,7 +2448,9 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
         return c;
       }
     }
-    const m = chooseMethod(findMethods(obj, name).filter(x => x.static), args, node.loc, name, node.signature);
+    const statics = findMethods(obj, name).filter(x => x.static);
+    if (!statics.length && obj.builtin) throw noMethod(obj.name, name, callee.loc);   // Function.identity()（ADR-034）
+    const m = chooseMethod(statics, args, node.loc, name, node.signature);
     return yield callMethod(m, null, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
   if (obj === null) {
@@ -2470,7 +2476,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
       if (e instanceof JavaError && !e.loc) e.loc = node.loc;
       throw e;
     }
-    if (r === undefined) throw compileError(`String に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, callee.loc, 'cannot find symbol');
+    if (r === undefined) throw noMethod('String', name, callee.loc);
     return r;
   }
   if (isStringBuilder(obj)) {
@@ -2697,5 +2703,9 @@ function objectMethod(obj, name, args, rt, loc) {
       }
       break;
   }
+  // e.printStackTrace() など、継いでいる組み込みのクラスに Java ではあるもの（ADR-034）
+  const owners = lookupOrder(obj.cls).filter(k => k.builtin).map(k => k.name);
+  const known = missingInherited(obj.cls.kind === 'enum' ? ['Enum', ...owners] : owners, name);
+  if (known) throw compileError(known[0], loc, known[1]);
   throw compileError(`クラス ${obj.cls.name} にメソッド ${name} はありません`, loc, 'cannot find symbol');
 }

@@ -15,9 +15,12 @@
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
+import { hasMethod, missingMethod, missingClass } from './known-names.js';
 import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(anonText(capText(ja, true), true), loc, anonText(capText(javac, false), false));
+/** 見つからないメソッド・フィールド・クラス：Java にはあって、まだ対応していないものは、そう言い切る（ADR-034） */
+const noMethod = (owner, name, loc, label) => { const [ja, en] = missingMethod(owner, name, label); return err(ja, loc, en); };
 
 /** 匿名クラスの名前（Main$1）→ new の後ろに書いた型（ADR-028）。誤りの文面では、javac と同じく <anonymous Runnable> と書く */
 let anonTypes = new Map();
@@ -1672,6 +1675,8 @@ export function check(ast, classes) {
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
     if (JAVA_IO.has(base) && !classes.has(base)) { needImport(base, loc); return; }
     if (classes.has(base) || BUILTIN_CLASSES.has(base) || BOXES[base]) return;
+    const known = missingClass(base, ast.imports);
+    if (known) throw err(known[0], loc, known[1]);
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
 
@@ -1810,7 +1815,8 @@ export function check(ast, classes) {
   /** メソッド参照（Integer::sum・String::length・System.out::println・Main::isEven・Point::new）の、メソッドがあるか */
   function checkMethodRef(n, fd, locals, ctx) {
     const o = n.object;
-    const invalid = () => err(`メソッド参照 ${n.text} のメソッドが見つかりません`, n.loc, 'invalid method reference');
+    const invalid = () => (!classes.has(o.name) && hasMethod(o.name, n.name) ? noMethod(o.name, n.name, n.loc)   // Integer::reverse（ADR-034）
+      : err(`メソッド参照 ${n.text} のメソッドが見つかりません`, n.loc, 'invalid method reference'));
     // 本体の型（呼ぶメソッドの戻り値の型）を、map(String::length) などの結果の型に使う（ADR-011）
     const body = (t) => markType(n, 'bodyType', typeof t === 'string' ? t : null);
     const isTypeName = o.type === 'Identifier' && locals.get(o.name) === undefined && !fieldInScope(ctx, o.name);
@@ -2048,6 +2054,8 @@ export function check(ast, classes) {
     // Comparator は、implements で使う組み込みのインターフェースだが、Comparator.comparing(…) では static メソッドの持ち主
     if (classes.has(name) || (BUILTIN_CLASSES.has(name) && !BUILTIN_NAMES.has(name))) return `class:${name}`;
     if (BUILTIN_NAMES.has(name)) { needImport(name, loc); return `builtin:${name}`; }
+    const known = /^[A-Z]/.test(name) ? missingClass(name, ast.imports) : null;   // BigInteger.valueOf(3)（ADR-034）
+    if (known) throw err(known[0], loc, known[1]);
     throw err(`「${name}」という変数は宣言されていません（つづりと、宣言した場所（{ } の範囲）を確かめてください）`, loc, 'cannot find symbol');
   }
 
@@ -2158,7 +2166,7 @@ export function check(ast, classes) {
    */
   function streamCallType(n, name, ot, argTypes, fnTargets, loc) {
     const b = baseType(ot);
-    const notFound = () => err(`${b} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    const notFound = () => noMethod(b, name, loc);
     if (b.startsWith('Optional')) {
       const T = b === 'OptionalInt' ? 'int' : b === 'OptionalDouble' ? 'double' : typeArgs(ot)[0] ?? null;
       const getter = b === 'OptionalInt' ? 'getAsInt' : b === 'OptionalDouble' ? 'getAsDouble' : 'get';
@@ -2262,7 +2270,7 @@ export function check(ast, classes) {
         if (argTypes.length > 2) fnTargets[2] = 'BinaryOperator<_>';
         return () => { const k = keyOf(0), v = keyOf(1); return res(k && v ? `Map<${k},${v}>` : 'Map'); };
     }
-    throw err(`Collectors に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, n.callee.loc, 'cannot find symbol');
+    throw noMethod('Collectors', name, n.callee.loc);
   }
 
   /**
@@ -2374,7 +2382,7 @@ export function check(ast, classes) {
     const m = Object.hasOwn(table, name) ? table[name] : null;
     // 表にない equals・hashCode・toString は Object のもの
     if (!m && OBJECT_RETURNS[name] && argTypes.length === (name === 'equals' ? 1 : 0)) return OBJECT_RETURNS[name];
-    if (!m) throw err(`${clsName} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    if (!m) throw noMethod(clsName, name, loc);
     const fits = (ps) => ps.length === argTypes.length
       && ps.every((p, i) => argTypes[i] === null || (isPrimitiveType(p) ? widens(unboxType(argTypes[i]), p) : assignable(argTypes[i], p, classes)));
     if (!m.params.some(fits)) {
@@ -2387,7 +2395,7 @@ export function check(ast, classes) {
 
   function randomCallType(n, name, argTypes, loc) {
     const m = RANDOM_METHODS[name];
-    if (!m) throw err(`Random に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    if (!m) throw noMethod('Random', name, loc);
     const fits = (ps) => ps.length === argTypes.length && ps.every((p, i) => argTypes[i] === null || widens(unboxType(argTypes[i]), p));
     if (!m.params.some(fits)) {
       const forms = m.params.map(ps => `${name}(${ps.join(', ')})`).join('・');
@@ -2460,7 +2468,7 @@ export function check(ast, classes) {
       case 'toString': return 'String';
       case 'firstKey': case 'lastKey': if (baseType(ot) === 'TreeMap') return K; break;
     }
-    throw err(`マップ（${baseType(ot)}）に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    throw noMethod(baseType(ot), name, loc, `マップ（${baseType(ot)}）`);
   }
 
   /**
@@ -2497,7 +2505,7 @@ export function check(ast, classes) {
       case 'iterator': return `Iterator<${E}>`;
       case 'first': case 'last': if (baseType(ot) === 'TreeSet') return E; break;
     }
-    throw err(`${baseType(ot)} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    throw noMethod(baseType(ot), name, loc);
   }
 
   /** Iterator のメソッドの戻り値の型 */
@@ -2507,7 +2515,7 @@ export function check(ast, classes) {
       case 'next': return typeArgs(ot)[0] ?? 'Object';
       case 'remove': return 'void';
     }
-    throw err(`Iterator に ${name}(…) はありません（使えるのは hasNext()・next()・remove() です）`, loc, 'cannot find symbol');
+    throw noMethod('Iterator', name, loc);
   }
 
   /** Map.Entry のメソッドの戻り値の型（ADR-009） */
@@ -2520,7 +2528,7 @@ export function check(ast, classes) {
       case 'equals': return 'boolean';
       case 'hashCode': return 'int';
     }
-    throw err(`Map.Entry に ${name}(…) はありません`, loc, 'cannot find symbol');
+    throw noMethod('Entry', name, loc, 'Map.Entry');
   }
 
   /**
@@ -2574,7 +2582,7 @@ export function check(ast, classes) {
       case 'toString': return 'String';
       case 'iterator': return `Iterator<${E}>`;
     }
-    throw err(`${b} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    throw noMethod(b, name, loc);
   }
 
   /** ArrayList・List のメソッドの戻り値の型（引数の型も確かめる。ADR-007） */
@@ -2613,7 +2621,7 @@ export function check(ast, classes) {
         return 'boolean';
       case 'remove': return argTypes[0] && ['int', 'short', 'byte', 'char'].includes(argTypes[0]) ? E : 'boolean';
     }
-    throw err(`リスト（${baseType(ot)}）に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, loc, 'cannot find symbol');
+    throw noMethod(baseType(ot), name, loc, `リスト（${baseType(ot)}）`);
   }
 
   /**
@@ -2862,7 +2870,7 @@ export function check(ast, classes) {
     if (Object.hasOwn(MONITOR_METHODS, name) && !isPrimitiveType(ot)) return throwingCall(MONITOR_METHODS, 'Object', n, name, argTypes, c.loc, ctx);
     if (ot === 'PrintStream') return 'void';
     if (ot === 'Scanner') {
-      if (!(name in SCANNER_METHODS)) throw err(`Scanner に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
+      if (!(name in SCANNER_METHODS)) throw noMethod('Scanner', name, c.loc);
       return SCANNER_METHODS[name];
     }
     if (ot === 'Random' && !classes.has('Random')) return randomCallType(n, name, argTypes, c.loc);
@@ -2894,6 +2902,7 @@ export function check(ast, classes) {
         if (dflt[name] === 'self' && /^(and|or)$/.test(name)) fnTargets[0] = ot;
         return dflt[name] === 'self' ? ot : null;
       }
+      if (hasMethod(fb, name)) throw noMethod(fb, name, c.loc);
       throw err(`${fb} に ${name}(…) はありません（${fb} の値で呼べるのは ${fd.name}(…) です）`, c.loc, 'cannot find symbol');
     }
     if (baseType(ot) === 'Entry') return entryCallType(name, ot, argTypes, c.loc);
@@ -2904,15 +2913,15 @@ export function check(ast, classes) {
       if (name === 'forEach' && argTypes.length === 1) { fnTargets[0] = `Consumer<${E}>`; return 'void'; }
     }
     if (ot === 'StringBuilder') {
-      if (!(name in SB_METHODS)) throw err(`StringBuilder に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
+      if (!(name in SB_METHODS)) throw noMethod('StringBuilder', name, c.loc);
       return SB_METHODS[name];
     }
     if (ot === 'Number') {
-      if (!(name in NUMBER_METHODS)) throw err(`Number に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
+      if (!(name in NUMBER_METHODS)) throw noMethod('Number', name, c.loc);
       return NUMBER_METHODS[name];
     }
     if (BOXES[ot]) {
-      if (!(name in WRAPPER_METHODS)) throw err(`${ot} に ${name}(…) はありません（まだ対応していないメソッドかもしれません）`, c.loc, 'cannot find symbol');
+      if (!(name in WRAPPER_METHODS)) throw noMethod(ot, name, c.loc);
       return WRAPPER_METHODS[name];
     }
     if (isPrimitiveType(ot)) throw err(`${ot} の値にはメソッドがありません（${name}(…) は呼べません）`, c.loc, `${ot} cannot be dereferenced`);

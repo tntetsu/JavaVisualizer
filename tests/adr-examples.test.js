@@ -1894,3 +1894,54 @@ test('ADR-033 例 3：<T extends List<? extends Number>> の値には、要素�
   const e = compileError(withMethods('    static <T extends List<? extends Number>> void f(T xs) {\n        xs.add(1);\n    }', '        f(new ArrayList<Integer>());'));
   assert.match(e.javac, /^no suitable method found for add\(int\)/);
 });
+
+// ── ADR-034 まだ対応していないクラス・メソッドを、書き間違いと言わない（台帳 XR-074） ──
+
+const saysJaEn = (src, ja, en) => {
+  const e = compileError(src);
+  assert.ok(e, 'コンパイルエラーにならない');
+  assert.ok(e.message.includes(ja), `日本語：${e.message}`);
+  assert.equal(e.javac, en);
+};
+
+test('ADR-034 例 1：BigInteger は「Java にはありますが、まだ対応していません」、BigIntegr はつづりの注意（日英）', () => {
+  saysJaEn(main('        BigInteger b = null;'), 'BigInteger（java.math.BigInteger）は Java にはありますが、このツールはまだ対応していません', 'java.math.BigInteger exists in Java, but it is not supported yet');
+  saysJaEn(main('        System.out.println(BigInteger.valueOf(3));'), 'は Java にはありますが、', 'java.math.BigInteger exists in Java, but it is not supported yet');
+  saysJaEn(main('        BigIntegr b = null;'), '型 BigIntegr が見つかりません（クラス名のつづりを確かめてください）', 'cannot find symbol');
+  saysJaEn(main('        System.out.println(java.util.Lisst.of(1));'), '「Lisst」という変数は宣言されていません', 'cannot find symbol');
+});
+
+test('ADR-034 例 2：codePointAt は未対応、lenght はつづりの注意。リスト・static・メソッド参照も（日英）', () => {
+  const yet = (what) => `${what} は Java にはありますが、このツールはまだ対応していません`;
+  saysJaEn(main('        int c = "abc".codePointAt(0);'), yet('String の codePointAt(…)'), 'String.codePointAt(…) exists in Java, but it is not supported yet');
+  saysJaEn(main('        int c = "abc".lenght();'), 'String に lenght(…) はありません（つづりを確かめてください）', 'cannot find symbol');
+  saysJaEn(`import java.util.*;\n${main('        new ArrayList<Integer>().trimToSize();')}`, yet('リスト（ArrayList）の trimToSize(…)'), 'ArrayList.trimToSize(…) exists in Java, but it is not supported yet');
+  saysJaEn(`import java.util.function.*;\n${main('        Function<Integer, Integer> f = Function.identity();')}`, yet('Function の identity(…)'), 'Function.identity(…) exists in Java, but it is not supported yet');
+  saysJaEn(`import java.util.function.*;\n${main('        Function<Integer, Integer> f = Integer::reverse;')}`, yet('Integer の reverse(…)'), 'Integer.reverse(…) exists in Java, but it is not supported yet');
+  saysJaEn(`import java.util.function.*;\n${main('        Supplier<Integer> s = Supplier.foo();')}`, 'Supplier に foo(…) はありません（つづりを確かめてください', 'cannot find symbol');
+});
+
+test('ADR-034 例 2 の続き：例外・enum・自作の比べ方の値の、継いだメソッド。表にないクラスの static は両方を書く（日英）', () => {
+  const yet = (ja, en) => [`${ja} は Java にはありますが、このツールはまだ対応していません`, `${en} exists in Java, but it is not supported yet`];
+  saysJaEn(main('        try { int x = 1 / 0; } catch (Exception e) { e.printStackTrace(); }'), ...yet('ArithmeticException の printStackTrace(…)', 'ArithmeticException.printStackTrace(…)'));
+  saysJaEn(withMethods('    static class My extends RuntimeException { }', '        new My().getStackTrace();'), ...yet('RuntimeException の getStackTrace(…)', 'RuntimeException.getStackTrace(…)'));
+  saysJaEn(withMethods('    enum Color { RED }', '        Color.RED.getDeclaringClass();'), ...yet('Enum の getDeclaringClass(…)', 'Enum.getDeclaringClass(…)'));
+  saysJaEn(main('        new RuntimeException("x").getMesage();'), 'クラス RuntimeException にメソッド getMesage はありません', 'cannot find symbol');
+  saysJaEn(main('        RuntimeException.foo();'), 'つづりを確かめてください。まだ対応していないだけかもしれません', 'cannot find symbol (check the spelling; it may also just not be supported yet)');
+});
+
+test('ADR-034 例 3：System.err は未対応、Sytem.out はつづりの注意（日英）', () => {
+  saysJaEn(main('        System.err.println("e");'), 'System.err は Java にはありますが、このツールはまだ対応していません', 'System.err exists in Java, but it is not supported yet');
+  saysJaEn(main('        System.eer.println("e");'), 'System に eer はありません（つづりを確かめてください）', 'cannot find symbol');
+  saysJaEn(main('        Sytem.out.println("e");'), '「Sytem」という変数は宣言されていません', 'cannot find symbol');
+});
+
+test('ADR-034 例 4：ほかのライブラリの import から来た名前は、つづりと未対応の両方を書く（日英）', () => {
+  for (const imp of ['import com.example.Foo;', 'import com.example.*;']) {
+    saysJaEn(`${imp}\n${main('        Foo f = null;')}`, 'つづりを確かめてください。まだ対応していないだけかもしれません', 'cannot find symbol (Foo: check the spelling; it may also just not be supported yet)');
+  }
+});
+
+test('ADR-034 例 5：パッケージ名から書いた java.util.concurrent.Executors が動く', () => {
+  assert.deepEqual(output(main('        var p = java.util.concurrent.Executors.newFixedThreadPool(1);\n        p.submit(() -> System.out.println("run"));\n        p.shutdown();')), ['run']);
+});

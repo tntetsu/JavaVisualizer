@@ -825,7 +825,7 @@ export function parse(source) {
   function qualifiedClass(n) {
     if (n.name !== 'FieldAccess' && n.name !== 'ScopedTypeName') return null;
     // java.util.function.Function・java.util.stream.Collectors も（ADR-010・011）
-    const m = text(n).replace(/\s+/g, '').match(/^java\.(lang|util|io|util\.function|util\.stream)\.([A-Z]\w*)$/);
+    const m = text(n).replace(/\s+/g, '').match(/^java\.([a-z]\w*(?:\.[a-z]\w*)*)\.([A-Z]\w*)$/);
     if (!m) return null;
     qualifiedImports.push(`import java.${m[1]}.${m[2]};`);
     return mk('Identifier', n, { name: m[2], qualified: true });
@@ -836,7 +836,7 @@ export function parse(source) {
     if (n.name === 'ClassLiteral') return mk('Literal', n, { jtype: 'Class', value: typeOf(kids(n)[0]), raw: text(n) });
     if ((n.name !== 'Identifier' && n.name !== 'FieldAccess') || !/\.class$/.test(text(n))) return null;
     const t = text(n).replace(/\s+/g, '').slice(0, -'.class'.length);
-    const m = t.match(/^java\.(lang|util|io|util\.function|util\.stream)\.([A-Z]\w*)$/);
+    const m = t.match(/^java\.([a-z]\w*(?:\.[a-z]\w*)*)\.([A-Z]\w*)$/);
     if (m) qualifiedImports.push(`import java.${m[1]}.${m[2]};`);
     return mk('Literal', n, { jtype: 'Class', value: t.split('.').pop(), raw: text(n) });
   }

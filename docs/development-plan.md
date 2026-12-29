@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-033 -->
+<!-- 反映済み: ADR-034 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -197,3 +197,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-29（5 回目）**：総称メソッドの型引数を、代入先の型からも決めるようにした（`Comparator<String> c = rev();`・`List<Number> x = List.of(1, 2.5);`・`nums(List.of(1, 2))`。前は正しいのにコンパイルエラーになるものがあった。[ADR-032](adr/ADR-032-target-typing.md)。ライブラリ 0.1.12）
 
 **2026-12-29（6 回目）**：境界が組み込みの型の型パラメータ（`T extends List<Integer>`）の値で、その型のメソッド・拡張 `for`・計算を使えるようにした（前はコンパイルエラー）。[ADR-033](adr/ADR-033-bounded-by-library-types.md)。ライブラリ 0.1.13）
+
+**2026-12-29（7 回目）**：まだ対応していないクラス・メソッドを、書き間違いのように知らせないようにした（「BigInteger（java.math.BigInteger）は Java にはありますが、このツールはまだ対応していません」。英語も）。台帳 XR-074。[ADR-034](adr/ADR-034-unsupported-names.md)。ライブラリ 0.1.14）

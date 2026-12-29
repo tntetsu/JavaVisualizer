@@ -433,13 +433,13 @@ export function parse(source) {
   /**
    * クラスの宣言。匿名クラス（new 型(…) { … }）は anon に { name, typeNode, type } を渡し、n は new の式の本体（ClassBody）の親（ADR-028）
    */
-  function classDecl(n, nested, outer = null, anon = null) {
+  function classDecl(n, nested, outer = null, anon = null, local = null) {
     const up = classStack[classStack.length - 1];
     const name = anon ? anon.name : text(child(n, 'Definition'));
-    classStack.push({ name, binary: anon ? anon.name : up ? `${up.binary}$${name}` : name, nested, count: 0, tps: anon ? up.tps : [] });
-    try { return classDecl1(n, nested, outer, anon); } finally { classStack.pop(); }
+    classStack.push({ name, binary: anon ? anon.name : local ? local.binary : up ? `${up.binary}$${name}` : name, nested, count: 0, tps: anon || (local && !local.isStatic) ? up.tps : [] });
+    try { return classDecl1(n, nested, outer, anon, local); } finally { classStack.pop(); }
   }
-  function classDecl1(n, nested, outer, anon) {
+  function classDecl1(n, nested, outer, anon, local) {
     const isRecord = n.name === 'RecordDeclaration';
     if (isRecord && child(n, 'TypeParameters')) unsupported('ジェネリクスのレコード', n);
     const kind = anon ? 'class' : { ClassDeclaration: 'class', InterfaceDeclaration: 'interface', EnumDeclaration: 'enum', RecordDeclaration: 'class' }[n.name];
@@ -537,6 +537,7 @@ export function parse(source) {
         }
         case 'ClassDeclaration': case 'InterfaceDeclaration': case 'EnumDeclaration': case 'RecordDeclaration':
           if (anon) unsupported('匿名クラスの中のクラス', m);
+          if (local) unsupported('メソッドの中のクラスの中のクラス', m);
           nested.push(classDecl(m, nested, name));
           break;
         // 初期化ブロック（static { … }・{ … }。ADR-035）：フィールドの初期化子と、書いた順に実行する
@@ -588,7 +589,7 @@ export function parse(source) {
       abstract: kind === 'interface' || mods.includes('abstract'),
       superClass: sup ? mk('Identifier', kids(sup)[1], { name: typeOf(kids(sup)[1]) }) : null,
       interfaces,
-      constants, ...(anon ? { anonymous: anon.type, scopeTypeParams: outerTps } : {}),
+      constants, ...(anon ? { anonymous: anon.type, scopeTypeParams: outerTps } : {}), ...(local ? { local, scopeTypeParams: outerTps } : {}),
       body: mk('ClassBody', body, { body: members }),
     }));
   }
@@ -715,7 +716,21 @@ export function parse(source) {
       }
       case 'AssertStatement': return unsupported('assert 文', n);
       case 'YieldStatement': return mk('YieldStatement', n, { argument: expr(kids(n).find(c => c.name !== 'yield' && c.name !== ';')) });
-      case 'ClassDeclaration': return unsupported('メソッドの中のクラス', n);
+      // メソッドの中のクラス（ADR-036）：宣言は入れ子のクラスと同じ所に置き、文には名前だけを残す
+      case 'ClassDeclaration': case 'RecordDeclaration': case 'EnumDeclaration': case 'InterfaceDeclaration': {
+        const encl = classStack[classStack.length - 1], name = text(child(n, 'Definition'));
+        const bad = modifiers(n).find(m => /^(public|private|protected|static)$/.test(m));
+        if (bad) {
+          const p = pm.loc(n.from);
+          throw new JavaSyntaxError(`メソッドの中のクラスには ${bad} を付けられません（使えるのは { } の中だけなので、付けずに書きます）`, p.line, p.column, 'illegal start of expression');
+        }
+        encl.locals ??= new Map();
+        encl.locals.set(name, (encl.locals.get(name) ?? 0) + 1);
+        // record・enum・interface は、書かなくても static（外側の変数・this を使えない）
+        const local = { binary: `${encl.binary}$${encl.locals.get(name)}${name}`, isStatic: n.name !== 'ClassDeclaration', from: pm.loc(n.from), to: pm.loc(n.parent.to) };
+        encl.nested.push(classDecl(n, encl.nested, encl.name, null, local));
+        return mk('LocalClassDeclaration', n, { name });
+      }
     }
     return unsupported(`文「${text(n).slice(0, 20)}」`, n);
   }
@@ -937,6 +952,7 @@ export function parse(source) {
         const name = `${encl.binary}$${++encl.count}`;
         const decl = classDecl(n, encl.nested, encl.name, { name, typeNode: t, type: full });
         encl.nested.push(decl);
+        Object.defineProperty(decl, 'site', { value: node, enumerable: false });   // 静的な検査が、コレクションを継ぐものを見分ける（ADR-036）
         return Object.assign(node, { anonymous: name, end: pm.end(al.to), range: [back(n.from), back(al.to)] });
       }
       case 'ArrayCreationExpression': {
@@ -1009,5 +1025,7 @@ export function parse(source) {
     body.push(classDecl(c, nested));
     body.push(...nested);
   }
+  // 名前で引くので、同じ名前のクラスがほかにあると区別できない（本物は Main$1Node・Main$2Node）
+  for (const d of body) if (d.local && body.some(o => o !== d && o.id.name === d.id.name)) throw new JavaUnsupportedError('ほかのクラスと同じ名前の、メソッドの中のクラス', d.loc.line, d.loc.column);
   return { type: 'Program', body, imports: [...imports, ...qualifiedImports, ...staticImports.map(s => `import ${s.pkg}.${s.owner};`)], staticImports, loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
 }

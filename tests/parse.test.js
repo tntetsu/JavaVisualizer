@@ -67,8 +67,9 @@ for (const [body, line, text] of SYNTAX) {
 }
 
 const UNSUPPORTED = [
-  // 匿名クラスは ADR-028、初期化ブロックは ADR-035 で対応した。本体の中のクラスは、まだ
+  // 匿名クラスは ADR-028、初期化ブロックは ADR-035、メソッドの中のクラスは ADR-036 で対応した。本体の中のクラスは、まだ
   ['        Object o = new Object() { class In { } };', '匿名クラスの中のクラス'],
+  ['        class A { class B { } }', 'メソッドの中のクラスの中のクラス'],
   // 文の受け皿（知らない種類の文）の例だった synchronized は、ADR-023 で対応した。ラムダ式は Phase 5 で対応した（ADR-010）
   ['        float f = 1;', null],   // float は検査（check.js）で「まだ対応していません」
 ];

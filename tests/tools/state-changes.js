@@ -41,7 +41,7 @@ export function srepr(v, depth = 0) {
   if (isArray(v)) return depth >= 3 ? '[…]' : `[${v.map(x => srepr(x, depth + 1)).join(', ')}]`;
   if (isObject(v)) {
     // 入れ子のクラスは、JDI と同じく Main$Point と書く（例外も Main$BankException）
-    const cn = v.cls.outer ? v.cls.qualifiedName.replace(/\./g, '$') : v.cls.name;
+    const cn = v.cls.local ? v.cls.binaryName : v.cls.outer ? v.cls.qualifiedName.replace(/\./g, '$') : v.cls.name;
     if (isThrowable(v)) return `<${cn}>`;
     // Thread は <Thread>、AtomicInteger は AtomicInteger(5)（TraceStates.java と同じ。ADR-023）
     if (v.cls === ThreadClass) return '<Thread>';
@@ -116,7 +116,8 @@ export function stateChanges(trace) {
     for (const [k, v] of Object.entries(vars)) if (k !== 'this' && !captured.includes(k)) cur[k] = srepr(v);
     const old = prev.get(key) ?? {};
     // 総称メソッド・総称クラスのフレームの名前（<Integer>max・Box<String>）は、JDI と同じくメソッドの名前だけ（ADR-015）
-    const fname = ev.callStack[ev.callStack.length - 1].name.replace(/^<.*?>(?=\w)/, '').replace(/<.*>$/, '');
+    const fname = ev.callStack[ev.callStack.length - 1].name.replace(/^<.*?>(?=\w)/, '').replace(/<.*>$/, '')
+      .replace(/^\w+\$(?=\d+$)/, '');   // new ArrayList<>() {{ … }} のフレーム（Main$1）は、JDI の側では 1（ADR-036）
     const tname = ev.flows?.find(f => f.id === ev.flow)?.name;
     const who = tname && tname !== 'main' ? `${tname}|` : '';
     for (const k of Object.keys(cur).sort()) if (old[k] !== cur[k]) changes.push(`${who}${fname}:${k}=${cur[k]}`);

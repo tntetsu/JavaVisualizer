@@ -31,13 +31,16 @@ export class JClass {
     this.abstract = false;          // 抽象クラス・インターフェース
     this.interfaces = [];           // JClass[]（implements・インターフェースの extends）
     this.outer = null;              // 入れ子の型なら外側の型の名前（Main.Color）
+    this.local = null;              // メソッドの中のクラスなら { binary：本物の名前 Main$1Node, isStatic, from, to：名前の見える範囲 }（ADR-036）
     this.anon = null;               // 匿名クラスなら { type：new の後ろに書いた型 }。name は本物と同じ Main$1（ADR-028）
     this.constants = [];            // enum の定数（JObject。初期化のときに作る）
   }
   /** 例外のメッセージなどに使う名前（java.lang.ArithmeticException・Main.Color） */
-  get qualifiedName() { return this.anon ? this.name : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer}.${this.name}` : this.name; }
+  /** 外側の変数の写しと外側の物を持つクラスか（匿名クラスと、メソッドの中の class。ADR-028・036） */
+  get inner() { return !!this.anon || (!!this.local && !this.local.isStatic); }
+  get qualifiedName() { return this.anon || this.local ? this.name : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer}.${this.name}` : this.name; }
   /** getClass().getName() と同じ名前（入れ子の型は Main$E。例外の toString()・Object.toString() が使う） */
-  get binaryName() { return this.anon ? this.name : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer.replace(/\./g, '$')}$${this.name}` : this.name; }
+  get binaryName() { return this.anon ? this.name : this.local ? this.local.binary : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer.replace(/\./g, '$')}$${this.name}` : this.name; }
   toString() { return `class ${this.name}`; }
 }
 

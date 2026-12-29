@@ -531,10 +531,9 @@ export function createBuiltins() {
         const [from, to] = ranged ? arrayRange(a, args[1], args[2]) : [0, a.length];
         const c = ranged ? args[3] : args[1];
         const part = a.slice(from, to);
-        // 比べ方があれば安定なソート（ADR-010）
-        const sorted = c !== undefined && c !== null
-          ? part.map((x, i) => [x, i]).sort((p, q) => sign(ctx.call(c, [p[0], q[0]], 'compare')) || p[1] - q[1]).map(([x]) => x)
-          : part.sort((x, y) => (isString(x) ? (x.s < y.s ? -1 : x.s > y.s ? 1 : 0) : num(x) - num(y)));
+        // 比べ方があれば安定なソート（ADR-010）。なければ自然な順：自作の Comparable は compareTo を呼ぶ（ADR-036）
+        const cmp = c !== undefined && c !== null ? (x, y) => sign(ctx.call(c, [x, y], 'compare')) : (x, y) => ctx.natural(x, y);
+        const sorted = part.map((x, i) => [x, i]).sort((p, q) => cmp(p[0], q[0]) || p[1] - q[1]).map(([x]) => x);
         sorted.forEach((x, i) => { a[from + i] = x; });
         return undefined;
       },

@@ -2,7 +2,7 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-29。0.1.14 と台帳 XR-074 の Java の分まで公開済み。0.1.15（XR-075 の続き）を実装中）
+## 0. 最新（2026-12-29。0.1.15 と台帳 XR-075・XR-074 の追記まで公開・push 済み。0.1.16（メソッドの中のクラス・`{{ add(1); }}`）は実装済みで確認中）
 
 ### 今の状態
 
@@ -14,7 +14,8 @@
 - **0.1.12**（`df33b05`。総称メソッドの型引数を代入先から決める。[ADR-032](adr/ADR-032-target-typing.md)）：CI run 52430257824 の build 成功、Release `java-interpreter-v0.1.12`、公開 run 52430512670 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.12。一緒に直した元からの誤り：`List<Number> x = List.of(1, 2.5);`・`Comparable<String> c = "a";` がコンパイルエラーになる
 - **0.1.13**（`cb48676`。`T extends List<…>` の値のメソッド。[ADR-033](adr/ADR-033-bounded-by-library-types.md)）：いつもの確認は全部通過、コミット・push 済み。CI run 52432817048 の build 成功、Release `java-interpreter-v0.1.13`、公開 run 52433212926 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.13
 - **0.1.14**（XR-074。[ADR-034](adr/ADR-034-unsupported-names.md)。[Python の ADR-051](../../PyVisualizer/docs/adr/ADR-051-unsupported-names.md) とそろえた文面）：`e.printStackTrace()` など継いだメソッドも知らせる。いつもの確認は全部通過、0.1.13 とのトレースの比べも 314 件同じ。`a67e727`。CI run 52435059472 の build 成功、Release `java-interpreter-v0.1.14`、公開 run 52435423098 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.14。台帳は `8dc7bcd` で push 済み（CppVisualizer の分が残るので `open` のまま）
-- **0.1.15**（XR-075 の続き。[ADR-035](adr/ADR-035-initializer-blocks-and-static-import.md)）：初期化ブロック・`import static`・`System.out.format`・`enum` の中の `values()` など。一緒に直した元からの誤り：フィールドの初期化子が、同じ名前のコンストラクタの引数を読む（`int y = x + 1;`。エラーなしで答えが違う）。実装・題材・文書は済み、全テスト 1388 件は通過、画面も目で見た。コミット・push はまだ（変更はすべて作業ツリーにある）。いつもの確認の 1 回目は、古い例のテスト（`tests/parse.test.js`）と `yield` の書き方の決まり（`tests/trampoline.test.js`）で落ち、直した。いつもの確認と 0.1.14 との比べを流し直している（記録は `/tmp/claude-1000/s/584924336201/scratchpad/*15.log`）。Release の文の下書きは `/tmp/claude-1000/s/584924336201/scratchpad/rel-0.1.15.md`
+- **0.1.15**（`b4ad438`。初期化ブロック・`import static`。[ADR-035](adr/ADR-035-initializer-blocks-and-static-import.md)）：CI run 52439401077 の build 成功、Release `java-interpreter-v0.1.15`、公開 run 52440017065 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.15。一緒に直した元からの誤り：フィールドの初期化子が、同じ名前のコンストラクタの引数を読む。台帳 XR-075・XR-074 への追記は `70167f8` で push 済み
+- **0.1.16**（XR-075 の続き。[ADR-036](adr/ADR-036-local-classes-and-collection-initializers.md)）：メソッドの中のクラスと `new ArrayList<>() {{ add(1); }}`。一緒に直した元からの誤り（0.1.15 までの公開版にある）：自作の `Comparable`・`enum` の配列が `Arrays.sort(配列)` でエラーなしに並ばない、`run()` のない `extends Thread` がコンパイルエラーになる。変更はすべて作業ツリーにある（コミット・push はまだ）。実装・題材・文書は済み、全テストは通過、画面も目で見た。いつもの確認と 0.1.15 との比べを流している（記録は `/tmp/claude-1000/s/584924336201/scratchpad/*16.log`）。Release の文の下書きは `/tmp/claude-1000/s/584924336201/scratchpad/rel-0.1.16.md`
 - Release の手順：`node scripts/build-lib.mjs --release`（作業ツリーがきれいなとき）→ `gh release create` → `gh workflow run deploy.yml --ref main`
 
 ### 次にやること
@@ -22,9 +23,9 @@
 1. **0.1.13**：済み
 2. **0.1.14・台帳 XR-074 の Java の分**：済み
 3. 0.1.9〜0.1.14 のまとめの報告：済み（2026-12-29 の応答）
-4. **進行中（0.1.15）**：確認が通ったら、コミット・push・Release・公開（許可をもらってある）→ 台帳 XR-075 の Java の行に追記して push（許可をもらってある）
-5. その次（0.1.16）：メソッドの中のクラスと、コレクションを継ぐ匿名クラス（`new ArrayList<>() {{ add(1); }}`）。2026-12-29、田中さん「続けて進めてください」。まだ手を付けていない
-6. その次：`BigInteger`・`BigDecimal`、`LocalDate`。田中さん「他の言語でもサポートしていればそれを参考にやってください」。`LocalDate` は Python の `datetime`（PyVisualizer の ADR-046）を参考にする。`BigInteger` は Python の `int`・JS の `BigInt` にならい、値は数として見せる。`BigDecimal` はほかの言語に相当するものがないので見送る。許可：田中さん「0.1.16 以降も確認が通ったら公開と台帳の push まで進めてください」
+4. **0.1.15・台帳 XR-075 の追記**：済み
+5. **進行中（0.1.16）**：確認が通ったら、`docs/library.md`・`library.en.md` の 0.1.16 の行に 0.1.15 との比べの結果を書き足し、コミット・push・Release・公開（許可をもらってある）→ 台帳 XR-075 の Java の行に追記して push（許可をもらってある）
+6. その次（まだ手を付けていない）：`BigInteger`、その次の版で `LocalDate`。田中さん「他の言語でもサポートしていればそれを参考にやってください」。`LocalDate` は Python の `datetime`（PyVisualizer の ADR-046）を参考にする。`BigInteger` は Python の `int`・JS の `BigInt` にならい、値は数として見せる。`BigDecimal` はほかの言語に相当するものがないので見送る。許可：田中さん「0.1.16 以降も確認が通ったら公開と台帳の push まで進めてください」
 7. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
 
 ### 利用者とのやり取りで決まっていること

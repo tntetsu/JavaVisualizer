@@ -138,7 +138,7 @@ public class TraceStates {
             if (owner.matches("^(java|javax|jdk|sun|com\\.sun)\\..*") || owner.contains("$$Lambda")) return;
             String method = f.location().method().name();
             // 入れ子のクラスのコンストラクタは Main$Planet → Planet（JavaVisualizer のフレームの名前に合わせる）
-            if (method.equals("<init>")) method = f.location().declaringType().name().replaceFirst("^.*[.$]", "");
+            if (method.equals("<init>")) method = f.location().declaringType().name().replaceFirst("^.*[.$]\\d*(?=[A-Za-z_]|\\d+$)", "");   // メソッドの中のクラス（Main$1Node）は Node
             if (method.equals("<clinit>")) return;
             // ラムダ式の本体（lambda$main$0）は比べない。JDK の中から呼ばれるときに、同じ状態が 2 回記録されるなどのぶれがある（ADR-010）
             if (method.startsWith("lambda$")) return;
@@ -149,6 +149,8 @@ public class TraceStates {
             Map<String, String> cur = new LinkedHashMap<>();
             List<LocalVariable> vars = f.visibleVariables();
             vars.sort(Comparator.comparing(LocalVariable::name));
+            // 匿名クラスのコンストラクタ（名前は 1・2…）の引数は、コンパイラが作ったもの（arg0。上のクラスのコンストラクタに渡す値）なので書かない（ADR-036）
+            if (method.matches("\\d+")) vars.removeIf(v -> v.isArgument());
             for (LocalVariable v : vars) cur.put(v.name(), repr(f.getValue(v), 0));
             Map<String, String> old = prev.computeIfAbsent(frameKey(t), k -> new HashMap<>());
             String who = t.name().equals("main") ? "" : t.name() + "|";
@@ -191,7 +193,7 @@ public class TraceStates {
             ReferenceType t = o.referenceType();
             if (isThrowable(t)) return "<" + t.name().replaceFirst("^.*\\.", "") + ">";
             // enum の定数は Color.GREEN（型の名前は入れ子の外側を除く）
-            if (isEnum(t)) return t.name().replaceFirst("^.*[.$]", "") + "." + ((StringReference) o.getValue(((ClassType) t).superclass().fieldByName("name"))).value();
+            if (isEnum(t)) return t.name().replaceFirst("^.*[.$]\\d*", "") + "." + ((StringReference) o.getValue(((ClassType) t).superclass().fieldByName("name"))).value();
             // ラッパー型（Integer など）は中の値、リスト（ArrayList・List.of）は [要素, …]、StringBuilder は StringBuilder("…")
             if (t.name().contains("$$Lambda")) return "<lambda>";   // ラムダ式・メソッド参照の値（ADR-010）
             if (t.name().startsWith("java.util.stream.")) return "<stream>";   // ストリーム（ADR-011）
@@ -217,6 +219,8 @@ public class TraceStates {
 
     /** JDK のクラスのうち、中身を読んで書くもの（読めなければ null） */
     static String jdkRepr(ObjectReference o, ReferenceType t, int depth) {
+        // new ArrayList<>() {{ add(1); }} の物（Main$1）は、もとにした JDK のコレクションとして書く（ADR-036）
+        t = jdkType(t);
         String n = t.name();
         switch (n) {
             case "java.lang.Integer", "java.lang.Long", "java.lang.Short", "java.lang.Byte", "java.lang.Double",
@@ -356,6 +360,12 @@ public class TraceStates {
         return null;
     }
 
+    /** 自作のクラスが java.util のコレクションを継いでいれば、そのコレクションの型（new ArrayList<>() {{ … }} の Main$1 → ArrayList） */
+    static ReferenceType jdkType(ReferenceType t) {
+        while (t instanceof ClassType c && c.superclass() != null && !t.name().startsWith("java.") && c.superclass().name().matches("^java\\.util\\.\\w+$")) t = c.superclass();
+        return t;
+    }
+
     /** クラスとその上のクラスから、名前でフィールドを探す */
     static Field fieldOf(ReferenceType t, String name) {
         for (Field f : t.allFields()) if (f.name().equals(name)) return f;
@@ -365,7 +375,7 @@ public class TraceStates {
     /** マップの組（キーと値）を、本物の繰り返しの順に読む */
     static List<Value[]> mapEntries(ObjectReference o) {
         List<Value[]> out = new ArrayList<>();
-        ReferenceType t = o.referenceType();
+        ReferenceType t = jdkType(o.referenceType());
         String n = t.name();
         if (n.equals("java.util.LinkedHashMap")) {
             for (Value e = o.getValue(fieldOf(t, "head")); e != null; e = ((ObjectReference) e).getValue(fieldOf(((ObjectReference) e).referenceType(), "after"))) {

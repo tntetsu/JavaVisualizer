@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-035 -->
+<!-- 反映済み: ADR-036 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -183,4 +183,5 @@ Java で分かったこと：
 - 境界が組み込みの型の型パラメータ（`T extends List<Integer>`。ADR-033）の値は、`check.js` の `boundView` が境界の型として見る。組み込みのメソッドの検査を足したら、受け手・引数の型を `boundView` に通す
 - 見つからない名前（ADR-034）は、`known-names.js`（本物の JDK 21 から作った名前の表。手で直さず `node scripts/gen-known-names.mjs` で作り直す）で「Java にはあるが未対応」と「書き間違い」を分ける。誤りを作るときは `noMethod`・`noField`・`missingClass` を使う。組み込みのクラスを足したら、スクリプトの一覧 `OWN` に足して作り直す
 - 初期化ブロック・`import static`（ADR-035）：ブロックは `InitializerBlock`（クラスのメンバー。`static` のものだけ、フレームの外にイベントを 1 つ置く。ないと呼び出し木が `main` を見失う。「人」のステップは止まらない）で、`runFieldInits` がフィールドの初期化子と書いた順に実行する。`static` のブロックは `static { }` という名前のフレーム（JDI の `<clinit>` と同じく、変数の状態の比較では比べない）。コンストラクタのないクラスには、パーサーが引数なしのもの（`implicit`）を足す。初期化の間は、コンストラクタの引数を `hidden` で隠す。`import static` の名前と、`enum` の中の `values()`・`name()` は、静的な検査の `asStaticMember` が `Math.max`・`Level.values`・`this.name` の形に書き換える
+- メソッドの中のクラス（ADR-036）は、パーサーが囲むクラスの入れ子の宣言（`local` に本物の名前 `Main$1Node`・`static` か・見える範囲）として置き、文は `LocalClassDeclaration`（名前だけ。記録しない）。とらえた変数・外側の物は `__inner`（クラス → 写しの `Map`。継いだクラスの分も）に持ち、宣言を通ったときに写して `ctx.closures` で渡す。`new ArrayList<>() {{ … }}` は、静的な検査の始めに匿名クラスの印を外して `initBlocks` を付け、ふつうの `new` で作った物を `this` にしてブロックを実行する（`runInitBlocks`。型は `thisType`）。JDI の側では、この匿名クラスの物はもとのコレクションとして読む（`jdkType`）
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

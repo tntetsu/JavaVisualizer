@@ -2001,3 +2001,79 @@ test('ADR-035 例 4：static の初期化の中の例外は ExceptionInInitializ
   assert.deepEqual(output(withMethods('    static class Bad { static int v = 1 / 0; }', `${use}\n${use}`)),
     ['java.lang.ExceptionInInitializerError', 'java.lang.NoClassDefFoundError: Could not initialize class Main$Bad']);
 });
+
+// ── ADR-036 メソッドの中のクラスと new ArrayList<>() {{ add(1); }}（台帳 XR-075） ──
+
+test('ADR-036 例 1：メソッドの中のクラスが使える。tax() の箱に this と外側の変数 rate が見え、宣言の行には止まらない', () => {
+  const src = withMethods([
+    '    static int total(int[] xs, int rate) {',
+    '        class Item {',
+    '            final int price;',
+    '            Item(int price) { this.price = price; }',
+    '            int tax() {',
+    '                return price * rate / 100;',
+    '            }',
+    '        }',
+    '        int sum = 0;',
+    '        for (int x : xs) sum += new Item(x).tax();',
+    '        return sum;',
+    '    }',
+  ].join('\n'), '        System.out.println(total(new int[] { 100, 250 }, 10));');
+  assert.deepEqual(output(src), ['35']);
+  const at = stops(src).find(s => s.line === 8);
+  assert.deepEqual([Object.keys(at.vars), at.vars.rate], [['this', 'rate'], 10]);
+  assert.ok(!stops(src).some(s => s.line === 4), 'クラスの宣言の行には止まらない');
+  assert.ok(!new JavaDebugger(src).trace.some(e => e.nodeType === 'LocalClassDeclaration'));
+  // ループの各回・再帰の各段で、その回の変数を写す
+  assert.deepEqual(output(main([
+    '        java.util.List<java.util.function.Supplier<String>> out = new java.util.ArrayList<>();',
+    '        for (int i = 0; i < 3; i++) { int k = i * 10; class Tag { String s() { return "t" + k; } } out.add(() -> new Tag().s()); }',
+    '        for (java.util.function.Supplier<String> s : out) System.out.println(s.get());',
+  ].join('\n'))), ['t0', 't10', 't20']);
+  // 本物の名前
+  assert.deepEqual(output(main('        class Item { }\n        System.out.println(new Item().getClass().getName() + " " + new Item().getClass().getSimpleName());')), ['Main$1Item Item']);
+});
+
+test('ADR-036 例 2：main の中の record をストリームで使える。record の中から外側の変数は使えない', () => {
+  assert.deepEqual(output(`import java.util.*;\n${main('        record Score(String name, int pt) { }\n        System.out.println(List.of("a", "bb").stream().map(s -> new Score(s, s.length())).toList());')}`),
+    ['[Score[name=a, pt=1], Score[name=bb, pt=2]]']);
+  const e = compileError(main('        int k = 1;\n        record P(int x) { int sum() { return x + k; } }'));
+  assert.deepEqual([e.loc.line, e.javac], [4, 'non-static variable k cannot be referenced from a static context']);
+  assert.match(e.message, /record の中では、外側の変数 k は使えません（class なら使えます）/);
+});
+
+test('ADR-036 例 3：メソッドの中のクラスを、宣言した { } の外や宣言より前で使うとコンパイルエラー', () => {
+  const e = compileError(withMethods('    static void f() { new Node(); }', '        class Node { }'));
+  assert.deepEqual([e.loc.line, e.javac], [3, 'cannot find symbol']);
+  assert.match(e.message, /クラス Node は、宣言した \{ \} の中だけで使えます/);
+  assert.equal(compileError(main('        Node n = null;\n        class Node { }')).loc.line, 3);
+  assert.equal(compileError(main('        { class Node { } }\n        Node n = null;')).loc.line, 4);
+  // 同じ名前のクラスが 2 つあるプログラムは、まだ対応していない（そう知らせる）
+  assert.match(compileError(withMethods('    static void f() { class Node { } }', '        class Node { }')).message, /まだ対応していません/);
+});
+
+test('ADR-036 例 4：new ArrayList<>() {{ add(1); add(2); }} は、add の文に 1 つずつ止まり、Main$1 の箱の this に要素が増える', () => {
+  const src = `import java.util.*;\n${main([
+    '        List<Integer> xs = new ArrayList<>() {{',
+    '            add(1);',
+    '            add(2);',
+    '        }};',
+    '        System.out.println(xs + " " + xs.equals(List.of(1, 2)) + " " + (xs.getClass() == ArrayList.class));',
+  ].join('\n'))}`;
+  assert.deepEqual(output(src), ['[1, 2] true false']);
+  const { trace } = new JavaDebugger(src);
+  const at = (line) => trace.find(e => e.loc.line === line);
+  assert.deepEqual([5, 6].map(l => [at(l).callStack.at(-1).name, at(l).env[0].this ? [...at(l).env[0].this] : [...at(l).frameEnvs.at(-1).this]]), [['Main$1', []], ['Main$1', [1]]]);
+  const lines = stops(src).map(s => s.line);
+  assert.ok(lines.includes(5) && lines.indexOf(6) > lines.lastIndexOf(5));
+  assert.equal(at(8).callStack.at(-1).varTypes.xs, 'List<Integer>');
+  // 外側のクラスに同じ名前のメソッドがあっても、リストの add
+  assert.deepEqual(output(`import java.util.*;\n${withMethods('    static void add(int x) { System.out.println("Main.add"); }', '        System.out.println(new ArrayList<Integer>() {{ add(7); }});')}`), ['[7]']);
+  assert.equal(compileError(`import java.util.*;\n${main('        List<Integer> xs = new ArrayList<>() {{ add("a"); }};')}`).loc.line, 4);
+});
+
+test('ADR-036 例 5：Arrays.sort(配列) は、自作の compareTo・enum の順で並べる。null があれば NullPointerException', () => {
+  const P = '    static class P implements Comparable<P> { int k; P(int k) { this.k = k; } public int compareTo(P o) { return k - o.k; } public String toString() { return "P" + k; } }';
+  assert.deepEqual(output(`import java.util.*;\n${withMethods(P, '        P[] ps = { new P(5), new P(4), new P(9) };\n        Arrays.sort(ps);\n        System.out.println(Arrays.toString(ps));')}`), ['[P4, P5, P9]']);
+  assert.deepEqual(output(`import java.util.*;\n${main('        String[] s = { "b", null };\n        try { Arrays.sort(s); } catch (NullPointerException e) { System.out.println("npe"); }')}`), ['npe']);
+});

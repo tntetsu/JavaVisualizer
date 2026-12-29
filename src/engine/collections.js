@@ -37,7 +37,10 @@ export function naturalCompare(a, b, ctx) {
   if (isLong(a) && isLong(b)) return a < b ? -1 : a > b ? 1 : 0;
   if ((isInt(a) || isDouble(a) || isChar(a)) && (isInt(b) || isDouble(b) || isChar(b))) {
     const x = num(a), y = num(b);
-    return x < y ? -1 : x > y ? 1 : 0;
+    if (x < y) return -1;
+    if (x > y) return 1;
+    // Double.compare と同じ：NaN は最後、-0.0 は 0.0 より前
+    return x === y ? (!isDouble(a) || Object.is(x, y) ? 0 : Object.is(x, -0) ? -1 : 1) : (Number.isNaN(x) ? 1 : 0) - (Number.isNaN(y) ? 1 : 0);
   }
   throw new JavaError('ClassCastException', 'class cannot be cast to class java.lang.Comparable');
 }

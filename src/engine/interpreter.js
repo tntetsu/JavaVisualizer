@@ -33,6 +33,7 @@ import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRando
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
   callListMethod, listString, createCollectionBuiltins, makeStringBuilder, isStringBuilder, callStringBuilderMethod, callWrapperMethod,
+  naturalCompare,
 } from './collections.js';
 import {
   MAP_KINDS, SET_KINDS, constructMap, constructSet, callMapMethod, callSetMethod, callEntryMethod, createMapBuiltins,
@@ -303,6 +304,7 @@ export function buildClasses(ast) {
     cls.abstract = !!decl.abstract;
     cls.outer = decl.outer ?? null;
     if (decl.anonymous) cls.anon = { type: decl.anonymous };   // 匿名クラス（ADR-028）。上のクラスかインターフェースかは、下で決める
+    cls.local = decl.local ?? null;   // メソッドの中のクラス（ADR-036）
     cls.record = decl.record ?? null;   // record の成分 [{ name, type }]（ADR-020）
     classes.set(name, cls);
   }
@@ -432,6 +434,7 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
     unsupported: (ja, en) => { throw compileError(`${ja}はまだ対応していません`, rt.callSite?.loc, `${en} is not supported yet`); },
     equals: (a, b) => javaEquals(a, b, rt),
     compareTo: (a, b) => javaCompareTo(a, b, rt),
+    natural: (a, b) => naturalCompare(a, b, rt.bctx),   // 自然な順（Arrays.sort。ADR-036）
     hashCode: (v) => javaHashCode(v, rt),
     // ラムダ式・関数型インターフェースの値を呼ぶ（forEach・sort などの組み込みのメソッドから。ADR-010）
     makeArray: (t, xs) => makeArray(t, xs),
@@ -629,7 +632,7 @@ function enclosing(ctx, rt) {
   let { cls, thisObj: obj } = ctx;
   while (cls) {
     chain.push({ cls, obj });
-    obj = cls.anon ? obj?.__inner.outerThis ?? null : null;
+    obj = cls.inner ? innerOf(obj, cls)?.outerThis ?? null : null;
     cls = outerClassOf(cls, rt.classes);
   }
   return chain;
@@ -643,9 +646,11 @@ function fieldInScope(ctx, name, rt) {
   }
   return null;
 }
+/** 物 obj が、クラス cls（か、その下のクラス）の物として持つ、外側の物と変数の写し（ADR-028・036）。なければ null */
+const innerOf = (obj, cls) => obj?.__inner?.get(cls) ?? null;
 /** this から、囲むクラスのインスタンス target への道（NullPointerException の文面。本物の合成のフィールド this$0 をたどる形） */
 function outerPath(obj, target) {
-  const up = (o) => o?.__inner?.outerThis ?? null;
+  const up = (o) => innerOf(o, o?.cls)?.outerThis ?? null;
   let text = 'this';
   for (let o = obj; o && o !== target; o = up(o)) {
     let n = 0;
@@ -907,7 +912,7 @@ function* runStaticBlock(cls, node, env, rt, depth, callDepth) {
 }
 
 /** new クラス名(引数) */
-function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
+function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype, closures = null) {
   if (cls.builtin) {
     if (cls === ThreadClass || cls === AtomicIntegerClass || cls === CountDownLatchClass || cls === ReentrantLockClass) {
       const obj = makeObject(cls);
@@ -919,6 +924,7 @@ function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
   }
   ensureInit(cls, rt);
   const obj = makeObject(cls);
+  attachInner(obj, cls, closures);
   // 総称クラスのインスタンスは、作ったときの型（Box<String>）を見出しのために持つ（実行の意味には使わない。ADR-015）
   if (jtype) obj.jtype = jtype;
   for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
@@ -934,18 +940,59 @@ function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
 function* instantiateAnonymous(node, args, env, rt, depth, callDepth) {
   const cls = rt.classes.get(node.anonymous);
   ensureInit(cls, rt);
-  const { thisObj, tmap = null } = ctxOf(env);
+  const rec = closureOf(cls, env), { tmap } = rec;
+  const obj = makeObject(cls);
+  attachInner(obj, cls, new Map([...rec.closures ?? [], [cls, rec]]));
+  obj.jtype = `${cls.name} (${tmap ? substType(node.objType, tmap) : node.objType})`;   // 見出し：Main$1 (Comparator<String>)
+  for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
+  yield construct(cls, obj, args, rt, depth, callDepth, node.loc, node.signature);
+  return obj;
+}
+/**
+ * new ArrayList<>() {{ add(1); }} のブロックを、作った物を this にして実行する（ADR-036）。本物の匿名クラスのコンストラクタと同じく、
+ * クラスの名前（Main$1）のフレームで動かす
+ */
+function* runInitBlocks(node, obj, env, rt, depth, callDepth) {
+  const cls = rt.classes.get(node.initBlocks);
+  const rec = closureOf(cls, env);
+  Object.defineProperty(obj, '__anonName', { value: cls.name, enumerable: false });
+  attachInner(obj, cls, new Map([...rec.closures ?? [], [cls, rec]]));
+  rt.callCount += 1;
+  const frame = { name: cls.name, loc: node.loc, args: [], callId: rt.callCount, varTypes: {}, globalTypes: rt.globalTypes };
+  const fenv = new JScope(rt.global, 'function', { cls, thisObj: obj, method: null, frame, tmap: rec.tmap, closures: rec.closures });
+  declare(fenv, 'this', rec.tmap ? substType(cls.anon.type, rec.tmap) : cls.anon.type, obj);
+  const names = declareCaptured(fenv, rec, cls.ownCaptures);
+  if (names.length) frame.captured = names;
+  rt.recorder.pushFrame(frame, fenv);
+  try {
+    yield runFieldInits(cls, false, obj, fenv, rt, depth + 1, callDepth + 1);
+  } finally { rt.recorder.popFrame(); }
+  return obj;
+}
+/** クラス cls が、いまの場所 env から写して持つもの：外側の物・使う外側の変数・型引数・ここから見えるメソッドの中のクラスの写し */
+function closureOf(cls, env) {
+  const { thisObj, tmap = null, closures = null } = ctxOf(env);
   const captured = new Map();
   for (const name of cls.captures?.keys() ?? []) {
     const s = localScope(name, env);
     if (s?.bindings.has(name)) captured.set(name, { type: tmap ? substType(s.types.get(name), tmap) : s.types.get(name), value: s.bindings.get(name) });
   }
-  const obj = makeObject(cls);
-  Object.defineProperty(obj, '__inner', { value: { outerThis: thisObj ?? null, captured, tmap }, enumerable: false });
-  obj.jtype = `${cls.name} (${tmap ? substType(node.objType, tmap) : node.objType})`;   // 見出し：Main$1 (Comparator<String>)
-  for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
-  yield construct(cls, obj, args, rt, depth, callDepth, node.loc, node.signature);
-  return obj;
+  return { outerThis: thisObj ?? null, captured, tmap, closures };
+}
+/** 物 obj に、クラス cls とその上のクラスの写しを持たせる（列挙されない __inner。クラス → 写し） */
+function attachInner(obj, cls, closures) {
+  const own = new Map();
+  for (let k = cls; k; k = k.superClass) if (k.inner && closures?.has(k)) own.set(k, closures.get(k));
+  if (own.size) Object.defineProperty(obj, '__inner', { value: own, enumerable: false });
+}
+/**
+ * メソッドの中のクラスの宣言を通ったとき：外側の変数をこの時点の値で写しておく（変わらない変数だけなので、new のときに写すのと同じ。ADR-036）。
+ * 表は作り直す（前の回に作ったラムダ式・物は、前の回の写しを見続ける）
+ */
+function declareLocalClass(cls, env) {
+  if (!cls.inner) return;
+  const rec = closureOf(cls, env), ctx = ctxOf(env);
+  rec.closures = ctx.closures = new Map([...ctx.closures ?? [], [cls, rec]]);
 }
 /** とらえた外側の変数のうち names を、スコープ env のローカル変数として置く（ラムダ式と同じ見せ方）。置いた名前を返す */
 function declareCaptured(env, inner, names) {
@@ -985,8 +1032,8 @@ function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
     if (args.length && !cls.anon) throw compileError(`クラス ${cls.name} のコンストラクタは引数を受け取りません`, loc, `constructor ${cls.name} in class ${cls.name} cannot be applied to given types;`);
     // 匿名クラスの引数は、上のクラスのコンストラクタに渡す（ADR-028）
     yield construct(cls.superClass, obj, cls.anon ? args : [], rt, depth, callDepth, loc, cls.anon ? signature : undefined);
-    const env = new JScope(rt.global, 'block', { cls, thisObj: obj, method: null, tmap: obj.__inner?.tmap ?? null });
-    if (cls.anon) declareCaptured(env, obj.__inner, cls.ownCaptures);
+    const env = new JScope(rt.global, 'block', { cls, thisObj: obj, method: null, tmap: innerOf(obj, cls)?.tmap ?? null, closures: innerOf(obj, cls)?.closures ?? null });
+    if (cls.inner) declareCaptured(env, innerOf(obj, cls), cls.ownCaptures);
     yield runFieldInits(cls, false, obj, env, rt, depth, callDepth);
     return;
   }
@@ -1088,9 +1135,9 @@ function makeLambda(node, env, rt) {
     const s = localScope(name, env);
     if (s && s.bindings.has(name)) captured.push([name, s.types.get(name), s.bindings.get(name)]);
   }
-  const { cls, thisObj, method } = ctxOf(env);
+  const { cls, thisObj, method, closures } = ctxOf(env);
   const f = { __type__: 'JLambda', name: lambdaName(node.text) };
-  Object.defineProperty(f, '__fn', { value: { node, captured, ctx: { cls, thisObj, method }, arity: node.params.length }, enumerable: false });
+  Object.defineProperty(f, '__fn', { value: { node, captured, ctx: { cls, thisObj, method, ...(closures ? { closures } : {}) }, arity: node.params.length }, enumerable: false });
   return f;
 }
 
@@ -1119,7 +1166,7 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
   let arity;
   let call;   // 呼ぶ（ジェネレーターを返す）
   if (typeName && name === 'new') {
-    call = function* (args, depth, cd, loc) { return yield instantiate(target, args, rt, depth, cd, loc); };
+    call = function* (args, depth, cd, loc) { return yield instantiate(target, args, rt, depth, cd, loc, undefined, undefined, ctxOf(env).closures); };
   } else if (typeName && isClass(target)) {
     const statics = findMethods(target, name).filter(m => m.static);
     arity = statics[0]?.paramTypes.length ?? ((findMethods(target, name)[0]?.paramTypes.length ?? 0) + 1);
@@ -1502,11 +1549,11 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
   // int x のように型を表示する（言語プロファイルの varType。ADR-002 追記）。表は宣言のたびに足していく
   const g = genericFrame(m, target, call);
   const frame = { name: g?.name ?? m.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
-  const inner = m.cls.anon ? target?.__inner ?? null : null;   // 匿名クラスのメソッド（ADR-028）
-  const ctx = { cls: m.cls, thisObj: target, method: m, frame, tmap: g?.map ?? inner?.tmap ?? null };
+  const inner = m.cls.inner ? innerOf(target, m.cls) : null;   // 匿名クラス（ADR-028）・メソッドの中のクラス（ADR-036）のメソッド
+  const ctx = { cls: m.cls, thisObj: target, method: m, frame, tmap: g?.map || inner?.tmap ? { ...inner?.tmap, ...g?.map } : null, closures: inner?.closures ?? null };
   const fenv = new JScope(rt.global, 'function', ctx);
   if (target) declare(fenv, 'this', target.cls?.anon ? target.cls.name : target.jtype ?? m.cls.name, target);
-  if (inner) { const names = declareCaptured(fenv, inner, m.ownCaptures); if (names.length) frame.captured = names; }
+  if (inner) { const names = declareCaptured(fenv, inner, m.kind === 'constructor' ? new Set([...m.ownCaptures ?? [], ...m.cls.ownCaptures ?? []]) : m.ownCaptures); if (names.length) frame.captured = names; }
   const vals = args.map((a, i) => assignConvert(a, m.paramTypes[i]));
   m.params.forEach((p, i) => declare(fenv, p, m.paramTypes[i], vals[i]));
   const recorder = rt.recorder;
@@ -1910,6 +1957,7 @@ function loopControl(r, node) {
 
 export function* evaluate(node, env, rt, depth = 0, callDepth = 0) {
   if (!node) return undefined;
+  if (node.type === 'LocalClassDeclaration') return declareLocalClass(rt.classes.get(node.name), env);   // 実行する命令のない文なので、記録しない（ADR-036）
   // 型の名前（System・Math・クラス名）と、そこから組み込みのオブジェクトを取り出すだけの参照（System.out）は、
   // Java では値を持つ式ではないので記録しない（式評価のビューで class System と置き換わらないように。ADR-003 追記）
   if (isTypeReference(node, env, rt)) return yield* _eval(node, env, rt, depth, callDepth);
@@ -2269,6 +2317,10 @@ function* _eval(node, env, rt, depth, callDepth) {
 
     case 'NewExpression': {
       if (node.anonymous) return yield instantiateAnonymous(node, packVarargs(node, yield* evAll(node.arguments)), env, rt, d, callDepth);
+      if (node.initBlocks) {
+        const { initBlocks, ...plain } = node;   // 物は、ふつうの new と同じに作る（ADR-036）
+        return yield runInitBlocks(node, yield* _eval(plain, env, rt, depth, callDepth), env, rt, d, callDepth);
+      }
       const name = node.callee.name;
       if ((name === 'ArrayList' || name === 'StringBuilder') && !rt.classes.has(name)) {
         const args = yield* evAll(node.arguments);
@@ -2322,7 +2374,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       const args = packVarargs(node, yield* evAll(node.arguments));
       // 総称クラスの型（Box<R>）は、今のフレームの型パラメータで置き換える（ADR-015）
       const tmap = node.objType ? ctxOf(env).tmap : null;
-      return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature, tmap ? substType(node.objType, tmap) : node.objType);
+      return yield instantiate(cls, args, rt, d, callDepth, node.loc, node.signature, tmap ? substType(node.objType, tmap) : node.objType, ctxOf(env).closures);
     }
 
     case 'NewArrayExpression': {
@@ -2689,7 +2741,8 @@ function classNames(v, rt) {
   if (isArray(v)) return { ...arrayNames(v.__jelem, rt), type: `${v.__jelem}[]` };
   // List.of・keySet() など、本物では内部のクラスになる値は、名前を決められない（作り方・大きさで変わる）
   let name = null;
-  if (v?.__jlist === 'Arrays.asList') name = 'java.util.Arrays$ArrayList';
+  if (v?.__anonName) name = v.__anonName;   // new ArrayList<>() {{ … }}（ADR-036）
+  else if (v?.__jlist === 'Arrays.asList') name = 'java.util.Arrays$ArrayList';
   else if (isList(v)) name = /^(List|Collection)$/.test(v.__jlist) ? null : `java.util.${v.__jlist}`;
   else if (isSet(v)) name = v.__jset === 'Set' || v.__jview ? null : `java.util.${v.__jset}`;
   else if (isMap(v)) name = v.kind === 'Map' ? null : v.kind === 'ConcurrentHashMap' ? 'java.util.concurrent.ConcurrentHashMap' : `java.util.${v.kind}`;
@@ -2697,7 +2750,7 @@ function classNames(v, rt) {
   else if (isJObject(v)) name = CONCURRENT_CLASSES.has(v.cls) && v.cls.name === 'ExecutorService' ? null : v.cls.binaryName;
   else if (isBuiltin(v)) name = v.name === 'Class' ? 'java.lang.Class' : /^(Scanner|Random)$/.test(v.name) ? `java.util.${v.name}` : null;
   else if (isString(v) || isNumeric(v) || isBool(v)) name = runtimeClassName(v);
-  return name && { name, simple: v.cls?.anon ? '' : name.replace(/^.*[.$]/, ''), type: isJObject(v) ? v.cls.name : /\$/.test(name) ? null : name.replace(/^.*\./, '') };
+  return name && { name, simple: v.cls?.anon || v.__anonName ? '' : v.cls?.local ? v.cls.name : name.replace(/^.*[.$]/, ''), type: isJObject(v) ? v.cls.name : /\$/.test(name) ? null : name.replace(/^.*\./, '') };
 }
 /** getClass() の値（Class）。同じクラスなら同じ物（== で比べられる。ADR-029） */
 function classValue(v, rt, loc) {

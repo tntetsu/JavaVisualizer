@@ -1111,6 +1111,7 @@ export function check(ast, classes) {
       // 組み込みのインターフェース：Comparator<T> の compare(a, b)・Runnable の run()・Iterator の next() など（ADR-010・ADR-028）
       if (k.builtin && k.name !== 'Comparable') {
         const own = superTypeArgs(cls, k.name, self);
+        if (k.name === 'Runnable' && isSubtypeName(cls, 'Thread')) continue;   // Thread は run() を持つ（何もしない）ので、書かなくてよい
         for (const a of builtinAbstracts(k.name, own ?? [])) {
           // 型引数が分からない（組み込みのインターフェースから継いだ）ときは、引数の数だけを見る
           const m = lookupOrder(cls).flatMap(c => (c.methods.get(a.name) ?? []).map(x => ({ x, map: viewMap(c) })))
@@ -1429,7 +1430,7 @@ export function check(ast, classes) {
       const i = c.scope.infoOf(c.name);
       // 初期化子つきの宣言は一度も入れ直さないこと。初期化子なしは += や ++ を使わないこと（何度かの = はゆるめに通す）
       if ((i.noInit ? i.compound > 0 : i.assigns + i.compound > 0)) {
-        throw err(`${c.inner ? '匿名クラス' : 'ラムダ式'}の中で使う外側の変数 ${c.name} は、値を入れ直してはいけません（final か、入れ直さない変数だけを使えます）`, c.loc, effectivelyFinal(c.inner));
+        throw err(`${c.inner ? '匿名クラス・メソッドの中のクラス' : 'ラムダ式'}の中で使う外側の変数 ${c.name} は、値を入れ直してはいけません（final か、入れ直さない変数だけを使えます）`, c.loc, effectivelyFinal(c.inner));
       }
     }
   }
@@ -1467,29 +1468,43 @@ export function check(ast, classes) {
   /** メソッド（static なら、クラスの型パラメータを除く）で使える型パラメータの表を置く（ADR-015） */
   const setTvars = (cls, isStatic, mtps = []) => {
     // 匿名クラスの中では、囲むメソッド・クラスの型パラメータがそのまま見える（ADR-028）
-    if (cls.anon) { tvars = new Map([...cls.anonTvars, ...mtps.map(tp => [tp.name, tp.bound])]); return; }
     classTvarNames = new Set((cls.typeParams ?? []).map(tp => tp.name));
-    tvars = new Map([...(isStatic ? [] : cls.typeParams ?? []), ...mtps].map(tp => [tp.name, tp.bound]));
+    tvars = new Map([...(cls.inner ? cls.anonTvars : []), ...[...(isStatic ? [] : cls.typeParams ?? []), ...mtps].map(tp => [tp.name, tp.bound])]);
   };
-  for (const cls of classes.values()) if (!cls.anon) checkDuplicates(cls);   // javac と同じく、本体を調べるより先
+  const siteLocalsOf = new Map();   // メソッドの中の record・enum・interface → 宣言を書いた所から見える変数（使えないと知らせるため。ADR-036）
+  const inInit = new Set();   // 調べている途中の new ArrayList<>() {{ … }}
+  // new ArrayList<>() {{ add(1); }}（ADR-036）：本体が初期化ブロックだけなら、ふつうの new で物を作り、その物を this にしてブロックを実行する。
+  // 中身の型・引数の検査は new ArrayList<>() と同じにするので、匿名クラスの印を外し、本体の名前（Main$1）は initBlocks に残す
   for (const cls of classes.values()) {
-    if (cls.anon) continue;   // 匿名クラスは、new の式を調べるときに調べる（外側の変数が要る。ADR-028）
+    const site = cls.anon && cls.node.site, base = site && site.callee.name;
+    if (!base || classes.has(base) || !(base === 'ArrayList' || QUEUE_CLASSES.has(base) || ((MAP_TYPES.has(base) || SET_TYPES.has(base)) && !/^(Map|Set|Collection)$/.test(base)))) continue;
+    const members = cls.node.body.body;
+    if (!members.every(m => m.type === 'InitializerBlock' && !m.static)) continue;
+    delete site.anonymous;
+    site.initBlocks = cls.name;
+  }
+  for (const cls of classes.values()) if (!cls.inner && !cls.local) checkDuplicates(cls);   // javac と同じく、本体を調べるより先
+  for (const cls of classes.values()) if (!cls.inner && !cls.local) checkClass(cls);   // 匿名クラスは new の式、メソッドの中のクラスは宣言の文を調べるときに（外側の変数が要る。ADR-028・036）
+
+  /** 名前のあるクラスを調べる。outer は、メソッドの中のクラスなら、宣言を書いた所の { locals, ctx } */
+  function checkClass(cls, outer = null, siteLocals = null) {
+    if (siteLocals) siteLocalsOf.set(cls, siteLocals);
     // implements Closeable・Iterator・Comparator は import が要る（ADR-020・ADR-021）
     for (const t of cls.node?.interfaces ?? []) {
       const b = baseType(t);
       if ((JAVA_IO.has(b) || JAVA_UTIL.has(b) || JAVA_CONCURRENT.has(b) || FUNCTION_PKG.has(b)) && !classes.has(b)) needImport(b, cls.node.loc);
     }
     if (cls.node?.overrideLoc) throw notForOverride(cls.node.overrideLoc);
-    checkFields(cls);
+    checkFields(cls, outer);
     setTvars(cls, false);
     for (const tp of cls.typeParams ?? []) if (tp.bound) knownType(tp.bound, cls.node.loc);
     checkOverrides(cls);
-    for (const m of [...cls.ctors, ...[...cls.methods.values()].flat()]) checkMethod(cls, m);
+    for (const m of [...cls.ctors, ...[...cls.methods.values()].flat()]) checkMethod(cls, m, outer);
   }
 
   /** フィールドの初期化子を調べる。outer は、匿名クラスなら new を書いた所の { locals, ctx }（ADR-028） */
-  function checkFields(cls, outer = null) {
-    const fieldCtx = { cls, isStatic: false, method: null, ...(outer ? { outerCtx: outer.ctx, handled: outer.ctx.handled } : {}) };
+  function checkFields(cls, outer = null, thisType = null) {
+    const fieldCtx = { cls, ...(thisType ? { thisType } : {}), isStatic: false, method: null, ...(outer ? { outerCtx: outer.ctx, handled: outer.ctx.handled } : {}) };
     for (const f of cls.fields) {
       // record に書けるフィールドは static だけ（成分のほかにインスタンスのフィールドは持てない。ADR-020）
       if (cls.record && !f.static && !f.node?.recordComponent) {
@@ -1658,8 +1673,33 @@ export function check(ast, classes) {
     return cls.name;
   }
 
+  /** new ArrayList<>() {{ … }} のブロックを調べる。this は、作った物（型は type。ADR-036） */
+  function checkInitBlocks(n, type0, locals, ctx) {
+    // <> の中身は、代入先から決めた印を使う（決まらなければ Object）
+    const ta = n.typeArgs ?? (n.elemType ? [n.elemType] : MAP_TYPES.has(n.callee.name) ? ['Object', 'Object'] : ['Object']);
+    const type = type0.endsWith('<>') ? `${n.callee.name}<${ta.join(',')}>` : type0;
+    const cls = classes.get(n.initBlocks);
+    const saved = { tvars, classTvarNames, finals };
+    cls.anon.type = type;
+    cls.anonTvars = tvars;
+    cls.captures = new Map();
+    checkFields(cls, { locals, ctx }, type);
+    ({ tvars, classTvarNames, finals } = saved);
+    return type0;
+  }
+
+  /** メソッドの中のクラスの名前が見えるのは、宣言から、囲む { } の終わりまで */
+  function checkVisible(cls, loc) {
+    const l = cls?.local;
+    if (!l || !loc) return;
+    const before = (a, b) => a.line < b.line || (a.line === b.line && a.column < b.column);
+    if (before(loc, l.from) || before(l.to, loc)) {
+      throw err(`クラス ${cls.name} は、宣言した { } の中だけで使えます（ほかの所でも使うなら、メソッドの外に書きます）`, loc, 'cannot find symbol');
+    }
+  }
   function knownType(t, loc) {
     const base = baseType(t.replace(/(\[\])+$/, ''));
+    checkVisible(classes.get(base), loc);
     const targs = typeArgs(t.replace(/(\[\])+$/, ''));
     for (const a0 of targs) {
       const w = wildOf(a0);
@@ -1733,7 +1773,7 @@ export function check(ast, classes) {
       // ラムダ式の中から、外側の変数に値を入れる（sum += x の形。ADR-010）
       if (f.lambdas.length) {
         const inner = !!f.lambdas[0].anonymous;
-        throw err(`${inner ? '匿名クラス' : 'ラムダ式'}の中から、外側の変数 ${name} に値を入れることはできません`, target.loc, effectivelyFinal(inner));
+        throw err(`${inner ? '匿名クラス・メソッドの中のクラス' : 'ラムダ式'}の中から、外側の変数 ${name} に値を入れることはできません`, target.loc, effectivelyFinal(inner));
       }
       if (f.scope.resources?.has(name)) throw err(`try (…) の資源の変数 ${name} には、値を入れ直せません`, target.loc, `auto-closeable resource ${name} may not be assigned`);
       if (finals.has(name)) throw err(`final の変数 ${name} には、値を入れ直せません`, target.loc, `cannot assign a value to final variable ${name}`);
@@ -1940,6 +1980,23 @@ export function check(ast, classes) {
         }
         return;
       case 'ExpressionStatement': expr(s.expression, locals, ctx); return;
+      case 'LocalClassDeclaration': {   // ADR-036
+        const cls = classes.get(s.name);
+        if (!cls.inner) {   // record・enum・interface は static：外側の変数は使えない
+          const saved = { tvars, classTvarNames, finals, captured };
+          checkDuplicates(cls);
+          checkClass(cls, null, locals);
+          ({ tvars, classTvarNames, finals, captured } = saved);
+          return;
+        }
+        const saved = { tvars, classTvarNames, finals };
+        cls.anonTvars = tvars;
+        cls.captures = new Map();
+        checkDuplicates(cls);
+        checkClass(cls, { locals, ctx });
+        ({ tvars, classTvarNames, finals } = saved);
+        return;
+      }
       case 'IfStatement': cond(s.test, locals, ctx); stmt(s.consequent, new Locals(locals), ctx); stmt(s.alternate, new Locals(locals), ctx); return;
       case 'WhileStatement': cond(s.test, locals, ctx); stmt(s.body, new Locals(locals), ctx); return;
       case 'DoWhileStatement': stmt(s.body, new Locals(locals), ctx); cond(s.test, locals, ctx); return;
@@ -2079,17 +2136,21 @@ export function check(ast, classes) {
       if (!f.field.static && f.at.isStatic) {
         // static の入れ子のクラス・static メソッドの中の匿名クラスには外側のインスタンスがないので、外側のクラスのインスタンスのフィールドは使えない（本物と同じ文面）
         throw err(f.own ? `static メソッドの中では、インスタンスのフィールド ${name} は使えません`
-          : ctx.outerCtx ? `static メソッドの中で作った匿名クラスには、外側のクラス ${f.at.cls.name} のインスタンスがないので、そのフィールド ${name} は使えません`
+          : ctx.outerCtx ? `static メソッドの中で作った${ctx.cls.local ? 'クラス' : '匿名クラス'}には、外側のクラス ${f.at.cls.name} のインスタンスがないので、そのフィールド ${name} は使えません`
             : `static の入れ子のクラスの中では、外側のクラス ${f.at.cls.name} のインスタンスのフィールド ${name} は使えません`, loc,
         `non-static variable ${name} cannot be referenced from a static context`);
       }
       return f.field.static ? f.field.type : instFieldType(f.at.cls, name, selfType(f.at.cls.name, f.at.cls.typeParams));
     }
     // Comparator は、implements で使う組み込みのインターフェースだが、Comparator.comparing(…) では static メソッドの持ち主
+    checkVisible(classes.get(name), loc);
     if (classes.has(name) || (BUILTIN_CLASSES.has(name) && !BUILTIN_NAMES.has(name))) return `class:${name}`;
     if (BUILTIN_NAMES.has(name)) { needImport(name, loc); return `builtin:${name}`; }
     const known = /^[A-Z]/.test(name) ? missingClass(name, ast.imports) : null;   // BigInteger.valueOf(3)（ADR-034）
     if (known) throw err(known[0], loc, known[1]);
+    if (siteLocalsOf.get(ctx.cls)?.find(name)) {
+      throw err(`メソッドの中の ${ctx.cls.record ? 'record' : ctx.cls.kind} の中では、外側の変数 ${name} は使えません（class なら使えます）`, loc, `non-static variable ${name} cannot be referenced from a static context`);
+    }
     throw err(`「${name}」という変数は宣言されていません（つづりと、宣言した場所（{ } の範囲）を確かめてください）`, loc, 'cannot find symbol');
   }
 
@@ -2700,6 +2761,14 @@ export function check(ast, classes) {
 
   function callTypeInner(n, locals, ctx, argTypes, fnTargets, pre) {
     const c = n.callee;
+    // new ArrayList<>() {{ add(1); }} の add は this のメソッド（外側のクラスに同じ名前があっても、こちらが先。ADR-036）
+    if (c.type === 'Identifier' && !n.constructorCall) {
+      const at = enclosing(ctx).find(x => (x.thisType ? hasMethod(baseType(x.thisType), c.name) : findMethods(x.cls, c.name).length));
+      if (at?.thisType) {
+        if (at.cls !== ctx.cls) throw err(`外側のコレクションのメソッド ${c.name} を、中の匿名クラスから呼ぶ書き方はまだ対応していません`, n.loc, `calling ${c.name} of the enclosing collection from an inner class is not supported yet`);
+        asStaticMember(c, null);
+      }
+    }
     // import static java.lang.Math.max; の max(1, 2)。同じ名前のメソッドが自分・外側のクラスにあれば、そちら（ADR-035）
     if (c.type === 'Identifier' && !n.constructorCall && !enclosing(ctx).some(at => findMethods(at.cls, c.name).length)) {
       // enum の中の values()・valueOf(…) は、その enum の static メソッド
@@ -3143,7 +3212,8 @@ export function check(ast, classes) {
       }
       case 'ThisExpression':
       {
-        const { cls } = thisInScope(n, ctx);
+        const { cls, thisType } = thisInScope(n, ctx);
+        if (thisType) return thisType;
         return selfType(cls.name, cls.typeParams);   // 総称クラスの中では Box<T>（ADR-015）
       }
       case 'BinaryExpression': {
@@ -3276,6 +3346,10 @@ export function check(ast, classes) {
       }
       case 'NewExpression': {
         if (n.anonymous) return anonymousNew(n, locals, ctx);   // 匿名クラス（ADR-028）
+        if (n.initBlocks && !inInit.has(n)) {
+          inInit.add(n);
+          try { return checkInitBlocks(n, expr(n, locals, ctx), locals, ctx); } finally { inInit.delete(n); }
+        }
         const name = n.callee.name;
         knownType(n.genericType ?? name, n.callee.loc);
         const argTypes = n.arguments.map(a => (isFn(a) ? '<lambda>' : plainType(expr(a, locals, ctx))));

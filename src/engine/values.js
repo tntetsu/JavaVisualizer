@@ -187,6 +187,15 @@ export function makeAsList(backing) {
 export function javaCloneHook(v, clone, seen) {
   // ラムダ式の値は不変なので、複製しない（とらえた変数・スコープを持つ）
   if (v && v.__type__ === 'JLambda') return v;
+  // 匿名クラスのインスタンス（ADR-028）：外側のインスタンスと、とらえた変数の写しは、元の物と同じものを指す（画面には出さない。
+  // ライブラリの repr が toString() を呼ぶときだけ使う）
+  if (v && v.__type__ === 'JObject' && v.__inner !== undefined && v.__thread === undefined) {
+    const c = { __type__: 'JObject', cls: v.cls, fields: {}, jtype: v.jtype };
+    seen.set(v, c);
+    Object.defineProperty(c, '__inner', { value: v.__inner, enumerable: false });
+    for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
+    return c;
+  }
   // enum の定数は、名前と序数の印（列挙されない __enum）を保って複製する（ADR-008）
   if (v && v.__type__ === 'JObject' && v.__enum !== undefined) {
     const c = { __type__: 'JObject', cls: v.cls, fields: {} };
@@ -200,8 +209,9 @@ export function javaCloneHook(v, clone, seen) {
   // 写しは中身（フィールド）が前のイベントと同じなら使い回される（共通コアの SnapshotSharer）ので、フィールドと一緒に変わる状態だけを持たせる。
   // スレッドの番号と終わったか（toString のグループ）はフィールドと一緒に変わらないので持たせない（repr は Thread[#?,名前,5,main]）
   if (v && v.__type__ === 'JObject' && (v.__thread !== undefined || v.__pool !== undefined || v.__future !== undefined || v.__latch !== undefined)) {
-    const c = { __type__: 'JObject', cls: v.cls, fields: {} };
+    const c = { __type__: 'JObject', cls: v.cls, fields: {}, ...(v.jtype ? { jtype: v.jtype } : {}) };
     seen.set(v, c);
+    if (v.__inner !== undefined) Object.defineProperty(c, '__inner', { value: v.__inner, enumerable: false });
     const hide = (k, x) => Object.defineProperty(c, k, { value: Object.freeze(x), enumerable: false });
     if (v.__thread !== undefined) {
       Object.defineProperty(c, '__threadName', { value: v.__thread.name, enumerable: false });

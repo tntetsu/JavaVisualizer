@@ -48,7 +48,7 @@ it.remove();                           // UnsupportedOperationException: remove�
 - 評価器：拡張 `for` の値が自作のクラスのインスタンスなら、`iterator()`・`hasNext()`・`next()` を自作のメソッドとして呼ぶ（フレームを作る。本物と同じく、途中でオブジェクトを書き換えてもそのまま進む）。3 つの呼び出しは、それぞれ呼び出しのイベント（新しいノード型 `IteratorCall`。位置は `:` の右の式）として記録し、メソッドの呼び出しと同じく「人」のステップが入る・戻る所に止まる（ADR-020 の `ResourceClose` と同じ作り）。`next()` の値が `null` で、ループ変数が `int` なら、本物と同じ `NullPointerException`
 - 自作の `Iterator` を実装した値の `hasNext()`・`next()`・`remove()` は、ふつうのメソッドの呼び出し。`Iterable` の変数に `ArrayList` なども入れられる（`Iterable<Integer> xs = list;` で拡張 `for` に使える）
 - `implements Iterator`・`Comparator` は `import java.util.…;` が要る（`javac` と同じ `cannot find symbol`。前は `Comparator` を `import` なしで `implements` に書けていた）。自作のクラスの値を、実装したインターフェースの総称の型（`Iterator<Integer> it = new RangeIterator(…)`）に入れるときは、`implements` に書いた型引数と比べる
-- **まだ扱わないもの**：匿名クラス（`return new Iterator<>() { … };`）・`static` でない内部クラス（どちらも今の「まだ対応していません」のまま。教科書の例はこれで書くことが多いので、入れ子の `static` なクラスで書く形をマニュアルに書く）、`Spliterator`・`stream()` を自作の `Iterable` から作ること
+- **まだ扱わないもの**（匿名クラスは 2026-12-29 に扱うようにした。[ADR-028](ADR-028-anonymous-classes.md)）：匿名クラス（`return new Iterator<>() { … };`）・`static` でない内部クラス（どちらも今の「まだ対応していません」のまま。教科書の例はこれで書くことが多いので、入れ子の `static` なクラスで書く形をマニュアルに書く）、`Spliterator`・`stream()` を自作の `Iterable` から作ること
 
 ## 実装で分かったこと
 

@@ -111,7 +111,7 @@ PyVisualizer の写し（ファイルの名前は `py` を `java` に）：
 
 ## 5. Known Limitations の作り方
 
-- 構文：エンジンの「まだ対応していません」の一覧（`messages-en.js` の `WHAT_EN`。可変長引数・record・内部クラス・匿名クラス・try-with-resources・ラベル付きの break など）
+- 構文：エンジンの「まだ対応していません」の一覧（`messages-en.js` の `WHAT_EN`。可変長引数・record・内部クラス・匿名クラス（0.1.8 で対応）・try-with-resources・ラベル付きの break など）
 - 型：`float` は対応しない（ADR-002）
 - API：エンジンが持つ JDK のクラス・メソッドの一覧と、本物の JDK（`javap java.lang.String` など）を比べ、教材でよく使うのに持っていないものを表にする（Python の `dir(builtins)` と比べたのと同じ考え）
 - そのほか：複数のファイル・`package`・ファイルの読み書き・スレッド・リフレクション

@@ -109,7 +109,9 @@ export function stateChanges(trace) {
     // フレームを出る時点は、JDI の MethodExit と同じく return を実行した所の変数（ブロックの中の変数も見える。ADR-020）
     const vars = (leaving && returnVars.get(key)) || (ev.frameEnvs[ev.frameEnvs.length - 1] ?? {});
     const cur = {};
-    for (const [k, v] of Object.entries(vars)) if (k !== 'this') cur[k] = srepr(v);
+    // 匿名クラスがとらえた変数は、本物では合成のフィールド（val$x）で、ローカル変数ではない（ADR-028）
+    const captured = ev.callStack[ev.callStack.length - 1].captured ?? [];
+    for (const [k, v] of Object.entries(vars)) if (k !== 'this' && !captured.includes(k)) cur[k] = srepr(v);
     const old = prev.get(key) ?? {};
     // 総称メソッド・総称クラスのフレームの名前（<Integer>max・Box<String>）は、JDI と同じくメソッドの名前だけ（ADR-015）
     const fname = ev.callStack[ev.callStack.length - 1].name.replace(/^<.*?>(?=\w)/, '').replace(/<.*>$/, '');

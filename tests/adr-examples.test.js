@@ -1671,3 +1671,102 @@ test('ADR-027 例 4：ラベルの誤りは javac と同じ文面のコンパイ
     assert.equal(e.javac, javac, body);
   }
 });
+
+// ── ADR-028 匿名クラス ──
+
+const GREETER = [
+  'import java.util.*;',
+  '',
+  'public class Main {',
+  '    interface Greeter { String greet(String name); }',
+  '',
+  '    public static void main(String[] args) {',
+  '        String mark = "!";',
+  '        Greeter g = new Greeter() {',
+  '            int count = 0;',
+  '            public String greet(String name) {',
+  '                count++;',
+  '                return "Hello, " + name + mark;',
+  '            }',
+  '        };',
+  '        System.out.println(g.greet("Aoi"));',
+  '        List<String> words = new ArrayList<>(List.of("ccc", "a", "bb"));',
+  '        words.sort(new Comparator<String>() {',
+  '            public int compare(String a, String b) { return a.length() - b.length(); }',
+  '        });',
+  '        System.out.println(words);',
+  '    }',
+  '}',
+].join('\n');
+
+test('ADR-028 例 1：匿名クラスの物の見出しは Main$1 (Greeter)。中身は自分のフィールドだけ（外側の変数の写し・外側の物は出ない）', () => {
+  assert.deepEqual(output(GREETER), ['Hello, Aoi!', '[a, bb, ccc]']);
+  const g = stops(GREETER).at(-1).vars.g;
+  assert.equal(g.jtype, 'Main$1 (Greeter)');
+  assert.deepEqual(Object.keys(g.fields), ['count']);
+  assert.deepEqual(Object.keys(g).filter(k => k.startsWith('__inner')), [], '外側のことは列挙されない');
+});
+
+test('ADR-028 例 2：メソッドの呼び出しは greet・compare の名前で出て、外側から持ってきた変数は、使うメソッドにだけローカル変数として出る', () => {
+  const d = new JavaDebugger(GREETER);
+  const frames = new Map();
+  for (const e of d.trace) if (e.callStack.length > 1) frames.set(e.callStack.at(-1).name, Object.keys(e.frameEnvs.at(-1)));
+  assert.deepEqual([...frames], [['greet', ['this', 'mark', 'name']], ['compare', ['this', 'a', 'b']]]);
+  // 同じ匿名クラスでも、mark を使わないメソッド（toString）には mark は出ない
+  const two = new JavaDebugger(main([
+    '        String mark = "!";',
+    '        Object o = new Object() {',
+    '            String shout() { return "a" + mark; }',
+    '            public String toString() { String s = shout(); return s; }',
+    '        };',
+    '        System.out.println(o);',
+  ].join('\n')));
+  const names = (fn) => Object.keys(two.trace.find(e => e.callStack.at(-1)?.name === fn).frameEnvs.at(-1));
+  assert.deepEqual([names('shout'), names('toString').includes('mark')], [['this', 'mark'], false]);
+  // 新しいノード型は足さない。new の式の範囲は、本体を含まない
+  const n = d.trace.find(e => e.nodeType === 'NewExpression' && e.loc.line === 8);
+  assert.equal(n.end.line, 8);
+});
+
+test('ADR-028 例 3：「人」のステップは、フィールドの初期化 → 変数への代入の順に止まり、compare は呼ばれるたびに return で止まる', () => {
+  const lines = stops(GREETER).map(s => s.line);
+  assert.deepEqual(lines.slice(0, 4), [7, 9, 8, 15]);
+  assert.ok(lines.filter(l => l === 18).length >= 2);
+  assert.deepEqual(lines.slice(-2), [17, 20]);
+});
+
+test('ADR-028 例 4：外側の物のフィールドは呼ぶたびに書き換わり、とらえた引数は作ったときの値のまま', () => {
+  const src = [
+    'import java.util.function.*;',
+    'public class Main {',
+    '    int base = 10;',
+    '    Supplier<Integer> counter(int k) {',
+    '        return new Supplier<>() {',
+    '            int calls = 0;',
+    '            public Integer get() { calls++; base++; return Main.this.base * k + calls; }',
+    '        };',
+    '    }',
+    '    public static void main(String[] args) {',
+    '        Main m = new Main();',
+    '        Supplier<Integer> a = m.counter(2), b = m.counter(100);',
+    '        System.out.println(a.get() + " " + b.get() + " " + a.get() + " " + m.base);',
+    '    }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(output(src), ['23 1201 28 13']);
+});
+
+test('ADR-028 例 5：匿名クラスの誤りは javac と同じ文面のコンパイルエラー', () => {
+  const cases = [
+    ['        int n = 0;\n        n++;\n        Runnable r = new Runnable() { public void run() { System.out.println(n); } };', 'local variables referenced from an inner class must be final or effectively final'],
+    ['        Runnable r = new Runnable() { void run() { } };', 'run() in <anonymous Main$1> cannot implement run() in Runnable'],
+    ['        Runnable r = new Runnable() { };', '<anonymous Main$1> is not abstract and does not override abstract method run() in Runnable'],
+  ];
+  for (const [body, javac] of cases) {
+    const e = compileError(main(body));
+    assert.ok(e, body);
+    assert.equal(e.javac.split('\n')[0], javac, body);
+  }
+  // コレクションを継ぐ匿名クラスは、まだ対応していない（そう知らせる）
+  assert.match(compileError(`import java.util.*;\n${main('        List<Integer> xs = new ArrayList<>() { public int size() { return 0; } };')}`).message, /まだ対応していません/);
+});

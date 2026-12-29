@@ -22,7 +22,7 @@ import {
   coerce, defaultValue, isPrimitiveType, isArrayType, elemTypeOf, javaStr, typeName,
 } from './values.js';
 import {
-  JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, findStaticFieldInScope, methodOwnerInScope,
+  JClass, ObjectClass, BUILTIN_CLASSES, isClass, isJObject, isSubclassOf, isSubtypeName, isEnumConstant, instanceFields, findStaticField, outerClassOf, functionMethodOf,
   hasInstanceField, findMethods, makeObject, makeThrowable, isThrowable, throwableString, JThrow, toJavaException,
   ThreadClass, AtomicIntegerClass,
   ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS,
@@ -168,15 +168,19 @@ function describeNull(node, env, rt) {
   switch (node.type) {
     case 'Identifier': {
       const name = node.name;
-      if (localScope(name, env)) return { text: name, quoted: true };
+      const s = localScope(name, env);
+      if (s) return { text: s.captured?.has(name) ? `this.val$${name}` : name, quoted: true };   // 匿名クラスがとらえた変数は、本物ではフィールド val$x
       const ctx = ctxOf(env);
-      if (ctx.cls && hasInstanceField(ctx.cls, name)) return { text: `this.${name}`, quoted: true };
-      const sf = ctx.cls && findStaticFieldInScope(ctx.cls, name, rt.classes);
-      if (sf) return { text: `${sf.cls.name}.${name}`, quoted: true };
-      return null;
+      const f = fieldInScope(ctx, name, rt);
+      if (!f) return null;
+      return { text: f.isStatic ? `${f.cls.name}.${name}` : `${outerPath(ctx.thisObj, f.obj)}.${name}`, quoted: true };
     }
-    case 'ThisExpression': return { text: 'this', quoted: true };
     case 'Literal': return { text: node.raw, quoted: true };
+    case 'Super': return { text: 'this', quoted: true };
+    case 'ThisExpression': {
+      const ctx = ctxOf(env);
+      return { text: node.qualifier ? outerPath(ctx.thisObj, enclosing(ctx, rt).find(at => at.cls.name === node.qualifier)?.obj) : 'this', quoted: true };
+    }
     case 'MemberExpression': {
       if (node.computed) {
         const a = describeNull(node.object, env, rt), i = describeNull(node.property, env, rt);
@@ -189,7 +193,7 @@ function describeNull(node, env, rt) {
       return o?.quoted ? { text: `${o.text}.${node.property.name}`, quoted: true } : null;
     }
     case 'CallExpression': {
-      const sig = methodDescriptor(node);
+      const sig = methodDescriptor(node, rt);
       return sig ? { text: `the return value of "${sig}"`, quoted: false } : null;
     }
   }
@@ -223,7 +227,7 @@ const JDK_PARAMS = {
 const JDK_FAMILY = { HashMap: 'Map', TreeMap: 'Map', LinkedHashMap: 'Map', ConcurrentHashMap: 'Map', Map: 'Map', ArrayList: 'List', List: 'List', Entry: 'Entry' };
 
 /** 呼び出しの式のメソッドの書き方（"Node.move(int, String)"）。静的な検査が付けた型の印から作る */
-function methodDescriptor(node) {
+function methodDescriptor(node, rt) {
   const recv = node.recvType;
   if (!recv) return null;
   const name = node.callee.type === 'Identifier' ? node.callee.name : node.callee.property.name;
@@ -232,9 +236,18 @@ function methodDescriptor(node) {
     const cls = baseType(recv) === 'Entry' ? 'Map$Entry' : baseType(recv);
     return `java.util.${cls}.${name}(${JDK_PARAMS[fam][name] ?? ''})`;
   }
-  const params = node.signature !== undefined ? node.signature.split(',').filter(Boolean).join(', ')
-    : recv === 'String' ? stringMethodParams(name, node.arguments) : '';
-  return `${recv}.${name}(${params})`;
+  // クラスの名前は本物の名前（Main$Box）、引数の型は型パラメータを消した型（T → Object）
+  const cls = rt.classes.get(baseType(recv));
+  const m = cls && findMethods(cls, name).find(x => x.paramTypes.join(',') === node.signature);
+  const params = m ? (m.erasedParamTypes ?? m.paramTypes).map(t => jvmTypeName(t, rt)).join(', ')
+    : recv === 'String' ? stringMethodParams(name, node.arguments) : /^(equals|compareTo)$/.test(name) ? 'Object' : '';
+  return `${jvmTypeName(recv, rt)}.${name}(${params})`;
+}
+/** 例外の説明に出る型の名前（型引数はなし。String・Object だけはパッケージを付けない） */
+function jvmTypeName(t, rt) {
+  const [, base, dims] = /^([^<[]*)(?:<.*>)?((?:\[\])*)$/.exec(t) ?? [null, t, ''];
+  const cls = rt.classes.get(base);
+  return `${cls ? cls.binaryName : BOXES[base] || /^(Comparable|Runnable|Iterable|Thread|Number)$/.test(base) ? `java.lang.${base}` : base}${dims}`;
 }
 
 /** 「何をしようとしたか」（英語の action）の日本語 */
@@ -283,11 +296,18 @@ export function buildClasses(ast) {
     cls.typeParams = decl.typeParams ?? [];   // 総称クラスの型パラメータ（ADR-015）
     cls.abstract = !!decl.abstract;
     cls.outer = decl.outer ?? null;
+    if (decl.anonymous) cls.anon = { type: decl.anonymous };   // 匿名クラス（ADR-028）。上のクラスかインターフェースかは、下で決める
     cls.record = decl.record ?? null;   // record の成分 [{ name, type }]（ADR-020）
     classes.set(name, cls);
   }
   for (const cls of classes.values()) {
     const decl = cls.node;
+    if (cls.anon) {
+      // new の後ろの型が、インターフェースなら implements、クラスなら extends。見つからない型は、静的な検査が誤りにする
+      const t = baseType(cls.anon.type), sup = classes.get(t) ?? BUILTIN_CLASSES.get(t);
+      if (sup?.kind === 'interface') decl.interfaces = [cls.anon.type];
+      else if (sup) decl.superClass = { type: 'Identifier', name: cls.anon.type, loc: decl.id.loc, end: decl.id.end };
+    }
     if (decl.superClass) {
       const sup = classes.get(baseType(decl.superClass.name)) ?? BUILTIN_CLASSES.get(baseType(decl.superClass.name));
       if (!sup) throw compileError(`クラス ${decl.superClass.name} が見つかりません`, decl.superClass.loc, 'cannot find symbol');
@@ -322,7 +342,7 @@ export function buildClasses(ast) {
           typeParams: m.typeParams ?? [],   // 総称メソッドの型パラメータ（ADR-015）
         };
         // 実行時にメソッドを選ぶときの引数の型は、型パラメータを消去した型（T → Object、T extends Comparable<T> → Comparable）
-        const tps = [...(m.static ? [] : cls.typeParams), ...method.typeParams];
+        const tps = [...(decl.scopeTypeParams ?? []), ...(m.static ? [] : cls.typeParams), ...method.typeParams];   // 匿名クラスは、囲むクラス・メソッドの T も使う（ADR-028）
         if (tps.length) method.erasedParamTypes = method.paramTypes.map(t => substType(t, erasureMap(tps)));
         if (m.value.body) Object.defineProperty(m.value.body, 'methodBody', { value: true, enumerable: false });
         if (m.kind === 'constructor') cls.ctors.push(method);
@@ -469,7 +489,15 @@ export function stringOf(v, rt) {
         const r = drive(callMethod(m, o, [], rt, depth, callDepth, loc));
         return r === null ? 'null' : r.s;
       }
-      if (isThrowable(o)) return throwableString(o);
+      if (isThrowable(o)) {
+        // 上書きした getMessage() があれば、toString() はそれを使う（本物の Throwable.toString と同じ）
+        const gm = findMethods(o.cls, 'getMessage').find(x => x.paramTypes.length === 0 && !x.static && x.body);
+        if (!gm) return throwableString(o);
+        const { depth, callDepth, loc } = currentDepths(rt);
+        noteHeapWrite();
+        const msg = drive(callMethod(gm, o, [], rt, depth, callDepth, loc));
+        return msg === null ? o.cls.binaryName : `${o.cls.binaryName}: ${msg.s}`;
+      }
       if (isEnumConstant(o)) return o.__enum.name;
       if (o.cls === AtomicIntegerClass) return String(o.fields.value);   // ADR-023
       // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。
@@ -583,6 +611,42 @@ function ctxOf(env) {
   return { cls: null, thisObj: null, method: null };
 }
 
+/**
+ * 名前だけで書いたフィールド・メソッドを探すクラスの列（内側から順）：自分のクラスと this、囲むクラスとそのインスタンス。
+ * 囲むクラスのインスタンスがあるのは匿名クラスだけ（作ったときの this。static の入れ子のクラスには null。ADR-028）
+ */
+function enclosing(ctx, rt) {
+  const chain = [];
+  let { cls, thisObj: obj } = ctx;
+  while (cls) {
+    chain.push({ cls, obj });
+    obj = cls.anon ? obj?.__inner.outerThis ?? null : null;
+    cls = outerClassOf(cls, rt.classes);
+  }
+  return chain;
+}
+/** 名前だけで書いたフィールドを持つ、いちばん内側のクラス（{ cls, obj, field, isStatic }）。なければ null */
+function fieldInScope(ctx, name, rt) {
+  for (const { cls, obj } of enclosing(ctx, rt)) {
+    if (hasInstanceField(cls, name)) return { cls, obj, isStatic: false };
+    const sf = findStaticField(cls, name);
+    if (sf) return { ...sf, obj: null, isStatic: true };
+  }
+  return null;
+}
+/** this から、囲むクラスのインスタンス target への道（NullPointerException の文面。本物の合成のフィールド this$0 をたどる形） */
+function outerPath(obj, target) {
+  const up = (o) => o?.__inner?.outerThis ?? null;
+  let text = 'this';
+  for (let o = obj; o && o !== target; o = up(o)) {
+    let n = 0;
+    for (let k = up(up(o)); k; k = up(k)) n++;
+    text += `.this$${n}`;
+  }
+  return text;
+}
+const noInstance = (name, loc) => compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, loc, `non-static variable ${name} cannot be referenced from a static context`);
+
 /** ローカル変数を宣言したスコープ（メソッドの外へは探さない） */
 function localScope(name, env) {
   for (let e = env; e && e.kind !== 'global'; e = e.parent) {
@@ -614,19 +678,17 @@ function lookupName(name, env, rt, loc) {
     return s.bindings.get(name);
   }
   const ctx = ctxOf(env);
-  if (ctx.cls) {
-    if (hasInstanceField(ctx.cls, name)) {
-      if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, loc, `non-static variable ${name} cannot be referenced from a static context`);
-      rt.threads.access(ctx.thisObj, name, false, loc, `${ctx.thisObj.cls.name}.${name}`);
-      return ctx.thisObj.fields[name];
-    }
-    const sf = findStaticFieldInScope(ctx.cls, name, rt.classes);
-    if (sf) {
-      ensureInit(sf.cls, rt);
-      const key = staticKey(sf.cls, name);
-      rt.threads.access(rt.global, key, false, loc, key);
-      return rt.global.bindings.get(key);
-    }
+  const f = fieldInScope(ctx, name, rt);
+  if (f && !f.isStatic) {
+    if (!f.obj) throw noInstance(name, loc);
+    rt.threads.access(f.obj, name, false, loc, `${f.obj.cls.name}.${name}`);
+    return f.obj.fields[name];
+  }
+  if (f) {
+    ensureInit(f.cls, rt);
+    const key = staticKey(f.cls, name);
+    rt.threads.access(rt.global, key, false, loc, key);
+    return rt.global.bindings.get(key);
   }
   if (rt.classes.has(name)) return rt.classes.get(name);
   if (rt.builtins.has(name)) return rt.builtins.get(name);
@@ -653,12 +715,12 @@ function* lvalue(node, env, rt, d, callDepth) {
       };
     }
     const ctx = ctxOf(env);
-    if (ctx.cls && hasInstanceField(ctx.cls, name)) {
-      if (!ctx.thisObj) throw compileError(`static メソッドの中では、インスタンスのフィールド ${name} は使えません`, node.loc, `non-static variable ${name} cannot be referenced from a static context`);
-      return fieldLvalue(ctx.thisObj, name, node.loc, rt);
+    const f = fieldInScope(ctx, name, rt);
+    if (f && !f.isStatic) {
+      if (!f.obj) throw noInstance(name, node.loc);
+      return fieldLvalue(f.obj, name, node.loc, rt);
     }
-    const sf = ctx.cls && findStaticFieldInScope(ctx.cls, name, rt.classes);
-    if (sf) return staticLvalue(sf, rt, node.loc);
+    if (f) return staticLvalue(f, rt, node.loc);
     throw compileError(`「${name}」という変数は宣言されていません`, node.loc, 'cannot find symbol');
   }
   if (node.type === 'MemberExpression' && node.computed) {
@@ -672,7 +734,7 @@ function* lvalue(node, env, rt, d, callDepth) {
   }
   if (node.type === 'MemberExpression') {
     const name = node.property.name;
-    if (node.object.type === 'Super' || node.object.type === 'ThisExpression') {
+    if (node.object.type === 'Super' || (node.object.type === 'ThisExpression' && !node.object.qualifier)) {
       const ctx = ctxOf(env);
       if (!ctx.thisObj) throw compileError('static メソッドの中では this は使えません', node.loc, 'non-static variable this cannot be referenced from a static context');
       if (node.object.type === 'ThisExpression') yield ev(node.object);
@@ -808,6 +870,39 @@ function* instantiate(cls, args, rt, depth, callDepth, loc, signature, jtype) {
   return obj;
 }
 
+/**
+ * 匿名クラスのインスタンスを作る（ADR-028）。本物は、外側のインスタンス（this$0）と、使っている外側の変数の写し（val$x）を
+ * 合成のフィールドに持つ。ここでは列挙されない __inner に持ち、画面には出さない。上のクラスのコンストラクタより先に入れる
+ * （コンストラクタが呼ぶ、上書きしたメソッドからも見える）
+ */
+function* instantiateAnonymous(node, args, env, rt, depth, callDepth) {
+  const cls = rt.classes.get(node.anonymous);
+  ensureInit(cls, rt);
+  const { thisObj, tmap = null } = ctxOf(env);
+  const captured = new Map();
+  for (const name of cls.captures?.keys() ?? []) {
+    const s = localScope(name, env);
+    if (s?.bindings.has(name)) captured.set(name, { type: tmap ? substType(s.types.get(name), tmap) : s.types.get(name), value: s.bindings.get(name) });
+  }
+  const obj = makeObject(cls);
+  Object.defineProperty(obj, '__inner', { value: { outerThis: thisObj ?? null, captured, tmap }, enumerable: false });
+  obj.jtype = `${cls.name} (${tmap ? substType(node.objType, tmap) : node.objType})`;   // 見出し：Main$1 (Comparator<String>)
+  for (const f of instanceFields(cls)) obj.fields[f.name] = defaultValue(f.type);
+  yield construct(cls, obj, args, rt, depth, callDepth, node.loc, node.signature);
+  return obj;
+}
+/** とらえた外側の変数のうち names を、スコープ env のローカル変数として置く（ラムダ式と同じ見せ方）。置いた名前を返す */
+function declareCaptured(env, inner, names) {
+  env.captured = new Set();
+  for (const name of names ?? []) {
+    const c = inner.captured.get(name);
+    if (!c) continue;
+    declare(env, name, c.type, c.value);
+    env.captured.add(name);
+  }
+  return [...env.captured];
+}
+
 /** コンストラクタを実行する（なければ既定のコンストラクタ：上のクラスの引数なしのコンストラクタとフィールドの初期化） */
 function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
   if (cls === ThreadClass) return initThread(obj, args, rt);
@@ -831,9 +926,11 @@ function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
     return;
   }
   if (cls.ctors.length === 0) {
-    if (args.length) throw compileError(`クラス ${cls.name} のコンストラクタは引数を受け取りません`, loc, `constructor ${cls.name} in class ${cls.name} cannot be applied to given types;`);
-    yield construct(cls.superClass, obj, [], rt, depth, callDepth, loc);
-    const env = new JScope(rt.global, 'block', { cls, thisObj: obj, method: null });
+    if (args.length && !cls.anon) throw compileError(`クラス ${cls.name} のコンストラクタは引数を受け取りません`, loc, `constructor ${cls.name} in class ${cls.name} cannot be applied to given types;`);
+    // 匿名クラスの引数は、上のクラスのコンストラクタに渡す（ADR-028）
+    yield construct(cls.superClass, obj, cls.anon ? args : [], rt, depth, callDepth, loc, cls.anon ? signature : undefined);
+    const env = new JScope(rt.global, 'block', { cls, thisObj: obj, method: null, tmap: obj.__inner?.tmap ?? null });
+    if (cls.anon) declareCaptured(env, obj.__inner, cls.ownCaptures);
     yield runFieldInits(cls, false, obj, env, rt, depth, callDepth);
     return;
   }
@@ -997,7 +1094,11 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
 function* callFunctional(f, args, rt, depth, callDepth, loc, name) {
   if (f === null || f === undefined) throw npe(loc);
   if (isJObject(f)) {
-    const cands = findMethods(f.cls, name).filter(m => !m.static && m.body && m.paramTypes.length === args.length);
+    // 自作のクラスで実装した Supplier など：組み込みのメソッドが名前を決めずに呼ぶときは、インターフェースの抽象メソッド（ADR-028）
+    const own = (nm) => findMethods(f.cls, nm).filter(m => !m.static && m.body && m.paramTypes.length === args.length);
+    let cands = own(name);
+    const fm = cands.length ? null : functionMethodOf(f.cls);
+    if (fm) { name = fm; cands = own(fm); }
     if (!cands.length) throw compileError(`クラス ${f.cls.name} にメソッド ${name} はありません`, loc, 'cannot find symbol');
     return yield callMethod(dispatch(f, chooseMethod(cands, args, loc, name)), f, args, rt, depth, callDepth, loc);
   }
@@ -1119,9 +1220,9 @@ function collectionLabel(o, env, rt) {
   if (localScope(o.name, env)) return o.name;
   const ctx = ctxOf(env);
   if (!ctx.cls) return null;
-  if (hasInstanceField(ctx.cls, o.name)) return ctx.thisObj ? `${ctx.thisObj.cls.name}.${o.name}` : null;
-  const sf = findStaticFieldInScope(ctx.cls, o.name, rt.classes);
-  return sf ? staticKey(sf.cls, o.name) : null;
+  const f = fieldInScope(ctx, o.name, rt);
+  if (!f) return null;
+  return f.isStatic ? staticKey(f.cls, o.name) : f.obj ? `${f.obj.cls.name}.${o.name}` : null;
 }
 
 /** 時間と単位（awaitTermination(1, TimeUnit.SECONDS) など）を、仮の時計のミリ秒にする */
@@ -1343,9 +1444,11 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
   // int x のように型を表示する（言語プロファイルの varType。ADR-002 追記）。表は宣言のたびに足していく
   const g = genericFrame(m, target, call);
   const frame = { name: g?.name ?? m.name, loc: loc || { line: 0, column: 0 }, args: null, callId: 0, varTypes: {}, globalTypes: rt.globalTypes };
-  const ctx = { cls: m.cls, thisObj: target, method: m, frame, tmap: g?.map ?? null };
+  const inner = m.cls.anon ? target?.__inner ?? null : null;   // 匿名クラスのメソッド（ADR-028）
+  const ctx = { cls: m.cls, thisObj: target, method: m, frame, tmap: g?.map ?? inner?.tmap ?? null };
   const fenv = new JScope(rt.global, 'function', ctx);
-  if (target) declare(fenv, 'this', target.jtype ?? m.cls.name, target);
+  if (target) declare(fenv, 'this', target.cls?.anon ? target.cls.name : target.jtype ?? m.cls.name, target);
+  if (inner) { const names = declareCaptured(fenv, inner, m.ownCaptures); if (names.length) frame.captured = names; }
   const vals = args.map((a, i) => assignConvert(a, m.paramTypes[i]));
   m.params.forEach((p, i) => declare(fenv, p, m.paramTypes[i], vals[i]));
   const recorder = rt.recorder;
@@ -1393,8 +1496,10 @@ function promote(a, b) {
 }
 const asLong = (v) => (isLong(v) ? v : BigInt(num(v)));
 
+const concat = (a, b, rt) => makeString(stringOf(a, rt) + stringOf(b, rt));
+
 export function binop(op, a, b, loc, rt) {
-  if (op === '+' && (isString(a) || isString(b))) return makeString(stringOf(a, rt) + stringOf(b, rt));
+  if (op === '+' && (isString(a) || isString(b))) return concat(a, b, rt);
   if (op === '==' || op === '!=') {
     let eq;
     if (isNumeric(a) && isNumeric(b)) {
@@ -1757,7 +1862,7 @@ function isTypeName(node, env, rt) {
   const name = node.name;
   if (localScope(name, env)) return false;
   const ctx = ctxOf(env);
-  if (ctx.cls && (hasInstanceField(ctx.cls, name) || findStaticFieldInScope(ctx.cls, name, rt.classes))) return false;
+  if (fieldInScope(ctx, name, rt)) return false;
   return rt.classes.has(name) || rt.builtins.has(name) || BUILTIN_CLASSES.has(name);
 }
 
@@ -1820,7 +1925,8 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'VariableDeclaration': {
       for (const decl of node.declarations) {
         const name = decl.id.name;
-        if (localScope(name, env)) {
+        const old = localScope(name, env);
+        if (old && !old.captured?.has(name)) {
           throw compileError(`変数 ${name} はすでに宣言されています`, decl.loc, `variable ${name} is already defined in method`);
         }
         let t = decl.varType;
@@ -2008,6 +2114,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'ThisExpression': {
       const ctx = ctxOf(env);
       if (!ctx.thisObj) throw compileError('static メソッドの中では this は使えません', node.loc, 'non-static variable this cannot be referenced from a static context');
+      if (node.qualifier) for (const at of enclosing(ctx, rt)) if (at.cls.name === node.qualifier) return at.obj;   // Main.this（ADR-028）
       return ctx.thisObj;
     }
 
@@ -2016,7 +2123,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       const b = yield ev(node.right);
       // 両側がラッパー型の == は参照の比較。値の箱は持たないので、Integer.valueOf のキャッシュの規則で決める（ADR-007）
       if (node.boxedCompare) return boxedSame(a, b, node.boxedCompare) === (node.operator === '==');
-      const r = binop(node.operator, a, b, node.loc, rt);
+      const r = node.concat ? concat(a, b, rt) : binop(node.operator, a, b, node.loc, rt);
       // 定数式の文字列（"hel" + "lo"）は、コンパイル時に計算されてリテラルと同じく共有される（JLS 15.29）
       return isString(r) && isConstantExpression(node) ? rt.intern(r.s) : r;
     }
@@ -2038,9 +2145,9 @@ function* _eval(node, env, rt, depth, callDepth) {
       let v;
       if (node.operator === '=') v = assignConvert(yield ev(node.right), lv.type);
       else {
-        const old = lv.get();
+        const old = lv.get(), right = yield ev(node.right);
         // 複合代入は暗黙のキャストを含む（int x; x += 1.5 は x = (int)(x + 1.5)）
-        v = coerce(binop(node.operator.slice(0, -1), old, yield ev(node.right), node.loc, rt), lv.type);
+        v = node.concat ? concat(old, right, rt) : coerce(binop(node.operator.slice(0, -1), old, right, node.loc, rt), lv.type);
       }
       lv.set(v);
       return v;
@@ -2085,6 +2192,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'MethodReference': return yield makeMethodRef(node, env, rt, d, callDepth);
 
     case 'NewExpression': {
+      if (node.anonymous) return yield instantiateAnonymous(node, packVarargs(node, yield* evAll(node.arguments)), env, rt, d, callDepth);
       const name = node.callee.name;
       if ((name === 'ArrayList' || name === 'StringBuilder') && !rt.classes.has(name)) {
         const args = yield* evAll(node.arguments);
@@ -2209,8 +2317,10 @@ function* evalCall(node, env, rt, d, callDepth) {
   // f(…)：同じクラス（と上のクラス）のメソッド
   if (callee.type === 'Identifier') {
     // 自分のクラスになければ、外側のクラスのメソッド（静的な検査が static のものだけを通す）
-    const owner = ctx.cls && (methodOwnerInScope(ctx.cls, callee.name, rt.classes) ?? ctx.cls);
-    const cands = owner ? findMethods(owner, callee.name) : [];
+    let at = { cls: ctx.cls, obj: ctx.thisObj };
+    if (!node.ownCall) for (const x of enclosing(ctx, rt)) if (findMethods(x.cls, callee.name).length) { at = x; break; }
+    const self = at.obj;
+    const cands = at.cls ? findMethods(at.cls, callee.name) : [];
     // extends Thread のクラスの中の getName()・sleep(…) など：Thread のメソッド（ADR-023）
     if (!cands.length && ctx.cls && isSubclassOf(ctx.cls, ThreadClass)) {
       recordCallee(() => nativeValue(rt, callee.name));
@@ -2219,7 +2329,8 @@ function* evalCall(node, env, rt, d, callDepth) {
       return yield invokeOn(recv, callee.name, args, node, env, rt, d, callDepth);
     }
     // synchronized のメソッドの中の wait()・notify()・notifyAll()：this の鍵（ADR-023 段階 2）
-    if (!cands.length && ctx.thisObj && MONITOR_METHODS.has(callee.name)) {
+    // 匿名クラスの中の toString()・hashCode() など：囲むクラスのものではなく、自分が Object から継いだもの（ADR-028）
+    if (!cands.length && ctx.thisObj && (MONITOR_METHODS.has(callee.name) || node.ownCall)) {
       recordCallee(() => nativeValue(rt, callee.name));
       const args = yield* evArgs();
       return yield invokeOn(ctx.thisObj, callee.name, args, node, env, rt, d, callDepth);
@@ -2229,12 +2340,12 @@ function* evalCall(node, env, rt, d, callDepth) {
     const args = yield* evArgs();
     let m = chooseMethod(cands, args, node.loc, callee.name, node.signature);
     if (!m.static) {
-      if (!ctx.thisObj) throw compileError(`static メソッドの中から、インスタンスのメソッド ${m.name} は呼べません`, node.loc, `non-static method ${m.name}(${m.paramTypes.join(',')}) cannot be referenced from a static context`);
+      if (!self) throw compileError(`static メソッドの中から、インスタンスのメソッド ${m.name} は呼べません`, node.loc, `non-static method ${m.name}(${m.paramTypes.join(',')}) cannot be referenced from a static context`);
       // this がラムダ式（default メソッドの中で、抽象メソッドを呼ぶ）なら、ラムダ式の本体を呼ぶ（ADR-025）
-      if (isLambda(ctx.thisObj) && !m.body) return yield callFunctional(ctx.thisObj, args, rt, d, callDepth, node.loc, m.name);
-      m = dispatch(ctx.thisObj, m);
+      if (isLambda(self) && !m.body) return yield callFunctional(self, args, rt, d, callDepth, node.loc, m.name);
+      m = dispatch(self, m);
     }
-    return yield callMethod(m, m.static ? null : ctx.thisObj, args, rt, d, callDepth, node.loc, callInfo(node, env));
+    return yield callMethod(m, m.static ? null : self, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
 
   const name = callee.property.name;
@@ -2309,7 +2420,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     return yield callMethod(m, null, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
   if (obj === null) {
-    const sig = methodDescriptor(node);
+    const sig = methodDescriptor(node, rt);
     throw npeAt(node.loc, sig ? `Cannot invoke "${sig}"` : `Cannot invoke "${name}()"`, callee.object, env, rt);
   }
   // wait・notify・notifyAll（Object の final のメソッド。どのオブジェクトでも、その鍵を持っているときだけ。ADR-023 段階 2）
@@ -2371,7 +2482,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     if (name === 'remove' && args.length === 0 && isSubtypeName(obj.cls, 'Iterator')) {
       throw new JavaError('UnsupportedOperationException', 'remove', node.loc);
     }
-    if (isSubtypeName(obj.cls, 'Comparator')) { const r = functionalDefault(obj, name, args, rt.bctx); if (r !== undefined) return r; }
+    if (functionMethodOf(obj.cls)) { const r = functionalDefault(obj, name, args, rt.bctx); if (r !== undefined) return r; }
     return objectMethod(obj, name, args, rt, node.loc);
   }
   // ラムダ式の値：抽象メソッド（apply・test・compare・自作のインターフェースのメソッドなど）は本体を呼ぶ。

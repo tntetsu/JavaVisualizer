@@ -201,7 +201,7 @@ public class TraceStates {
             if (depth >= 3) return t.name() + "{…}";
             List<Field> fs = new ArrayList<>();
             // extends Thread のクラスは、Thread の中のフィールドを除く（自分で書いたフィールドだけ。ADR-023）
-            for (Field f : t.allFields()) if (!f.isStatic() && !f.declaringType().name().matches("^(java|javax|jdk|sun)\\..*")) fs.add(f);
+            for (Field f : t.allFields()) if (!f.isStatic() && !f.isSynthetic() && !f.declaringType().name().matches("^(java|javax|jdk|sun)\\..*")) fs.add(f);
             fs.sort(Comparator.comparing(Field::name));
             StringBuilder sb = new StringBuilder(t.name()).append("{");
             for (int i = 0; i < fs.size(); i++) sb.append(i > 0 ? ", " : "").append(fs.get(i).name()).append("=").append(repr(o.getValue(fs.get(i)), depth + 1));

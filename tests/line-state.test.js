@@ -70,11 +70,16 @@ for (const f of files) {
     // Object.toString() のハッシュ値（Main$Account@1b6d3586）は、本物では実行ごとに変わるので比べない
     const hashless = (xs) => xs.map(c => c.replace(/@[0-9a-f]{1,8}\b/g, '@…'));
     // スレッド（ADR-023）：切り替わる順は本物では実行ごとに変わるので、スレッドごとの列を比べる（「スレッド名|」で分ける）
+    // 並べ替え・TreeMap などが自作の Comparator の compare を呼ぶ回数と順は、本物と違う（ラムダ式と同じ。マニュアルに書いてある）ので、そのフレームは比べない
+    const byLibrary = /\bComparator</.test(readFileSync(join(ROOT, f), 'utf8')) ? /^compare:/ : null;
     const byThread = (xs) => {
       const m = {};
       for (const c of hashless(xs)) {
         const at = /^([^|:]+)\|/.exec(c);
-        (m[at ? at[1] : 'main'] ??= []).push(at ? c.slice(at[0].length) : c);
+        const change = at ? c.slice(at[0].length) : c;
+        // 匿名クラスのコンストラクタは javac が作ったもの（本物の道具では「6:legs=4」）。書いていないので、こちらでは見せない（ADR-028）
+        if (byLibrary?.test(change) || /^\d+:/.test(change)) continue;
+        (m[at ? at[1] : 'main'] ??= []).push(change);
       }
       return m;
     };

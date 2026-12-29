@@ -31,12 +31,13 @@ export class JClass {
     this.abstract = false;          // 抽象クラス・インターフェース
     this.interfaces = [];           // JClass[]（implements・インターフェースの extends）
     this.outer = null;              // 入れ子の型なら外側の型の名前（Main.Color）
+    this.anon = null;               // 匿名クラスなら { type：new の後ろに書いた型 }。name は本物と同じ Main$1（ADR-028）
     this.constants = [];            // enum の定数（JObject。初期化のときに作る）
   }
   /** 例外のメッセージなどに使う名前（java.lang.ArithmeticException・Main.Color） */
-  get qualifiedName() { return this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer}.${this.name}` : this.name; }
+  get qualifiedName() { return this.anon ? this.name : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer}.${this.name}` : this.name; }
   /** getClass().getName() と同じ名前（入れ子の型は Main$E。例外の toString()・Object.toString() が使う） */
-  get binaryName() { return this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer.replace(/\./g, '$')}$${this.name}` : this.name; }
+  get binaryName() { return this.anon ? this.name : this.pkg ? `${this.pkg}.${this.name}` : this.outer ? `${this.outer.replace(/\./g, '$')}$${this.name}` : this.name; }
   toString() { return `class ${this.name}`; }
 }
 
@@ -98,24 +99,6 @@ export function findStaticField(cls, name) {
 /** 入れ子の型の、外側の型（classes は単純な名前 → JClass。トップレベルなら null） */
 export function outerClassOf(cls, classes) {
   return cls.outer ? classes.get(cls.outer.split('.').pop()) ?? null : null;
-}
-
-/**
- * 名前だけで書いた static フィールド（count）を探す：自分のクラスの階層、なければ外側のクラスへ（本物と同じ。
- * 入れ子のクラスから外側のクラスの static フィールドを名前だけで読める）。クラスの名前を書いた形（P.count）は findStaticField
- */
-export function findStaticFieldInScope(cls, name, classes) {
-  for (let k = cls; k; k = outerClassOf(k, classes)) {
-    const f = findStaticField(k, name);
-    if (f) return f;
-  }
-  return null;
-}
-
-/** 名前だけで呼んだメソッド（f(…)）を持つクラス：自分のクラスの階層、なければ外側のクラス */
-export function methodOwnerInScope(cls, name, classes) {
-  for (let k = cls; k; k = outerClassOf(k, classes)) if (findMethods(k, name).length) return k;
-  return null;
 }
 
 export function hasInstanceField(cls, name) {
@@ -184,6 +167,32 @@ LockIface.abstract = true;
 export const CallableIface = new JClass('Callable', null, { builtin: true, pkg: 'java.util.concurrent' });
 CallableIface.kind = 'interface';
 CallableIface.abstract = true;
+/**
+ * 関数型インターフェースの抽象メソッドの名前（クラスで実装した値を、組み込みのメソッドから呼ぶときに使う。ADR-028）。
+ * java.util.function のものは、クラス（匿名クラスも）が implements できるように、組み込みのインターフェースとしても置く
+ */
+export const FUNCTION_METHODS = {
+  Function: 'apply', BiFunction: 'apply', UnaryOperator: 'apply', BinaryOperator: 'apply', Predicate: 'test', BiPredicate: 'test',
+  Consumer: 'accept', BiConsumer: 'accept', Supplier: 'get', IntBinaryOperator: 'applyAsInt', IntUnaryOperator: 'applyAsInt',
+  IntPredicate: 'test', IntFunction: 'apply', IntConsumer: 'accept', ToIntFunction: 'applyAsInt', ToDoubleFunction: 'applyAsDouble',
+  DoubleUnaryOperator: 'applyAsDouble', DoublePredicate: 'test', DoubleConsumer: 'accept', DoubleBinaryOperator: 'applyAsDouble',
+};
+const functionIfaces = Object.keys(FUNCTION_METHODS).map(name => {
+  const c = new JClass(name, null, { builtin: true, pkg: 'java.util.function' });
+  c.kind = 'interface';
+  c.abstract = true;
+  return c;
+});
+const ifaceOf = (name) => functionIfaces.find(c => c.name === name);
+ifaceOf('UnaryOperator').interfaces = [ifaceOf('Function')];
+ifaceOf('BinaryOperator').interfaces = [ifaceOf('BiFunction')];
+
+/** クラス cls が実装した関数型インターフェースの、抽象メソッドの名前（なければ null） */
+export function functionMethodOf(cls) {
+  const names = { ...FUNCTION_METHODS, Comparator: 'compare', Runnable: 'run', Callable: 'call' };
+  const k = lookupOrder(cls).find(x => x.builtin && names[x.name]);
+  return k ? names[k.name] : null;
+}
 /** Executors.newFixedThreadPool などが返すプール（本物は ThreadPoolExecutor。フィールド：poolSize・queuedTasks・completedTasks・state） */
 export const ExecutorServiceClass = conc('ExecutorService');
 /** submit が返す Future（本物は FutureTask。フィールド：state・result） */
@@ -253,6 +262,7 @@ export const BUILTIN_CLASSES = new Map([
   Closeable,
   Iterable,
   IteratorIface,
+  ...functionIfaces,
   new JClass('IOException', Exception, { builtin: true, pkg: 'java.io' }),
   new JClass('InputMismatchException', NoSuchElementException, { builtin: true, pkg: 'java.util' }),
   new JClass('ConcurrentModificationException', RuntimeException, { builtin: true, pkg: 'java.util' }),

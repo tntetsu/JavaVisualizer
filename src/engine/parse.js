@@ -414,16 +414,30 @@ export function parse(source) {
    * @param {object[]} nested 入れ子の型を集める配列
    * @param {string|null} outer 外側の型の名前
    */
-  function classDecl(n, nested, outer = null) {
+  /** いま読んでいるクラス（外側から順）。{ name, binary：本物のクラスファイルの名前, nested：入れ子の型の置き場, count：匿名クラスの数, tps：今いる所で使える型パラメータ（匿名クラスが受け継ぐ） }（ADR-028） */
+  const classStack = [];
+
+  /**
+   * クラスの宣言。匿名クラス（new 型(…) { … }）は anon に { name, typeNode, type } を渡し、n は new の式の本体（ClassBody）の親（ADR-028）
+   */
+  function classDecl(n, nested, outer = null, anon = null) {
+    const up = classStack[classStack.length - 1];
+    const name = anon ? anon.name : text(child(n, 'Definition'));
+    classStack.push({ name, binary: anon ? anon.name : up ? `${up.binary}$${name}` : name, nested, count: 0, tps: anon ? up.tps : [] });
+    try { return classDecl1(n, nested, outer, anon); } finally { classStack.pop(); }
+  }
+  function classDecl1(n, nested, outer, anon) {
     const isRecord = n.name === 'RecordDeclaration';
     if (isRecord && child(n, 'TypeParameters')) unsupported('ジェネリクスのレコード', n);
-    const kind = { ClassDeclaration: 'class', InterfaceDeclaration: 'interface', EnumDeclaration: 'enum', RecordDeclaration: 'class' }[n.name];
+    const kind = anon ? 'class' : { ClassDeclaration: 'class', InterfaceDeclaration: 'interface', EnumDeclaration: 'enum', RecordDeclaration: 'class' }[n.name];
     if (!kind) return unsupported(n.name, n);
-    const id = child(n, 'Definition');
-    const name = text(id);
+    const id = anon ? anon.typeNode : child(n, 'Definition');
+    const name = anon ? anon.name : text(id);
     const sup = child(n, 'Superclass');
     // 自作の総称クラス（class Box<T>。ADR-015）と総称のインターフェース（interface Box<T>。ADR-025）
-    const tparams = typeParams(n);
+    const tparams = anon ? [] : typeParams(n);
+    const here = classStack[classStack.length - 1], outerTps = here.tps, classTps = [...outerTps, ...tparams];
+    here.tps = classTps;
     // implements（クラス・enum）と、インターフェースの extends
     const ifaceList = child(n, 'SuperInterfaces', 'ExtendsInterfaces');
     const interfaces = ifaceList ? kids(child(ifaceList, 'InterfaceTypeList')).filter(c => c.name !== ',').map(typeOf) : [];
@@ -479,8 +493,13 @@ export function parse(source) {
         case 'MethodDeclaration': case 'ConstructorDeclaration': {
           const mods = modifiers(m);
           const ctor = m.name === 'ConstructorDeclaration';
+          if (ctor && anon) {
+            const p = pm.loc(m.from);
+            throw new JavaSyntaxError('匿名クラスには名前がないので、コンストラクタは書けません（はじめの値は、フィールドの初期化子で入れます）', p.line, p.column, 'invalid method declaration; return type required');
+          }
           // 総称メソッド（static <T> T max(T a, T b)。ADR-015）。総称のコンストラクタは、まだ対応しない
           const mtparams = typeParams(m);
+          here.tps = [...classTps, ...mtparams];
           if (ctor && mtparams.length) unsupported('ジェネリクスのコンストラクタ', m);
           const def = child(m, 'Definition');
           const bodyNode = child(m, 'Block', 'ConstructorBody');
@@ -500,9 +519,11 @@ export function parse(source) {
               body: bodyNode ? block(bodyNode) : null,
             }),
           }));
+          here.tps = classTps;
           break;
         }
         case 'ClassDeclaration': case 'InterfaceDeclaration': case 'EnumDeclaration': case 'RecordDeclaration':
+          if (anon) unsupported('匿名クラスの中のクラス', m);
           nested.push(classDecl(m, nested, name));
           break;
         case 'StaticInitializer': unsupported('static 初期化ブロック', m); break;
@@ -510,7 +531,7 @@ export function parse(source) {
         default: unsupported(m.name, m);
       }
     }
-    const mods = modifiers(n);
+    const mods = anon ? [] : modifiers(n);
     if (isRecord) {
       // 成分は private final のフィールド。正準のコンストラクタを書いていなければ、引数を受け取ってフィールドに入れるだけのものを足す
       members.unshift(...components.map(c => mk('FieldDeclaration', c.node, {
@@ -540,7 +561,7 @@ export function parse(source) {
       abstract: kind === 'interface' || mods.includes('abstract'),
       superClass: sup ? mk('Identifier', kids(sup)[1], { name: typeOf(kids(sup)[1]) }) : null,
       interfaces,
-      constants,
+      constants, ...(anon ? { anonymous: anon.type, scopeTypeParams: outerTps } : {}),
       body: mk('ClassBody', body, { body: members }),
     });
   }
@@ -855,6 +876,8 @@ export function parse(source) {
       case 'FieldAccess': {
         const objN = ks[0];
         const prop = ks[ks.length - 1];
+        // Main.this：外側のクラスのインスタンス（匿名クラスの中から。ADR-028）
+        if (prop.name === 'this') return mk('ThisExpression', n, { qualifier: text(objN) });
         const object = objN.name === 'super' ? mk('Super', objN, {}) : expr(objN);
         return mk('MemberExpression', n, { object, property: mk('Identifier', prop, { name: text(prop) }), computed: false });
       }
@@ -863,14 +886,21 @@ export function parse(source) {
         return mk('MemberExpression', n, { object: expr(o), property: expr(i), computed: true });
       }
       case 'ObjectCreationExpression': {
-        if (child(n, 'ClassBody')) unsupported('匿名クラス', n);
         if (child(n, 'TypeArguments')) unsupported('型引数つきの new（new <T>…）', n);
         const t = typeChild(n);
         const full = typeOf(t);
         // callee はクラス名（型引数なし）。型引数つきの型は genericType に残す（new ArrayList<>() の <> は代入先から決まる）
-        return mk('NewExpression', n, {
-          callee: mk('Identifier', t, { name: full.replace(/<.*$/, '') }), genericType: full, arguments: args(child(n, 'ArgumentList')),
-        });
+        const al = child(n, 'ArgumentList');
+        const node = mk('NewExpression', n, { callee: mk('Identifier', t, { name: full.replace(/<.*$/, '') }), genericType: full, arguments: args(al) });
+        const bodyNode = child(n, 'ClassBody');
+        if (!bodyNode) return node;
+        // 匿名クラス（ADR-028）：クラスの宣言は入れ子のクラスと同じ所に置き、式には名前（Main$1）だけを持たせる。
+        // 式の範囲は new 型(…) まで（本体まで含めると、作っただけで本体全体がオレンジになる）
+        const encl = classStack[classStack.length - 1];
+        const name = `${encl.binary}$${++encl.count}`;
+        const decl = classDecl(n, encl.nested, encl.name, { name, typeNode: t, type: full });
+        encl.nested.push(decl);
+        return Object.assign(node, { anonymous: name, end: pm.end(al.to), range: [back(n.from), back(al.to)] });
       }
       case 'ArrayCreationExpression': {
         const base = typeOf(typeChild(n));

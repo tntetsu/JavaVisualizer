@@ -2,7 +2,7 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-29。0.1.17 と台帳 XR-075 の追記まで公開・push 済み。0.1.18（日付と時刻）は実装済みで確認中）
+## 0. 最新（2026-12-29。0.1.18（日付と時刻）まで公開・push 済み。JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）はコミット済みで、push は依頼元のセッションが行う）
 
 ### 今の状態
 
@@ -17,7 +17,12 @@
 - **0.1.15**（`b4ad438`。初期化ブロック・`import static`。[ADR-035](adr/ADR-035-initializer-blocks-and-static-import.md)）：CI run 52439401077 の build 成功、Release `java-interpreter-v0.1.15`、公開 run 52440017065 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.15。一緒に直した元からの誤り：フィールドの初期化子が、同じ名前のコンストラクタの引数を読む。台帳 XR-075・XR-074 への追記は `70167f8` で push 済み
 - **0.1.16**（`0f1dd8e`。メソッドの中のクラス・`new ArrayList<>() {{ add(1); }}`。[ADR-036](adr/ADR-036-local-classes-and-collection-initializers.md)）：CI run 52465305326 の build 成功、Release `java-interpreter-v0.1.16`、公開 run 52472426285 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.16。台帳 XR-075 への追記は `653dd15` で push 済み。一緒に直した元からの誤り：自作の `Comparable`・`enum` の配列が `Arrays.sort(配列)` で並ばない、`run()` のない `extends Thread` がコンパイルエラーになる
 - **0.1.17**（`68e7c11`。`BigInteger`・`==` の型の検査。[ADR-037](adr/ADR-037-big-integer.md)）：CI run 52479138212 の build 成功、Release `java-interpreter-v0.1.17`、公開 run 52480043096 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.17。台帳 XR-075 への追記は `72a04c4` で push 済み
-- **0.1.18**（XR-075 の続き。[ADR-038](adr/ADR-038-dates-and-times.md)）：日付と時刻。一緒に直した元からの誤り（0.1.17 までの公開版にある）：`List.of(配列)` が配列 1 つのリストになる、`enum` の `case` の書き間違いを見逃す、`TreeMap::new` を渡す `groupingBy`・`toMap`。実装・題材・文書は済み、全テストは通過、画面も目で見た。変更は作業ツリーにある（コミット・push はまだ）。いつもの確認の 1 回目は、テストの抜け 2 つ（日付のコードの 4 行・見逃した壊し方 1 通り）で落ち、テストを足した。そのとき見つけた、`DateTimeFormatter` の `hashCode()`・`equals`・`toString()` を直接呼ぶと止まる誤りも直した。画面の表示は前と同じ、0.1.17 との違いは足した題材だけだった。ソースが変わったので、確認を全部流し直している（終わるまで src・tests・scripts を変えない。記録は `/tmp/claude-1000/s/584924336201/scratchpad/*18.log`、比べる相手は同じ場所の `rel17/`）
+- **0.1.18**（`451aff3`。日付と時刻。[ADR-038](adr/ADR-038-dates-and-times.md)）：いつもの確認は全部通過、0.1.17 とのトレースの比べも 338 件同じ。CI run 52510456484 の build 成功、Release `java-interpreter-v0.1.18`、公開 run 52511860892 は build・deploy とも成功。公開版が Release と同じ、最新も 0.1.18。台帳 XR-075 への追記は `b9fce70` で push 済み。一緒に直した元からの誤り：`List.of(配列)` が配列 1 つのリストになる、`enum` の `case` の書き間違いを見逃す、`TreeMap::new` を渡す `groupingBy`・`toMap`
+- **タグの上げ（2026-12-29）**：JS のエンジンだけを `multilang-lezer-2026.12.29`（d7512db。台帳 XR-073）に上げた（JSInterpreter の feature/js-lezer のセッション「XR-073 Lezer版 JS アロー関数の改行処理」の依頼。CLAUDE.md の「タグを上げる依頼」の決まりの範囲）。共通コア（`.12.15`）・画面（`multilang-2026.12.12`）はそのまま。書き換えたのは `.github/workflows/deploy.yml` の `INTERP_LEZER_REF` と CLAUDE.md のタグの一覧
+  - 確かめたこと：新旧のタグの JS のエンジンで、依頼に書かれた振る舞いの変化（本文が `{ }` のアロー関数の後の改行で文を終える・同じ行の `x => { }(1)` は構文エラー・`**`／`&&`／`...` の Unexpected token の文面が字句の全体・続けて読むのが正しい形は同じ）。Java のサイトの 79 ファイルは新旧のエンジンで同じ（JS のエンジンは Java のサイトに入らない。test:dom は流していない）。タグだけの作業ツリーで CI と同じ手順（`npm ci`・`build:interp`・`coverage:check`・ビルド）が通る。わざと壊す確認（mutation）は CI の 2 通り
+  - **push はまだ**（このセッションではしない。依頼元のセッションが田中さんの許可を取って、コミットを名指しして push し、CI の結果を一言返してくる）。台帳 XR-037 の 1 行もコミットだけ（push しない）
+  - 依頼元に知らせたこと（JS の側。Java には関係しない）：`const a = ** 2;` は新旧どちらのエンジンでも `ReferenceError: ** 2; is not defined`（本物の Node は `SyntaxError: Unexpected token '**'`）
+- コミットしていない変更：タグ上げのコミットの番号を書いたこの引継ぎの更新だけ（次の作業のコミットと一緒に出す）
   - 分かったこと（直していない）：`if (o instanceof String x) …;` の `x` は、`if` の後もそのブロックの終わりまで見える（ADR-008 で決めたゆるめの扱い）。変数の状態の比較の道具（JDI）は、ライブラリが `Main::size` のようなメソッド参照を呼ぶと、1 回の呼び出しを 2 回記録する（こちらは 1 回で正しい。題材はラムダ式で書く）
 - Release の手順：`node scripts/build-lib.mjs --release`（作業ツリーがきれいなとき）→ `gh release create` → `gh workflow run deploy.yml --ref main`
 
@@ -27,11 +32,10 @@
 2. **0.1.14・台帳 XR-074 の Java の分**：済み
 3. 0.1.9〜0.1.14 のまとめの報告：済み（2026-12-29 の応答）
 4. **0.1.15・台帳 XR-075 の追記**：済み
-5. **0.1.16・0.1.17・台帳 XR-075 の追記**：済み。**進行中（0.1.18）**：確認が通ったら、`docs/library.md`・`library.en.md` の 0.1.18 の行に 0.1.17 との比べの結果を書き足し、コミット・push・Release・公開・台帳 XR-075 への追記と push（許可をもらってある：田中さん「0.1.16 以降も確認が通ったら公開と台帳の push まで進めてください」）
-   - 下書き：コミットのメッセージ `msg18.txt`・Release の説明 `notes18.md`（`@@…@@` を埋める）・公開版の照合 `verify-pub.sh`（どれも上の記録と同じ場所）
-   - 公開と台帳の push まで終わったら、0.1.15〜0.1.18 の結果をまとめて報告する（田中さんの依頼）
+5. **0.1.16〜0.1.18・台帳 XR-075 の追記**：済み。0.1.15〜0.1.18 のまとめの報告も済み（2026-12-29 の応答）
 6. その次は決まっていない（`BigDecimal` はほかの言語に相当するものがないので見送り）
-7. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
+7. タグ上げ（`multilang-lezer-2026.12.29`）の push と CI の結果を、依頼元のセッションから受け取る（CI が落ちたら、このセッションで直す）
+8. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
 
 ### 利用者とのやり取りで決まっていること
 

@@ -109,7 +109,10 @@ public class TraceStates {
                 } else if (e instanceof MethodExitEvent mx) {
                     record(mx.thread(), changes, prev);
                 } else if (e instanceof ExceptionEvent ee) {
-                    if (ee.thread().name().equals("main")) error = ee.exception().referenceType().name();
+                    // 途中で動いた static の初期化（<clinit>）の中の例外は、JVM が ExceptionInInitializerError で包んで投げ直す（ADR-035）
+                    List<StackFrame> fs = ee.thread().frames();
+                    boolean inInit = fs.subList(0, Math.max(0, fs.size() - 1)).stream().anyMatch(f -> f.location().method().name().equals("<clinit>"));
+                    if (ee.thread().name().equals("main") && !inInit) error = ee.exception().referenceType().name();
                 }
             }
             set.resume();

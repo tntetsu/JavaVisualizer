@@ -406,20 +406,21 @@ function printArg(v) {
 }
 
 export function createBuiltins() {
+  const printf = (args, ctx) => {
+    let text;
+    try {
+      text = javaFormat(args[0].s, args.slice(1), ctx);
+    } catch (e) {
+      if (e.partial) ctx.write(e.partial);   // 本物は、例外の前までの文字を書き出している
+      throw e;
+    }
+    ctx.write(text);
+    return null;
+  };
   const out = new JBuiltin('PrintStream', {
     println: (args, ctx) => { ctx.write((args.length ? ctx.str(printArg(args[0])) : '') + '\n'); },
     print: (args, ctx) => { ctx.write(ctx.str(printArg(args[0]))); },
-    printf: (args, ctx) => {
-      let text;
-      try {
-        text = javaFormat(args[0].s, args.slice(1), ctx);
-      } catch (e) {
-        if (e.partial) ctx.write(e.partial);   // 本物は、例外の前までの文字を書き出している
-        throw e;
-      }
-      ctx.write(text);
-      return null;
-    },
+    printf, format: printf,   // format は printf の別名（ADR-035）
   }, 'java.io');
   return new Map([
     ['System', new JBuiltin('System', { out, in: new JBuiltin('InputStream', {}, 'java.io') })],

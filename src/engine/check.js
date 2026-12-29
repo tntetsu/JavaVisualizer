@@ -15,7 +15,7 @@
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
-import { hasMethod, missingMethod, missingClass } from './known-names.js';
+import { hasMethod, hasField, missingMethod, missingClass } from './known-names.js';
 import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(anonText(capText(ja, true), true), loc, anonText(capText(javac, false), false));
@@ -1434,6 +1434,28 @@ export function check(ast, classes) {
     }
   }
   const imported = importedUtil(ast.imports);
+  // import static java.lang.Math.max;（ADR-035）：Java にない名前は、import の行で誤りにする
+  for (const s of ast.staticImports ?? []) {
+    if (hasMethod(s.owner, '') === null) {
+      const known = missingClass(s.owner, ast.imports);
+      throw err(known?.[0] ?? `import static の ${s.owner} が見つかりません（つづりを確かめてください。まだ対応していないだけかもしれません）`, s.loc, known?.[1] ?? 'cannot find symbol');
+    }
+    if (s.name !== '*' && !hasMethod(s.owner, s.name) && !hasField(s.owner, s.name)) throw err(`${s.owner} に ${s.name} はありません（つづりを確かめてください）`, s.loc, 'cannot find symbol');
+  }
+  /** import static した名前 name を持つクラス（名前を書いた import が、* より先）。なければ null。has は hasMethod・hasField */
+  const staticImport = (name, has) => {
+    const at = (ast.staticImports ?? []).filter(s => (s.name === name || s.name === '*') && has(s.owner, name));
+    return (at.find(s => s.name === name) ?? at[0])?.owner ?? null;
+  };
+  /** 名前だけの式 n（max・PI）を、クラスのメンバー（Math.max・Math.PI）の形にする。owner が null なら this のメンバー */
+  const asStaticMember = (n, owner) => {
+    const part = (name) => ({ type: 'Identifier', name, loc: n.loc, end: n.end, range: n.range });
+    n.object = owner ? part(owner) : { type: 'ThisExpression', loc: n.loc, end: n.end, range: n.range };
+    n.property = part(n.name);
+    n.computed = false;
+    n.type = 'MemberExpression';
+    delete n.name;
+  };
   const needImport = (name, loc) => {
     const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
       : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : JAVA_CONCURRENT.has(name) ? 'java.util.concurrent'
@@ -1483,6 +1505,17 @@ export function check(ast, classes) {
       if (!assignable(t, f.type, classes, f.init)) throw incompatible(t, f.type, f.init.loc);
       markUnbox(f.init, t, f.type);
       if (!outer) checkCaptured();
+    }
+    // 初期化ブロック（ADR-035）
+    for (const b of cls.node?.body.body.filter(m => m.type === 'InitializerBlock') ?? []) {
+      setTvars(cls, b.static);
+      finals = new Set();
+      if (!outer) captured = [];
+      stmt(b.body, outer ? new Locals(outer.locals, captureMark(cls, cls), cls) : new Locals(), { handled: [], ...fieldCtx, isStatic: b.static, initializer: true });
+      if (!outer) checkCaptured();
+      checkLabels(b.body);
+      checkFlow(b.body, []);
+      if (!canComplete(b.body)) throw err('初期化ブロックは、最後まで進める形にします（いつも例外を投げる・終わらないループは書けません）', b.loc, 'initializer must be able to complete normally');
     }
   }
 
@@ -1948,6 +1981,7 @@ export function check(ast, classes) {
       }
       case 'ReturnStatement': {
         // ラムダ式の本体の return は、ラムダ式の戻り値の型（ADR-010）
+        if (ctx.initializer && !ctx.lambda) throw err('初期化ブロックの中では return は使えません', s.loc, 'return outside method');
         const rt = ctx.lambda ? ctx.lambda.ret : ctx.method?.returnType ?? null;
         if (!s.argument) {
           if (rt && rt !== 'void') throw err(`このメソッドは ${rt} の値を返します（return の後ろに値を書きます）`, s.loc, 'missing return value');
@@ -2666,6 +2700,20 @@ export function check(ast, classes) {
 
   function callTypeInner(n, locals, ctx, argTypes, fnTargets, pre) {
     const c = n.callee;
+    // import static java.lang.Math.max; の max(1, 2)。同じ名前のメソッドが自分・外側のクラスにあれば、そちら（ADR-035）
+    if (c.type === 'Identifier' && !n.constructorCall && !enclosing(ctx).some(at => findMethods(at.cls, c.name).length)) {
+      // enum の中の values()・valueOf(…) は、その enum の static メソッド
+      const en = /^(values|valueOf)$/.test(c.name) && enclosing(ctx).find(at => at.cls.kind === 'enum');
+      const from = en ? en.cls.name : staticImport(c.name, hasMethod);
+      if (from) asStaticMember(c, from);
+      // enum のメソッドの中の name()・ordinal() は、this のメソッド
+      else if (ctx.cls.kind === 'enum' && /^(name|ordinal|compareTo)$/.test(c.name)) {
+        if (ctx.isStatic) {
+          throw err(`static メソッドの中から、インスタンスのメソッド ${c.name} は呼べません`, n.loc, `non-static method ${c.name}(${c.name === 'compareTo' ? 'E' : ''}) cannot be referenced from a static context`);
+        }
+        asStaticMember(c, null);
+      }
+    }
     if (n.constructorCall) return 'void';
     const userCall = (cls, name, { staticOnly = false, fromStatic = false, recv = null } = {}) => {
       const cands = findMethods(cls, name).filter(m => !staticOnly || m.static);
@@ -3088,7 +3136,11 @@ export function check(ast, classes) {
         if (n.jtype === 'float') throw err('float はまだ対応していません（小数は double を使います）', n.loc, 'float is not supported yet');
         if (n.jtype === 'Class') return classLiteralType(n);
         return n.jtype;
-      case 'Identifier': return nameType(n.name, locals, ctx, n.loc);
+      case 'Identifier': {
+        const from = !locals.find(n.name) && !fieldInScope(ctx, n.name) && staticImport(n.name, hasField);
+        if (from) { asStaticMember(n, from); return expr(n, locals, ctx); }   // import static java.lang.Math.PI; の PI（ADR-035）
+        return nameType(n.name, locals, ctx, n.loc);
+      }
       case 'ThisExpression':
       {
         const { cls } = thisInScope(n, ctx);

@@ -89,6 +89,7 @@ export function stateChanges(trace) {
     const ev = trace[i];
     if (ev.callDepth === 0) continue;   // メソッドの外（static フィールドの初期化）
     if (ev.callStack[ev.callStack.length - 1].name === 'lambda') continue;   // ラムダ式の本体は比べない（TraceStates.java と同じ。ADR-010）
+    if (ev.callStack[ev.callStack.length - 1].name === 'static { }') continue;   // static の初期化ブロック（本物の <clinit> も比べない。ADR-035）
     const key = ev.callStack[ev.callStack.length - 1].callId;
     const next = nextSame[i];
     const first = !prev.has(key);

@@ -659,7 +659,7 @@ const noInstance = (name, loc) => compileError(`static メソッドの中では�
 /** ローカル変数を宣言したスコープ（メソッドの外へは探さない） */
 function localScope(name, env) {
   for (let e = env; e && e.kind !== 'global'; e = e.parent) {
-    if (e.types.has(name)) return e;
+    if (e.types.has(name) && !e.hidden?.has(name)) return e;
     if (e.kind === 'function') break;
   }
   return null;
@@ -816,9 +816,23 @@ function staticLvalue({ cls, field }, rt, loc) {
 
 /** static フィールドを初期化する（クラスを初めて使うとき。上のクラスから） */
 export function ensureInit(cls, rt) {
+  if (cls?.initFailed) throw new JavaError('NoClassDefFoundError', `Could not initialize class ${cls.binaryName}`);
   if (!cls || cls.builtin || cls.initialized) return;
   cls.initialized = true;
-  ensureInit(cls.superClass, rt);
+  try {
+    ensureInit(cls.superClass, rt);
+    initStatics(cls, rt);
+  } catch (e) {
+    // static の初期化の中の例外は、ExceptionInInitializerError で包む（Error の下のものは、そのまま。JLS 12.4.2。ADR-035）
+    const exc = toJavaException(e);
+    if (exc) cls.initFailed = true;
+    if (!exc || isSubtypeName(exc.cls, 'Error')) throw e;
+    const wrapped = new JavaError('ExceptionInInitializerError', null, e.loc);
+    Object.defineProperty(toJavaException(wrapped), '__cause', { value: exc, enumerable: false });
+    throw wrapped;
+  }
+}
+function initStatics(cls, rt) {
   const statics = cls.fields.filter(f => f.static);
   for (const f of statics) {
     rt.global.bindings.set(staticKey(cls, f.name), defaultValue(f.type));
@@ -845,10 +859,29 @@ export function ensureInit(cls, rt) {
   drive(runFieldInits(cls, true, null, env, rt, depth, callDepth));
 }
 
-/** フィールドの初期化子を、FieldDeclaration ごとに記録して実行する（static か、インスタンスか） */
+/**
+ * コンストラクタの中で、フィールドの初期化子と初期化ブロックを実行する。そこからは、コンストラクタの引数は見えない
+ * （int y = x + 1; の x は、引数の x でなくフィールドの x。ADR-035）
+ */
+function* runInstanceInits(ctx, env, rt, depth, callDepth) {
+  let fenv = env;
+  while (fenv.kind !== 'function') fenv = fenv.parent;
+  fenv.hidden = new Set(ctx.method.params);
+  try {
+    yield runFieldInits(ctx.cls, false, ctx.thisObj, env, rt, depth, callDepth);
+  } finally { fenv.hidden = null; }
+}
+
+/** フィールドの初期化子（FieldDeclaration ごとに記録する）と初期化ブロック（ADR-035）を、書いた順に実行する（static か、インスタンスか） */
 function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
-  const nodes = [...new Set(cls.fields.filter(f => f.static === isStatic && f.init).map(f => f.node))];
+  const nodes = cls.node.body.body.filter(m => m.static === isStatic
+    && (m.type === 'InitializerBlock' || (m.type === 'FieldDeclaration' && m.declarations.some(d => d.init))));
   for (const node of nodes) {
+    if (node.type === 'InitializerBlock') {
+      if (isStatic) yield runStaticBlock(cls, node, env, rt, depth, callDepth);
+      else yield evaluate(node.body, env, rt, depth, callDepth);
+      continue;
+    }
     const tok = rt.recorder.enter(node, env, depth, callDepth);
     for (const f of cls.fields.filter(x => x.node === node && x.init)) {
       const v = assignConvert(yield evalInit(f.init, env, rt, depth + 1, callDepth), f.type);
@@ -857,6 +890,20 @@ function* runFieldInits(cls, isStatic, obj, env, rt, depth, callDepth) {
     }
     rt.recorder.exit(tok, undefined);
   }
+}
+
+/** static { … } を、名前が「static { }」のフレームの中で実行する（本物の <clinit>。ブロックの変数を見せるため。ADR-035） */
+function* runStaticBlock(cls, node, env, rt, depth, callDepth) {
+  rt.callCount += 1;
+  const frame = { name: 'static { }', loc: node.loc, args: [], callId: rt.callCount, varTypes: {}, globalTypes: rt.globalTypes };
+  const fenv = new JScope(rt.global, 'function', { cls, thisObj: null, method: null, frame });
+  // フレームの外に記録を 1 つ置く（FieldDeclaration と同じ）。ないと、呼び出し木が、続けて始まる main をこのフレームの続きと見る
+  const tok = rt.recorder.enter(node, env, depth, callDepth);
+  rt.recorder.pushFrame(frame, fenv);
+  try {
+    yield evaluate(node.body, fenv, rt, depth + 1, callDepth + 1);
+  } finally { rt.recorder.popFrame(); }
+  rt.recorder.exit(tok, undefined);
 }
 
 /** new クラス名(引数) */
@@ -1478,7 +1525,7 @@ export function* callMethod(m, target, args, rt, depth, callDepth, loc, call = n
       if (!explicit) {
         // 暗黙の super()：上のクラスのコンストラクタ、続いてこのクラスのフィールドの初期化子
         yield construct(m.cls.superClass, target, [], rt, depth, callDepth + 1, loc);
-        yield runFieldInits(m.cls, false, target, fenv, rt, depth, callDepth + 1);
+        yield runInstanceInits(ctx, fenv, rt, depth, callDepth + 1);
       }
     }
     result = yield evaluate(m.body, fenv, rt, depth, callDepth + 1);
@@ -2331,7 +2378,7 @@ function* evalCall(node, env, rt, d, callDepth) {
     const args = yield* evArgs();
     if (callee.type === 'Super') {
       yield construct(ctx.cls.superClass, ctx.thisObj, args, rt, d, callDepth, node.loc);
-      yield runFieldInits(ctx.cls, false, ctx.thisObj, env, rt, d, callDepth);
+      yield runInstanceInits(ctx, env, rt, d, callDepth);
     } else {
       yield callMethod(chooseMethod(ctx.cls.ctors, args, node.loc, ctx.cls.name), ctx.thisObj, args, rt, d, callDepth, node.loc);
     }

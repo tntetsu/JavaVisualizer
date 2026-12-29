@@ -133,6 +133,7 @@ export const ObjectClass = lang('Object', null);
 const Throwable = lang('Throwable', ObjectClass);
 const Exception = lang('Exception', Throwable);
 const ErrorCls = lang('Error', Throwable);
+const LinkageError = lang('LinkageError', ErrorCls);
 const RuntimeException = lang('RuntimeException', Exception);
 const IllegalArgumentException = lang('IllegalArgumentException', RuntimeException);
 const IndexOutOfBoundsException = lang('IndexOutOfBoundsException', RuntimeException);
@@ -250,6 +251,9 @@ export const BUILTIN_CLASSES = new Map([
   Runnable,
   ThreadClass,
   AtomicIntegerClass,
+  LinkageError,
+  lang('ExceptionInInitializerError', LinkageError),   // static の初期化の中の例外を包む（ADR-035）
+  lang('NoClassDefFoundError', LinkageError),   // 初期化に失敗したクラスを、もう一度使った
   lang('IllegalThreadStateException', IllegalArgumentException),   // 2 回目の start()（ADR-023）
   lang('InterruptedException', Exception),   // Thread.sleep・join が投げうる検査例外（ADR-023。interrupt は扱わないので、実際には投げない）
   // 段階 2（ADR-023 追記）

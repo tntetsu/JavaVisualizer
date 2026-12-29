@@ -109,7 +109,7 @@ function explainSyntaxError(src, err, pm) {
 
 /** end を付けないノード型（文と宣言。ADR-008） */
 const STATEMENT_TYPES = new Set([
-  'Program', 'YieldStatement', 'ClassDeclaration', 'FieldDeclaration', 'MethodDefinition', 'BlockStatement', 'VariableDeclaration',
+  'Program', 'YieldStatement', 'ClassDeclaration', 'FieldDeclaration', 'InitializerBlock', 'MethodDefinition', 'BlockStatement', 'VariableDeclaration',
   'ExpressionStatement', 'IfStatement', 'WhileStatement', 'DoWhileStatement', 'ForStatement', 'ForOfStatement',
   'SwitchStatement', 'SwitchCase', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement',
   'TryStatement', 'CatchClause', 'EmptyStatement', 'SynchronizedStatement',
@@ -539,8 +539,14 @@ export function parse(source) {
           if (anon) unsupported('匿名クラスの中のクラス', m);
           nested.push(classDecl(m, nested, name));
           break;
-        case 'StaticInitializer': unsupported('static 初期化ブロック', m); break;
-        case 'Block': unsupported('初期化ブロック', m); break;
+        // 初期化ブロック（static { … }・{ … }。ADR-035）：フィールドの初期化子と、書いた順に実行する
+        case 'StaticInitializer': case 'Block':
+          if (isRecord && m.name === 'Block') {
+            const p = pm.loc(m.from);
+            throw new JavaSyntaxError('record には、static のない初期化ブロックを書けません（はじめの値は、コンストラクタで決めます）', p.line, p.column, 'instance initializers not allowed in records');
+          }
+          members.push(mk('InitializerBlock', m, { static: m.name === 'StaticInitializer', body: block(m.name === 'Block' ? m : child(m, 'Block')) }));
+          break;
         default: unsupported(m.name, m);
       }
     }
@@ -565,6 +571,14 @@ export function parse(source) {
           }),
         }));
       }
+    }
+    // 初期化ブロックのあるクラスにコンストラクタがなければ、引数なしのものを足す（本物の <init> と同じく、ブロックの変数を見せるフレームになる。ADR-035）
+    if (!anon && members.some(m => m.type === 'InitializerBlock' && !m.static) && !members.some(m => m.type === 'MethodDefinition' && m.kind === 'constructor')) {
+      members.push(mk('MethodDefinition', id, {
+        kind: 'constructor', static: false, abstract: false, modifiers: [], typeParams: [], implicit: true,
+        key: mk('Identifier', id, { name }), returnType: null, throws: [], bodyEnd: null,
+        value: mk('FunctionExpression', id, { id: mk('Identifier', id, { name }), params: [], body: mk('BlockStatement', id, { body: [] }) }),
+      }));
     }
     return withOverride(anon ? id : n, mk('ClassDeclaration', n, {
       id: mk('Identifier', id, { name }),
@@ -980,14 +994,20 @@ export function parse(source) {
   // ── プログラム ──
   const top = tree.topNode;
   const body = [];
-  const imports = [];
+  const imports = [], staticImports = [];
   for (const c of kids(top)) {
-    if (c.name === 'ImportDeclaration') { imports.push(text(c)); continue; }
+    if (c.name === 'ImportDeclaration') {
+      imports.push(text(c));
+      // import static java.lang.Math.max;・import static java.lang.Math.*;（ADR-035）
+      const m = /^importstatic([\w.]+)\.(\w+)\.(\w+|\*);$/.exec(text(c).replace(/\s+/g, ''));
+      if (m) staticImports.push({ pkg: m[1], owner: m[2], name: m[3], loc: pm.loc(c.from) });
+      continue;
+    }
     if (c.name === 'PackageDeclaration') continue;
     if (c.name === ';') continue;
     const nested = [];
     body.push(classDecl(c, nested));
     body.push(...nested);
   }
-  return { type: 'Program', body, imports: [...imports, ...qualifiedImports], loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
+  return { type: 'Program', body, imports: [...imports, ...qualifiedImports, ...staticImports.map(s => `import ${s.pkg}.${s.owner};`)], staticImports, loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
 }

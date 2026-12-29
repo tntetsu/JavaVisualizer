@@ -42,8 +42,6 @@ const WHAT_EN = {
   'インターフェースの実装（implements）': 'implementing interfaces (implements)',
   '本体のないメソッド（abstract など）': 'methods without a body (abstract)',
   'クラスの中のクラス（内部クラス・入れ子のクラス）': 'nested and inner classes',
-  'static 初期化ブロック': 'static initializers',
-  '初期化ブロック': 'instance initializers',
   'assert 文': 'assert statements',
   'yield': 'yield',
   'メソッドの中のクラス': 'local classes',

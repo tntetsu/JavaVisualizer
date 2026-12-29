@@ -1945,3 +1945,59 @@ test('ADR-034 例 4：ほかのライブラリの import から来た名前は�
 test('ADR-034 例 5：パッケージ名から書いた java.util.concurrent.Executors が動く', () => {
   assert.deepEqual(output(main('        var p = java.util.concurrent.Executors.newFixedThreadPool(1);\n        p.submit(() -> System.out.println("run"));\n        p.shutdown();')), ['run']);
 });
+
+// ── ADR-035 初期化ブロックと import static（台帳 XR-075） ──
+
+test('ADR-035 例 1：static { } の中の文に 1 つずつ止まる。コンストラクタのないクラスの { } では、P() の箱に this と k が見える', () => {
+  const src = withMethods([
+    '    static int[] sq = new int[3];',
+    '    static {',
+    '        for (int i = 0; i < 3; i++)',
+    '            sq[i] = i * i;',
+    '    }',
+    '    static class P { int x;',
+    '        {',
+    '            int k = 2;',
+    '            x = k;',
+    '        }',
+    '    }',
+  ].join('\n'), '        System.out.println(sq[2] + new P().x);');
+  assert.deepEqual(output(src), ['6']);
+  const lines = stops(src).map(s => s.line);
+  // static { } の中の代入に、i が 0・1・2 のときに止まる。箱の名前は static { }
+  const inStatic = stops(src).filter(x => x.line === 6);
+  assert.deepEqual([...new Set(inStatic.map(x => x.vars.i))], [0, 1, 2]);
+  assert.equal(new JavaDebugger(src).trace.find(e => e.loc.line === 6).callStack.at(-1).name, 'static { }');
+  // static { } のあと main の前に、フレームのない記録がある（呼び出し木が、main を static { } の続きと見ないように）
+  const names = new JavaDebugger(src).trace.map(e => e.callStack[0]?.name ?? '');
+  assert.equal(names[names.indexOf('main') - 1], '');
+  assert.ok(lines.indexOf(10) >= 0 && lines.indexOf(11) > lines.indexOf(10));
+  assert.ok(!lines.includes(4) && !lines.includes(9), 'ブロックの始まりには止まらない');
+  const at = stops(src).find(s => s.line === 11 && s.vars.k === 2);
+  assert.deepEqual(Object.keys(at.vars), ['this', 'k']);
+  const ev = new JavaDebugger(src).trace.find(e => e.loc.line === 11);
+  assert.equal(ev.callStack.at(-1).name, 'P');
+});
+
+test('ADR-035 例 2：フィールドの初期化子の x は、コンストラクタの引数でなくフィールド（new P(100).y は 6）', () => {
+  assert.deepEqual(output(withMethods('    static class P { int x = 5; int y = x + 1; P(int x) { } }', '        System.out.println(new P(100).y);')), ['6']);
+  // super(…) を書いたコンストラクタ・初期化ブロックの中も
+  assert.deepEqual(output(withMethods('    static class P { int x = 5; int y; { y = x + 1; } P(int x) { super(); } }', '        System.out.println(new P(100).y);')), ['6']);
+});
+
+test('ADR-035 例 3：import static した max・sqrt・PI が使える。ない名前は import の行の誤り。自分のクラスのメソッドが先', () => {
+  assert.deepEqual(output(`import static java.lang.Math.max;\n${main('        System.out.println(max(1, 2));')}`), ['2']);
+  assert.deepEqual(output(`import static java.lang.Math.*;\n${main('        System.out.println(sqrt(4) + " " + (PI > 3));')}`), ['2.0 true']);
+  const e = compileError(`import static java.lang.Math.maxx;\n${main('        System.out.println(maxx(1, 2));')}`);
+  assert.deepEqual([e.loc.line, e.javac], [1, 'cannot find symbol']);
+  assert.deepEqual(output(`import static java.lang.Math.*;\n${withMethods('    static int abs(int n) { return 7; }', '        System.out.println(abs(-1));')}`), ['7']);
+  // まだ対応していないクラスは、そう知らせる（ADR-034）
+  assert.match(compileError(`import static java.time.LocalDate.now;\n${main('        System.out.println(now());')}`).message, /Java にはありますが/);
+  assert.match(compileError(`import static com.example.Foo.bar;\n${main('        bar();')}`).message, /まだ対応していないだけかもしれません/);
+});
+
+test('ADR-035 例 4：static の初期化の中の例外は ExceptionInInitializerError、2 回目は NoClassDefFoundError', () => {
+  const use = '        try { System.out.println(Bad.v); } catch (Throwable e) { System.out.println(e); }';
+  assert.deepEqual(output(withMethods('    static class Bad { static int v = 1 / 0; }', `${use}\n${use}`)),
+    ['java.lang.ExceptionInInitializerError', 'java.lang.NoClassDefFoundError: Could not initialize class Main$Bad']);
+});

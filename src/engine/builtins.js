@@ -491,6 +491,28 @@ export function createBuiltins() {
         return S(items.map(x => ctx.str(x)).join(sep.s));
       },
     })],
+    // java.util.Objects（ADR-030）
+    ['Objects', new JBuiltin('Objects', {
+      // 可変長引数：参照型の配列を 1 つ渡せば、その要素（本物の Arrays.hashCode と同じ計算）
+      hash: (args, ctx) => (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem) ? args[0] : args)
+        .reduce((h, x) => (Math.imul(31, h) + ctx.hashCode(x)) | 0, 1),
+      hashCode: ([x], ctx) => ctx.hashCode(x),
+      equals: ([a, b], ctx) => (a === null || b === null ? a === b : ctx.equals(a, b)),
+      toString: ([x, d], ctx) => (x === null && d !== undefined ? d : S(ctx.str(x))),
+      isNull: ([x]) => x === null,
+      nonNull: ([x]) => x !== null,
+      requireNonNull: ([x, m], ctx) => {
+        if (x !== null) return x;
+        const msg = m === undefined || m === null ? null : isString(m) ? m : ctx.call(m, [], 'get');
+        const e = new JavaError('NullPointerException', msg === null ? null : msg.s);
+        e.hint = 'Objects.requireNonNull に渡した値が null でした';
+        throw e;
+      },
+      requireNonNullElse: ([x, d]) => {
+        if (x === null && d === null) throw new JavaError('NullPointerException', 'defaultObj');
+        return x ?? d;
+      },
+    }, 'java.util')],
     ['Arrays', new JBuiltin('Arrays', {
       toString: ([a], ctx) => S(a === null ? 'null' : `[${a.map(x => ctx.str(x)).join(', ')}]`),
       // Arrays.deepToString：入れ子の配列を何段でも [[1, 2], [3, 4]] の形で（ADR-024）

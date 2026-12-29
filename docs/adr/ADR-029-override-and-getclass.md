@@ -40,7 +40,7 @@
 - 上のクラス・インターフェースが組み込みのときは、書き換えられるメソッドの表（`OVERRIDABLE`）と、抽象メソッドの表（`builtinAbstracts`）で決める。引数の型を持っていない既定のメソッド（`Iterable.forEach` など）は、名前だけを見て通す（正しいものを誤りにしないほうを選ぶ）
 - **`getClass()` の値**は、クラスごとに 1 つの組み込みの物（`Random` と同じ仲間）にする。画面では `class Main$Dog` の 1 語で、箱の中身は見せない。インタープリター単体の JSON では `{"type": "builtin", "name": "Class", "class": "Main$Dog"}`
 - **使えるメソッド**：`getName()`・`getSimpleName()`・`toString()`・`equals`・`hashCode`
-- **まだ扱わないもの**：クラスリテラル（`Dog.class`）、`getSuperclass()`・`isInstance()` などのリフレクション。`List.of(…)`・`keySet()`・ラムダ式などの `getClass()`（本物では内部のクラスで、作り方や大きさで名前が変わる）は、違う名前を出さずに「まだ対応していません」と知らせる
+- **まだ扱わないもの**：クラスリテラル（`Dog.class`）・`isInstance()`（[ADR-030](ADR-030-class-literals-and-objects.md) で扱うようにした）、`getSuperclass()` などのリフレクション。`List.of(…)`・`keySet()`・ラムダ式などの `getClass()`（本物では内部のクラスで、作り方や大きさで名前が変わる）は、違う名前を出さずに「まだ対応していません」と知らせる
 
 ## 一緒に直したもの
 

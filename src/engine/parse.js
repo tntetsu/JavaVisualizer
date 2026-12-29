@@ -190,6 +190,12 @@ function closesTypeArgs(b, at, n) {
 const MODULE_WORDS = /\b(?:to|with|uses|opens|exports|requires|transitive|provides)\b/g;
 export const maskModuleWords = (src) => src.replace(MODULE_WORDS, (w) => w[0].toUpperCase() + w.slice(1));
 
+/**
+ * @lezer/java は Dog.class を式として読めない（int.class・Dog[].class は読める）ので、読む前に同じ長さの名前 Dog$class に置き換える（ADR-030）。
+ * 名前は元のソースから切り出すので、文字列の中が置き換わっても困らない
+ */
+const maskClassLiterals = (src) => src.replace(/([\p{L}_$][\p{L}\p{N}_$]*)\.class(?![\p{L}\p{N}_$])/gu, (all, name) => (/^(int|long|double|float|char|boolean|byte|short|void)$/.test(name) ? all : `${name}$class`));
+
 /** 文字列・文字・コメントの中身を空白にした写し（長さと改行の位置は同じ）。読む前の置き換えで、中身の語を拾わないため */
 function blankLiterals(src) {
   const out = src.split('');
@@ -276,7 +282,7 @@ export function maskSwitchPatterns(src) {
 export function parse(source) {
   const { src, back } = splitGenericClosers(source);   // ここから先の位置は写し（src）のもの。外に出すときに back で戻す
   const sw = maskSwitchPatterns(src);
-  const tree = parser.parse(maskModuleWords(sw.masked));
+  const tree = parser.parse(maskClassLiterals(maskModuleWords(sw.masked)));
   const pm0 = makePosMapper(source);
   const pm = { loc: (o) => pm0.loc(back(o)), end: (o) => pm0.end(back(o)), line: (o) => pm0.line(back(o)) };
   if (sw.recordPattern !== null) {
@@ -720,7 +726,7 @@ export function parse(source) {
   function guardExpr(from, to) {
     const pre = 'class $ { Object $ = (';
     if (from < pre.length) unsupported('この位置の when', { from });
-    const g = parser.parse(pre + ' '.repeat(from - pre.length) + maskModuleWords(src.slice(from, to)) + ');}');
+    const g = parser.parse(pre + ' '.repeat(from - pre.length) + maskClassLiterals(maskModuleWords(src.slice(from, to))) + ');}');
     let found = null, bad = null;
     g.iterate({ enter(n) {
       if (n.type.isError && !bad) bad = n.from;
@@ -825,8 +831,18 @@ export function parse(source) {
     return mk('Identifier', n, { name: m[2], qualified: true });
   }
 
+  /** クラスリテラル（Dog.class・int[].class・java.util.List.class）。型の名前を値に持つリテラル（ADR-030）。ほかの式なら null */
+  function classLiteral(n) {
+    if (n.name === 'ClassLiteral') return mk('Literal', n, { jtype: 'Class', value: typeOf(kids(n)[0]), raw: text(n) });
+    if ((n.name !== 'Identifier' && n.name !== 'FieldAccess') || !/\.class$/.test(text(n))) return null;
+    const t = text(n).replace(/\s+/g, '').slice(0, -'.class'.length);
+    const m = t.match(/^java\.(lang|util|io|util\.function|util\.stream)\.([A-Z]\w*)$/);
+    if (m) qualifiedImports.push(`import java.${m[1]}.${m[2]};`);
+    return mk('Literal', n, { jtype: 'Class', value: t.split('.').pop(), raw: text(n) });
+  }
+
   function expr(n) {
-    const lit = literal(n);
+    const lit = literal(n) ?? classLiteral(n);
     if (lit) return lit;
     const q = qualifiedClass(n);
     if (q) return q;
@@ -957,7 +973,6 @@ export function parse(source) {
         if (child(n, 'TypeArguments')) unsupported('型引数つきのメソッド参照', n);
         return mk('MethodReference', n, { object, name: last.name === 'new' ? 'new' : text(last), text: text(n).replace(/\s+/g, '') });
       }
-      case 'ClassLiteral': return unsupported('クラスリテラル（.class）', n);
     }
     return unsupported(`式「${text(n).slice(0, 20)}」`, n);
   }

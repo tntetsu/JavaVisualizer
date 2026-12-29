@@ -16,7 +16,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.9.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.10.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 Download `java-interpreter-X.Y.Z.js` from [the GitHub Releases](https://github.com/tntetsu/JavaVisualizer/releases) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './java-interpreter-0.1.9.js';
+import { run } from './java-interpreter-0.1.10.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 `java-interpreter-cli-X.Y.Z.mjs` in the Release (one file with the library bundled in).
 
 ```bash
-node java-interpreter-cli-0.1.9.mjs Main.java                  # print the output
-node java-interpreter-cli-0.1.9.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
-node java-interpreter-cli-0.1.9.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
+node java-interpreter-cli-0.1.10.mjs Main.java                  # print the output
+node java-interpreter-cli-0.1.10.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
+node java-interpreter-cli-0.1.10.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
 ```
 
 | Option | Meaning |
@@ -79,7 +79,7 @@ Only the following exports are promised. Engine internals (the internal value re
 | `repr(value, result?)` | `String.valueOf(value)` (the same string as `println`). With `result`, user-defined `toString()` is called |
 | `typeName(value)` | The runtime type name of a value (`int`, `String`, `int[]`, `ArrayList<Integer>`, `Node`) |
 | `traceToJSON(trace, options?)` | Turns the whole trace into a JSON-ready form (for saving learning logs) |
-| `VERSION` | The version (`'0.1.9'`) |
+| `VERSION` | The version (`'0.1.10'`) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source }` (shared core tag and commit, JavaVisualizer commit) |
 
 ### run(source, options?)
@@ -281,7 +281,7 @@ Trace values stay in the engine's internal representation, which is not promised
 | `Collectors.toList()` and so on | `{"type": "collector", "kind": "toList"}` |
 | A method being called (`fib` in `fib(5)`, the value of `System.out.println`) | `{"type": "method", "name": "fib"}` (since 0.1.1; 0.1.0 wrote JavaScript source for built-in methods) |
 | `Scanner` | `{"type": "builtin", "name": "Scanner"}` (since 0.1.1) |
-| The value of `getClass()` | `{"type": "builtin", "name": "Class", "class": "Main$Dog"}` (`class` is the same as `getName()`; since 0.1.9. [ADR-029](adr/ADR-029-override-and-getclass.md)) |
+| The value of `getClass()` and `Dog.class` | `{"type": "builtin", "name": "Class", "class": "Main$Dog"}` (`class` is the same as `getName()`; since 0.1.9. [ADR-029](adr/ADR-029-override-and-getclass.md)) |
 
 Where the same object is referenced from two places (including cycles), the first place gets `"id": n` and later ones are written `{"type": "ref", "id": n}`. **`String` works the same way**: a `String` that is the same by `==` becomes a `ref`, while a `String` that is only `equals` (`new String("hi")`) is written as a separate object, so the difference between `==` and `equals` can be read from the JSON. String literals are shared as in real Java, so the same literal becomes a `ref`. `enum` constants and boxed values never get an id. In `traceToJSON` the numbers are consistent within one event (identity across events is not written).
 
@@ -314,7 +314,7 @@ The examples below give an error (`syntax-error`); `tests/library.test.js` check
 | Interrupting a thread | `Thread t = new Thread(() -> { }); t.interrupt();` | CompileError (cannot find symbol) |
 | Regular expressions | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError (cannot find symbol) |
 
-Also missing: multiple files, resolving `package`, reflection (`getClass()` offers only `getName()` and `getSimpleName()`), and class literals (`String.class`). `getClass()` on values whose real class is internal to the JDK (`List.of(...)`, `keySet()`, lambdas and so on) is reported as not supported. The full supported range is the same as [Supported Java in the README](../README.en.md#supported-java).
+Also missing: multiple files, resolving `package`, and reflection (the value of `getClass()` or `Dog.class` offers only `getName()`, `getSimpleName()` and `isInstance()`). `getClass()` on values whose real class is internal to the JDK (`List.of(...)`, `keySet()`, lambdas and so on) is reported as not supported. The full supported range is the same as [Supported Java in the README](../README.en.md#supported-java).
 
 Differences from real Java:
 
@@ -352,6 +352,7 @@ Old versions are not fixed (a bug fix is a new PATCH). The contents of a pinned-
 | 0.1.7 | 2026-12-28 | All `Math` methods now check the number and types of their arguments, as `javac` does: `Math.sqrt("a")`, `Math.floorMod(1.5, 2)`, `Math.max(1)` and method references whose types do not fit (`Function<String, Double> f = Math::sqrt;`) are a `syntax-error` (up to 0.1.6 they ran and gave `NaN` and the like). A `null` wrapper argument throws `NullPointerException`. `Math.floorMod(long, int)` returns `int`, as in real Java (it returned `long`, so `int x = Math.floorMod(5L, 2);` was wrongly a `syntax-error`). Traces of the samples and test programs that ran on 0.1.6 are unchanged (`compare-lib-release.mjs`; the 1 that differs is a new test program that passes `null` wrappers). The shared core is the same |
 | 0.1.8 | 2026-12-29 | Added anonymous classes (`new Comparator<String>() { ... }`, `new Animal("Pochi") { ... }`; [ADR-028](adr/ADR-028-anonymous-classes.md)) and classes that implement `java.util.function` interfaces (`implements Function<...>`). Fixed results that silently differed from real Java: `split` drops all trailing empty strings (`",,".split(",").length` is 0), handles the limit argument and Java's `\s` and similar regex classes (patterns that cannot be converted yet are reported as not supported); and the set of whitespace characters used by `Character.isWhitespace`, `strip`, `isBlank`, `trim` and `Scanner`. Fixed correct programs that were rejected: `>>` in `new HashMap<A, List<B>>()`, `String args[]` and `int board[][]`, passing `Integer[]` as `Object[]` (storing the wrong element type throws `ArrayStoreException`), casting an `Integer` with `(double)`, `Long.valueOf`, concatenation with a `String` variable holding `null` (`s + 1` is `null1`), and the type of fields inherited from a generic class. Wrong argument types such as `Integer.parseInt(5)` and a missing `public` on a method that implements an interface method are now `syntax-error`, as in `javac`. A `getMessage()` overridden by the program is used when the exception is printed. Class names in `NullPointerException` messages match real Java (`Main$Box.get()`; previously `Box<T>.get()`). Traces of the samples and test programs that ran in 0.1.7 are unchanged (`compare-lib-release.mjs`; the 9 that differ are programs added for this version). The JSON form of values and the common core are the same |
 | 0.1.9 | 2026-12-29 | A misplaced `@Override` and duplicate methods, constructors and fields are now `syntax-error`, as in `javac` (they used to run without an error). Added `getClass()` on values (`getName()`, `getSimpleName()`, `==`, `equals`; [ADR-029](adr/ADR-029-override-and-getclass.md)). Fixed: calling inherited methods such as `hashCode()` and `getMessage()` without a receiver inside your own class was an error; `super.toString()` ended in `StackOverflowError`; `println` of a class that overrides `hashCode()` differed from real Java (`Main$P@1f`); a class that implements `Comparable<C>` with only `compareTo(Object)` was accepted; right after `super(m)` in a two-level exception hierarchy, `this` in the outer constructor still showed the old message. Traces of the samples and test programs that ran in 0.1.8 are unchanged (`compare-lib-release.mjs`; the 2 that differ are programs added for this version). The JSON form of values only gains the `getClass()` value; the common core is the same |
+| 0.1.10 | 2026-12-29 | Added class literals (`Dog.class`, `int[].class`, `List.class`; the same value as `getClass()`, with `isInstance` and `synchronized (Main.class)`) and `java.util.Objects` (`hash`, `equals`, `hashCode`, `toString`, `isNull`, `nonNull`, `requireNonNull`, `requireNonNullElse`; [ADR-030](adr/ADR-030-class-literals-and-objects.md)). In the trace a class literal is a `Literal` event. Traces of the samples and test programs that ran in 0.1.9 are unchanged (`compare-lib-release.mjs`; the 4 that differ are programs added for this version). The JSON form of values and the common core are the same |
 | 0.1.3 | 2026-12-13 | Wider Java: `java.util.Random` (with a seed, the same sequence as real Java; [ADR-022](adr/ADR-022-java-util-random.md)), `Arrays.asList` (a list backed by the array; [ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)), generic interfaces and inheriting generic classes ([ADR-025](adr/ADR-025-generic-interfaces.md)), wildcards ([ADR-026](adr/ADR-026-wildcards.md)), `flatMap` ([ADR-011](adr/ADR-011-streams.md) addendum), `new Scanner("…")` (reading a string; [ADR-005](adr/ADR-005-scanner-input.md) addendum), and threads (`Thread`, `synchronized`, `AtomicInteger`, `ExecutorService`, `Future`, `CountDownLatch`, `ReentrantLock`, `wait`/`notify`, `ConcurrentHashMap`; [ADR-023](adr/ADR-023-threads.md)). New result fields `stderr` (the line of an exception in another thread; `output` is standard output only) and `races`, `level` in `consoleLogs`, event fields `flows` and `races` (`flow` was already written since 0.1.2 and is now documented), `flows: false` for `traceToJSON`, and `--no-flows` for the CLI. A deadlock and a pool that was never shut down are `runtime-error` (`'Deadlock'`, `'PoolNotShutdown'`). The JSON form of values is unchanged (threads, pools, `Future` and so on use the object form). Also, the group in `toString()` of a terminated thread is now empty as in real Java (`Thread[#3,Thread-0,5,]`). Of the samples and test programs that ran on 0.1.2, the traces of 3 changed, all bugs in 0.1.2: calling a `default` method on a lambda value of your own interface called the lambda body instead (the output differed from real Java; [ADR-025](adr/ADR-025-generic-interfaces.md)), `new Scanner("…")` did not read the string and threw `InputMismatchException`, and `new Scanner((String) null)` did not throw `NullPointerException` (`compare-lib-release.mjs`; the other 30 of the 33 that differ are programs that now run). Same shared core |
 | 0.1.2 | 2026-12-12 | Wider Java: queues and stacks (`ArrayDeque`, `LinkedList`, `Stack`, `PriorityQueue`; [ADR-019](adr/ADR-019-queues-and-stacks.md)), `record`, variable-arity parameters, try-with-resources and type patterns in `switch` ([ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)), and your own `Iterable` and `Iterator` ([ADR-021](adr/ADR-021-user-iterables.md)). New event node types `ResourceClose` and `IteratorCall`. The JSON form of values is unchanged (queues and stacks use the list form; records and your own iterators use the object form). Traces of the samples and test programs that ran on 0.1.1 are the same (`compare-lib-release.mjs`; the 14 that differ are programs that now run). Same shared core |
 

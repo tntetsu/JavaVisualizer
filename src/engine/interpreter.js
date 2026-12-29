@@ -1207,7 +1207,8 @@ const MONITOR_METHODS = new Set(['wait', 'notify', 'notifyAll']);
 const CONCURRENT_CLASSES = new Set([ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass]);
 
 /** obj.wait()・wait(ミリ秒)・notify()・notifyAll()：obj の鍵（synchronized と同じ鍵）を持っているときだけ */
-function* monitorMethod(obj, name, args, loc, rt) {
+function* monitorMethod(o, name, args, loc, rt) {
+  const obj = o.lockKey ?? o;   // Main.class.wait()（ADR-030）
   const lname = lockName(obj, rt);
   if (name === 'wait') {
     yield* rt.threads.wait(obj, lname, args.length ? Number(asLong(args[0])) : null, loc);
@@ -1667,7 +1668,7 @@ function isConstantExpression(n) {
   if (n.constant !== undefined) return n.constant;
   let c;
   switch (n.type) {
-    case 'Literal': c = n.jtype !== 'null'; break;
+    case 'Literal': c = n.jtype !== 'null' && n.jtype !== 'Class'; break;
     case 'BinaryExpression': case 'LogicalExpression': c = isConstantExpression(n.left) && isConstantExpression(n.right); break;
     case 'UnaryExpression': c = n.operator !== '++' && n.operator !== '--' && isConstantExpression(n.argument); break;
     case 'CastExpression': c = (isPrimitiveType(n.targetType) || n.targetType === 'String') && isConstantExpression(n.argument); break;
@@ -1919,11 +1920,12 @@ function* _eval(node, env, rt, depth, callDepth) {
       // synchronized (式) { … }：式のオブジェクトの鍵を取ってから本体を実行し、抜けるとき（例外でも）に手放す（ADR-023）
       const o = yield ev(node.object);
       if (o === null) throw npeAt(node.loc, 'Cannot enter synchronized block', node.object, env, rt);
-      yield* rt.threads.lock(o, lockName(o, rt), node.loc);
+      const key = o.lockKey ?? o;   // Main.class は、static synchronized のメソッドと同じ鍵（ADR-030）
+      yield* rt.threads.lock(key, lockName(key, rt), node.loc);
       try {
         return yield ev(node.body);
       } finally {
-        rt.threads.unlock(o);
+        rt.threads.unlock(key);
       }
     }
     case 'ExpressionStatement': return yield ev(node.expression);
@@ -2108,6 +2110,7 @@ function* _eval(node, env, rt, depth, callDepth) {
           return Number(BigInt.asIntN(32, b));
         }
         case 'long': return BigInt.asIntN(64, BigInt(node.value));
+        case 'Class': return classLiteralValue(node.value, rt);
         case 'double': case 'float': return makeDouble(node.value);
         case 'char': return makeChar(node.value);
         case 'String': return rt.intern(node.value);
@@ -2396,6 +2399,7 @@ function* invokeOn(obj, name, args, node, env, rt, d, callDepth) {
 function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   const callee = node.callee;
   if (name === 'getClass' && !args.length && obj !== null && !isClass(obj)) return classValue(obj, rt, node.loc);   // ADR-029
+  if (obj?.javaClass && MONITOR_METHODS.has(name)) return yield* monitorMethod(obj, name, args, node.loc, rt);   // Main.class.wait()（ADR-030）
   if (isBuiltin(obj) && !(name in obj.members) && /^(equals|hashCode|toString)$/.test(name)) return objectMethod(obj, name, args, rt, node.loc);   // Class・Random などの物が Object から継いだもの
   if (isBuiltin(obj)) {
     const f = obj.members[name];
@@ -2536,7 +2540,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
 }
 
 /** 中身を書き換えない組み込みのクラス（static のメソッドだけ。値を作って返す） */
-const PURE_CLASSES = new Set(['Class', 'Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
+const PURE_CLASSES = new Set(['Class', 'Objects', 'Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
   'Stream', 'IntStream', 'Optional', 'Collectors']);
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
 const READ_ONLY = new Set(['getClass', 'get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
@@ -2597,19 +2601,26 @@ function calleeValue(obj, name, rt) {
   return nativeValue(rt, name);
 }
 
+/** 組み込みの型の、java.util でないパッケージ（BUILTIN_CLASSES にないもの） */
+const LANG_NAMES = /^(Integer|Long|Double|Character|Boolean|Short|Byte|Float|String|Object|Number|StringBuilder|Class|Math|System|Void)$/;
+const STREAM_NAMES = /^(Stream|IntStream|DoubleStream|Collectors)$/;
+/** 組み込みの型のうちインターフェース（println(List.class) は interface java.util.List） */
+const INTERFACE_NAMES = /^(List|Map|Set|Collection|Queue|Deque|Entry|Stream|IntStream|DoubleStream|ExecutorService|Future)$/;
 /** 型の名前（要素の型・自作のクラス）→ getClass().getName() の形 */
 function binaryTypeName(t, rt) {
   const b = baseType(t), cls = rt.classes.get(b) ?? BUILTIN_CLASSES.get(b);
   if (cls) return cls.binaryName;
-  return BOXES[b] || /^(String|Object|Number|StringBuilder|Class)$/.test(b) ? `java.lang.${b}` : `java.util.${b}`;
+  if (b === 'Entry') return 'java.util.Map$Entry';
+  return `java.${LANG_NAMES.test(b) ? 'lang' : STREAM_NAMES.test(b) ? 'util.stream' : /^(ConcurrentHashMap|Executors)$/.test(b) ? 'util.concurrent' : 'util'}.${b}`;
+}
+/** 配列の型（要素の型 elem）のクラスの名前。[I・[[Ljava.lang.String; と、int[]・String[][] */
+function arrayNames(elem0, rt) {
+  const elem = elem0.replace(/<.*>/, ''), base = elem.replace(/(\[\])+$/, ''), dims = '['.repeat((elem.length - base.length) / 2 + 1);
+  return { name: dims + (DESCRIPTORS[base] ?? `L${binaryTypeName(base, rt)};`), simple: `${rt.classes.get(base)?.anon ? '' : base}[]${elem.slice(base.length)}` };
 }
 /** 値のクラスの名前（getClass().getName()）と短い名前（getSimpleName()）。分からないものは null（ADR-029） */
 function classNames(v, rt) {
-  if (isArray(v)) {
-    const elem = v.__jelem.replace(/<.*>/, ''), base = elem.replace(/(\[\])+$/, ''), dims = '['.repeat((elem.length - base.length) / 2 + 1);
-    const cls = rt.classes.get(base);
-    return { name: dims + (DESCRIPTORS[base] ?? `L${binaryTypeName(base, rt)};`), simple: `${cls?.anon ? '' : base}[]${elem.slice(base.length)}` };
-  }
+  if (isArray(v)) return { ...arrayNames(v.__jelem, rt), type: `${v.__jelem}[]` };
   // List.of・keySet() など、本物では内部のクラスになる値は、名前を決められない（作り方・大きさで変わる）
   let name = null;
   if (v?.__jlist === 'Arrays.asList') name = 'java.util.Arrays$ArrayList';
@@ -2620,20 +2631,37 @@ function classNames(v, rt) {
   else if (isJObject(v)) name = CONCURRENT_CLASSES.has(v.cls) && v.cls.name === 'ExecutorService' ? null : v.cls.binaryName;
   else if (isBuiltin(v)) name = v.name === 'Class' ? 'java.lang.Class' : /^(Scanner|Random)$/.test(v.name) ? `java.util.${v.name}` : null;
   else if (isString(v) || isNumeric(v) || isBool(v)) name = runtimeClassName(v);
-  return name && { name, simple: v.cls?.anon ? '' : name.replace(/^.*[.$]/, '') };
+  return name && { name, simple: v.cls?.anon ? '' : name.replace(/^.*[.$]/, ''), type: isJObject(v) ? v.cls.name : /\$/.test(name) ? null : name.replace(/^.*\./, '') };
 }
 /** getClass() の値（Class）。同じクラスなら同じ物（== で比べられる。ADR-029） */
 function classValue(v, rt, loc) {
   const names = classNames(v, rt);
   if (!names) throw compileError(`この値（${typeName(v)}）の getClass() はまだ対応していません`, loc, 'getClass() of this value is not supported yet');
+  return classObject(names, rt);
+}
+/** クラスリテラル（Dog.class）の値。getClass() の値と同じ物（ADR-030） */
+function classLiteralValue(t, rt) {
+  const base = baseType(t);
+  if (isArrayType(t)) return classObject({ ...arrayNames(elemTypeOf(t), rt), type: t }, rt);
+  if (isPrimitiveType(t) || t === 'void') return classObject({ name: t, simple: t, type: t, word: '' }, rt);
+  const cls = rt.classes.get(base) ?? BUILTIN_CLASSES.get(base);
+  const iface = cls?.kind === 'interface' || (!rt.classes.has(base) && INTERFACE_NAMES.test(base));
+  return classObject({ name: binaryTypeName(base, rt), simple: base, type: base, word: iface ? 'interface ' : 'class ' }, rt);
+}
+function classObject({ name, simple, type, word = 'class ' }, rt) {
   rt.classValues ??= new Map();
-  if (!rt.classValues.has(names.name)) {
-    const c = new JBuiltin('Class', { getName: () => rt.intern(names.name), getSimpleName: () => rt.intern(names.simple) });
-    c.javaClass = names.name;
-    c.toString = () => `class ${names.name}`;
-    rt.classValues.set(names.name, c);
+  if (!rt.classValues.has(name)) {
+    const c = new JBuiltin('Class', {
+      getName: () => rt.intern(name), getSimpleName: () => rt.intern(simple),
+      isInstance: ([x]) => (type === null ? x !== null && classNames(x, rt)?.name === name : !isPrimitiveType(type) && type !== 'void' && instanceOf(x, type, rt)),
+    });
+    c.javaClass = name;
+    c.toString = () => word + name;
+    // synchronized (Main.class) は、static synchronized のメソッドと同じ鍵
+    Object.defineProperty(c, 'lockKey', { value: rt.classes.get(type) ?? c, enumerable: false });
+    rt.classValues.set(name, c);
   }
-  return rt.classValues.get(names.name);
+  return rt.classValues.get(name);
 }
 
 /** Object・Throwable から受け継ぐメソッド */

@@ -339,6 +339,10 @@ function incompatibleValue(from, to, node) {
     return err(`Arrays.asList(…) の結果（${from}）は ${to} の変数に入れられません（要素の型が違います。int[] は 1 つの要素になります）`, node.loc,
       'incompatible types: inference variable T has incompatible bounds');
   }
+  // int n = Objects.requireNonNull("a")：T は参照型なので、javac は推論の文面で書く（ADR-030）
+  if (/^requireNonNull(Else)?$/.test(name ?? '') && node.callee.object.name === 'Objects') {
+    return err(`Objects.${name}(…) の結果（${from}）は ${to} の変数に入れられません`, node.loc, 'incompatible types: inference variable T has incompatible bounds');
+  }
   return incompatible(from, to, node.loc);
 }
 
@@ -422,7 +426,16 @@ const WRAPPER_STATIC = {
   Double: { parseDouble: { params: [['String']] }, valueOf: { params: [['String'], ['double']] } },
 };
 
+/** java.util.Objects の static メソッド（ADR-030）。hash は可変長引数なので、引数を見ない。requireNonNull は 1 つ目の引数の型を返す */
+const OBJECTS_STATIC = {
+  equals: { params: [['Object', 'Object']], ret: 'boolean' }, hashCode: { params: [['Object']], ret: 'int' },
+  toString: { params: [['Object'], ['Object', 'String']], ret: 'String' },
+  isNull: { params: [['Object']], ret: 'boolean' }, nonNull: { params: [['Object']], ret: 'boolean' },
+  requireNonNull: { params: [['Object'], ['Object', 'String'], ['Object', 'Supplier<String>']], ret: 'Object' },
+  requireNonNullElse: { params: [['Object', 'Object']], ret: 'Object' },
+};
 const STATIC_RETURNS = {
+  Objects: { hash: 'int', ...Object.fromEntries(Object.entries(OBJECTS_STATIC).map(([k, m]) => [k, m.ret])) },
   Math: Object.fromEntries(Object.entries(MATH_METHODS).map(([k, m]) => [k, (args) => mathReturn(m, args)])),
   Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
   Integer: { parseInt: 'int', valueOf: 'Integer', toString: 'String', toBinaryString: 'String', toHexString: 'String', compare: 'int', sum: 'int', max: 'int', min: 'int' },
@@ -539,6 +552,7 @@ const THROWABLE_RETURNS = { getMessage: 'String', getCause: 'Throwable', getSupp
 /** getClass() の値（Class<?>）のメソッド（ADR-029） */
 const CLASS_METHODS = {
   getName: { params: [[]], ret: 'String' }, getSimpleName: { params: [[]], ret: 'String' }, toString: { params: [[]], ret: 'String' },
+  isInstance: { params: [['Object']], ret: 'boolean' },   // Dog.class.isInstance(x)（ADR-030）
 };
 /**
  * @Override を付けて書き換えられる、組み込みのクラス・インターフェースのメソッド（引数の型）。抽象メソッドは builtinAbstracts から。
@@ -590,7 +604,7 @@ const RANDOM_METHODS = {
 };
 
 /** java.util のクラス（import が要る） */
-const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
+const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', 'Collections', 'Collection', 'Objects', 'Comparator', 'Optional', 'OptionalInt', 'OptionalDouble',
   'Map', 'HashMap', 'TreeMap', 'LinkedHashMap', 'Set', 'HashSet', 'TreeSet', 'LinkedHashSet', 'Iterator',
   'Queue', 'Deque', 'LinkedList', 'Stack', 'ArrayDeque', 'PriorityQueue']);
 
@@ -1538,6 +1552,17 @@ export function check(ast, classes) {
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
 
+  /** クラスリテラルの型：Dog.class は Class<Dog>、int.class は Class<Integer>（JLS 15.8.2。ADR-030） */
+  function classLiteralType(n) {
+    const t = n.value, base = t.replace(/(\[\])+$/, '');
+    if (tvars.has(base) || classTvarNames.has(base)) {
+      throw err(`型パラメータ ${base} の .class は書けません（実行するときには、型引数は残っていません）`, n.loc, 'cannot select from a type variable');
+    }
+    if (base === 'void') return 'Class<Void>';
+    if (BUILTIN_NAMES.has(base) && !classes.has(base)) { if (JAVA_UTIL.has(base) || STREAM_PKG.has(base)) needImport(base, n.loc); } else knownType(t, n.loc);
+    return `Class<${boxType(t)}>`;
+  }
+
   /** final の変数への代入をコンパイルエラーにする（ローカル変数と、初期化子のある final のフィールド） */
   function requireAssignable(target, locals, ctx, compound = false) {
     if (target.type !== 'Identifier' && !(target.type === 'MemberExpression' && !target.computed)) return;
@@ -1670,7 +1695,8 @@ export function check(ast, classes) {
       else if (ot && classes.get(baseType(ot))) body(findMethods(classes.get(baseType(ot)), n.name)[0]?.returnType);
       return;
     }
-    if (o.name !== 'Math') knownType(o.name, o.loc);   // Math は型の表にない（変数の型には使わない）
+    // Math・Objects は型の表にない（変数の型には使わない）
+    if (o.name === 'Objects' && !classes.has('Objects')) needImport('Objects', o.loc); else if (o.name !== 'Math') knownType(o.name, o.loc);
     const cls = classes.get(o.name);
     if (cls) {
       if (n.name === 'new') { body(o.name); return; }
@@ -2639,6 +2665,18 @@ export function check(ast, classes) {
         return r;
       }
       // Executors.newFixedThreadPool(上限)・newSingleThreadExecutor()（ADR-023 段階 2）
+      if (b === 'Objects') {
+        if (name === 'hash') {
+          if (argTypes.length === 1 && argTypes[0] === 'null') throw err('Objects.hash(null) はまだ対応していません（null を 1 つ渡すなら Objects.hash((Object) null) と書きます）', n.loc, 'Objects.hash(null) is not supported yet');
+          return 'int';
+        }
+        if (name === 'equals' && argTypes.length === 1) {
+          throw err('Objects.equals(…) には、比べる 2 つの値を渡します', n.loc, 'non-static method equals(Object) cannot be referenced from a static context');
+        }
+        if (name === 'requireNonNull' && argTypes[1] === '<lambda>') fnTargets[1] = 'Supplier<String>';
+        const r = tableCallType(OBJECTS_STATIC, 'Objects', n, name, argTypes.map((t, i) => (i === 1 && t === '<lambda>' && name === 'requireNonNull' ? null : t)), c.loc);
+        return r === 'Object' ? (argTypes[0] === 'null' ? argTypes[1] ?? 'Object' : boxType(argTypes[0] ?? 'Object')) : r;
+      }
       if (b === 'Executors') return tableCallType(EXECUTORS_STATIC, 'Executors', n, name, argTypes, c.loc);
       // Math：引数の数と型を確かめ、ラッパー型は取り出す（null なら例外）。CAP#n の値は上限の型として見る（ADR-026）
       if (b === 'Math' && Object.hasOwn(MATH_METHODS, name)) {
@@ -2671,7 +2709,7 @@ export function check(ast, classes) {
     }
     // getClass()（Object の final のメソッド。どの参照型の値でも。ADR-029）
     if (name === 'getClass' && !isPrimitiveType(ot)) return inheritedCall(ot, name);
-    if (baseType(ot) === 'Class' && !classes.has('Class')) return tableCallType(CLASS_METHODS, 'Class', n, name, argTypes, c.loc);
+    if (baseType(ot) === 'Class' && !classes.has('Class') && !Object.hasOwn(MONITOR_METHODS, name)) return tableCallType(CLASS_METHODS, 'Class', n, name, argTypes, c.loc);
     // wait・notify・notifyAll（Object の final のメソッド。どの参照型の値でも。ADR-023 段階 2）
     if (Object.hasOwn(MONITOR_METHODS, name) && !isPrimitiveType(ot)) return throwingCall(MONITOR_METHODS, 'Object', n, name, argTypes, c.loc, ctx);
     if (ot === 'PrintStream') return 'void';
@@ -2877,6 +2915,7 @@ export function check(ast, classes) {
     switch (n.type) {
       case 'Literal':
         if (n.jtype === 'float') throw err('float はまだ対応していません（小数は double を使います）', n.loc, 'float is not supported yet');
+        if (n.jtype === 'Class') return classLiteralType(n);
         return n.jtype;
       case 'Identifier': return nameType(n.name, locals, ctx, n.loc);
       case 'ThisExpression':

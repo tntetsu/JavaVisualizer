@@ -1808,3 +1808,25 @@ test('ADR-029 例 4：getClass() の値は、画面で class Main$Dog の 1 語�
   // 本物の名前を決められない値は、違う名前を出さずに知らせる
   assert.match(compileError(main('        System.out.println(java.util.List.of(1).getClass());')).message, /まだ対応していません/);
 });
+
+// ── ADR-030 クラスリテラルと java.util.Objects ──
+
+test('ADR-030 例 1：a.getClass() == Dog.class は true。変数は class Main$Dog と見せる', () => {
+  const src = main([
+    '        Animal a = new Dog();',
+    '        Class<Dog> c = Dog.class;',
+    '        System.out.println((a.getClass() == Dog.class) + " " + (a.getClass() == Animal.class));',
+  ].join('\n')).replace(/\}\n$/, '    static class Animal { }\n    static class Dog extends Animal { }\n}\n');
+  assert.deepEqual(output(src), ['true false']);
+  assert.equal(javaValueModel.literal(stops(src).at(-1).vars.c), 'class Main$Dog');
+});
+
+test('ADR-030 例 2：Objects.hash(x, name) は本物と同じ 1089', () => {
+  const src = `import java.util.Objects;\n${main('        int x = 1;\n        String name = "a";\n        System.out.println(Objects.hash(x, name));')}`;
+  assert.deepEqual(output(src), ['1089']);
+});
+
+test('ADR-030 例 3：Objects.requireNonNull(null, "name") は NullPointerException: name。説明は渡した値が null だったこと', () => {
+  const src = `import java.util.Objects;\n${main('        String s = null;\n        Objects.requireNonNull(s, "name");')}`;
+  assert.throws(() => new JavaDebugger(src), /Objects\.requireNonNull に渡した値が null でした。java\.lang\.NullPointerException: name/);
+});

@@ -350,6 +350,10 @@ function incompatibleValue(from, to, node) {
   if (/^requireNonNull(Else)?$/.test(name ?? '') && node.callee.object.name === 'Objects') {
     return err(`Objects.${name}(…) の結果（${from}）は ${to} の変数に入れられません`, node.loc, 'incompatible types: inference variable T has incompatible bounds');
   }
+  // String s = new ArrayList<>();：<> の中身が決められない
+  if (node?.type === 'NewExpression' && node.genericType?.endsWith('<>') && !node.anonymous) {
+    return err(`${from.replace(/<.*>/, '')} は ${to} の変数に入れられません（new ${node.genericType} の < > の中身が決まりません）`, node.loc, `incompatible types: cannot infer type arguments for ${node.genericType}`);
+  }
   return incompatible(from, to, node.loc);
 }
 
@@ -1218,6 +1222,13 @@ export function check(ast, classes) {
     const t = x.argType ?? null;
     return isArrayType(t ?? '') && x.soleArg ? assignable(elemTypeOf(t), e, classes) : assignable(t && isPrimitiveType(t) ? boxType(t) : t, e, classes) || polyFits(x, t, e);
   }
+  /** 型 t を、上の型 base として見た型（自作の class Bag implements Iterable<String> を Iterable<String> と見る） */
+  function viewAs(t, base) {
+    const cls = classes.get(baseType(t));
+    if (!cls || baseType(t) === base) return t;
+    const a = superTypeArgs(cls, base, t);
+    return a?.length ? `${base}<${a.join(',')}>` : t;
+  }
   function instMethod(m, recv, n, argTypes, owner, target = n.inferTarget ?? null) {
     const mtps = m.typeParams ?? [];
     const own = new Set(mtps.map(tp => tp.name));
@@ -1243,6 +1254,14 @@ export function check(ast, classes) {
       const t = fromTarget(ret0, target, own, mtps, cmap);
       const wanted = {};   // 引数からも決まるが、代入先がもっと広い型を求めるもの（List<Object> xs = mk(1) の T は Object）
       targetError = t.error;
+      // 渡した値から決まった型の境界から、ほかの型パラメータを決める（<E, T extends Collection<E>> の E。JLS 18.1.3。ADR-033）
+      for (const tp of mtps) {
+        const got = tp.bound && resolveVar(found[tp.name]);
+        if (!got?.type || got.lub || got.prim) continue;
+        const more = {};
+        unify(substType(tp.bound, cmap), viewAs(got.type, baseType(tp.bound)), own, more);
+        for (const [k, v] of Object.entries(more)) found[k] ??= v;
+      }
       for (const tp of mtps) {
         const w = t.types[tp.name];
         if (w && !found[tp.name]) found[tp.name] = [w];
@@ -1338,7 +1357,11 @@ export function check(ast, classes) {
     if (!pend?.size || !n.arguments.some(isFn)) return null;
     const known = Object.fromEntries(Object.entries(im.map).filter(([k]) => !pend.has(k)));
     const blank = { ...known, ...Object.fromEntries([...pend].map(k => [k, '_'])) };
-    im.ps0.forEach((p, i) => { if (isFn(n.arguments[i])) fnTargets[i] = substType(p, blank); });
+    im.ps0.forEach((p, i) => {
+      if (!isFn(n.arguments[i])) return;
+      const tp = (im.m.typeParams ?? []).find(x => x.name === p && pend.has(p));
+      fnTargets[i] = substType(tp?.bound ?? p, blank);   // <T extends Runnable> void f(T r) に渡すラムダ式は Runnable（ADR-033）
+    });
     return () => {
       const found = {};
       im.ps0.forEach((p, i) => {
@@ -1382,7 +1405,8 @@ export function check(ast, classes) {
    * new ArrayList<>(コレクション)・new HashMap<>(マップ) の <> を、代入先の型がないとき（メソッドの受け手・var）に、
    * 引数の型から決める（本物の推論と同じ。new ArrayList<>(List.of(1, 2)).get(0) は Integer）。決めたら型を返す
    */
-  function diamondFromArg(n, argTypes, isMap) {
+  function diamondFromArg(n, argTypes0, isMap) {
+    const argTypes = argTypes0.map(boundView);
     if (!n.genericType?.endsWith('<>') || n.typeArgs?.length) return null;
     const a = argTypes[0], ta = typeArgs(a ?? '');
     if (!ta.length || !COLL_SUPER[baseType(a)] || /^(Entry|Iterator)$/.test(baseType(a)) || isMap !== MAP_TYPES.has(baseType(a))) return null;
@@ -1889,7 +1913,7 @@ export function check(ast, classes) {
         return;
       }
       case 'ForOfStatement': {
-        const ct = expr(s.right, locals, ctx);
+        const ct = boundView(expr(s.right, locals, ctx));
         const isListType = isIterableType(ct);
         const userElem = isListType ? undefined : iterableElem(ct, classes);   // 自作の Iterable・Iterable<T>（ADR-021）
         if (userElem !== undefined) markType(s, 'iterableUser', true);
@@ -2378,7 +2402,7 @@ export function check(ast, classes) {
 
   function checkCollectionCtor(n, name, argTypes) {
     if (argTypes.length === 0) return;
-    const a = argTypes[0];
+    const a = boundView(argTypes[0]);
     const isMapCls = MAP_TYPES.has(name);
     const ok = argTypes.length === 1 && (a === null
       || (name.startsWith('Tree') && (a === '<lambda>' || isComparator(a)))
@@ -2746,6 +2770,7 @@ export function check(ast, classes) {
     let ot = pre ? pre.ot : expr(c.object, locals, ctx);
     while (isCap(ot)) ot = captures.get(ot).upper;   // CAP#n の値のメソッドは、上限の型のメソッド（ADR-026）
     // T の値のメソッドは、本物では型パラメータを消した型（境界。なければ Object）のメソッド
+    ot = boundView(ot);   // T extends List<Integer> の値は、List<Integer> として（ADR-033）
     markType(n, 'recvType', tvars.has(ot) ? baseType(tvars.get(ot) ?? 'Object') : ot?.startsWith('class:') ? ot.slice(6) : ot);
     if (ot === null) return null;
     if (name === 'getClass' && /^(builtin|class):/.test(ot) && !findMethods(classes.get(ot.slice(6)) ?? BUILTIN_CLASSES.get('Object'), name).length) {
@@ -2753,6 +2778,7 @@ export function check(ast, classes) {
     }
     if (ot.startsWith('builtin:')) {
       const b = ot.slice(8);
+      argTypes = argTypes.map(boundView);   // Collections.sort(xs) の xs が T extends List<…> の値（ADR-033）
       // Collections.sort(list, (a, b) -> …)・Collections.max(list, 比べ方)・Arrays.sort(配列, 比べ方)（ADR-010）
       if ((b === 'Collections' && /^(sort|max|min)$/.test(name)) || (b === 'Arrays' && name === 'sort')) {
         const a0 = argTypes[0];
@@ -2923,6 +2949,20 @@ export function check(ast, classes) {
   }
 
   /**
+   * 型パラメータの値の型 t を、境界の型として見る（T extends List<Integer> なら List<Integer>。ADR-033）。境界が組み込みの型のときだけ：
+   * 自作のクラス・Comparable・境界なしは、そのまま（userCall・tvarCallType が見る）
+   */
+  function boundView(t) {
+    let v = t;
+    for (let k = 0; k < 20 && typeof v === 'string' && tvars.has(v); k++) {
+      const b = tvars.get(v);
+      if (!b || classes.has(baseType(b)) || baseType(b) === 'Comparable') return v === t || tvars.has(v) ? v : t;
+      v = b;
+    }
+    return v === t ? t : captureType(v, classes);
+  }
+
+  /**
    * 型パラメータの値（T a）のメソッド（ADR-015）。使えるのは境界の型のメソッド（T extends Comparable<T> なら compareTo）と、
    * Object のメソッド（equals・hashCode・toString）だけ
    */
@@ -3046,7 +3086,9 @@ export function check(ast, classes) {
         return selfType(cls.name, cls.typeParams);   // 総称クラスの中では Box<T>（ADR-015）
       }
       case 'BinaryExpression': {
-        const a0 = expr(n.left, locals, ctx), b0 = expr(n.right, locals, ctx);
+        // T extends Integer の値も計算できる（T extends String の値の + は、javac も誤りにする。ADR-033）
+        const num = (t) => { const v = boundView(t); return BOXES[v] ? v : t; };
+        const a0 = num(expr(n.left, locals, ctx)), b0 = num(expr(n.right, locals, ctx));
         const op = n.operator;
         if (op === '+' && (a0 === 'String' || b0 === 'String')) { markType(n, 'concat', true); return 'String'; }   // 文字列の変数が null でも連結（null1）
         // == と != は、両方がラッパー型なら参照の比較、片方だけならアンボクシングして値の比較（ADR-007）
@@ -3076,7 +3118,7 @@ export function check(ast, classes) {
       }
       case 'LogicalExpression': cond(n.left, locals, ctx); cond(n.right, locals, ctx); return 'boolean';
       case 'UnaryExpression': {
-        const t0 = expr(n.argument, locals, ctx);
+        const t0 = boundView(expr(n.argument, locals, ctx));
         const t = unboxType(t0);
         markUnbox(n.argument, t0, t);
         if (n.operator === '!') { if (t !== null && t !== 'boolean') throw err('「!」は boolean の値に使います', n.loc, `bad operand type ${t} for unary operator '!'`); return 'boolean'; }

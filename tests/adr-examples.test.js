@@ -1875,3 +1875,22 @@ test('ADR-032 例 3：String s = empty(); は、List<T> が String に入らな�
   const e = compileError(withMethods('    static <T> List<T> empty() { return new ArrayList<>(); }', '        String s = empty();'));
   assert.equal(e.javac, 'incompatible types: no instance(s) of type variable(s) T exist so that List<T> conforms to String');
 });
+
+// ── ADR-033 境界が組み込みの型の型パラメータの値 ──
+
+test('ADR-033 例 1：<T extends List<Integer>> の値で、拡張 for と size() が動く', () => {
+  const src = withMethods('    static <T extends List<Integer>> int total(T xs) {\n        int s = 0;\n        for (int x : xs) s += x;\n        return s + xs.size();\n    }',
+    '        System.out.println(total(List.of(1, 2)));');
+  assert.deepEqual(output(src), ['5']);
+});
+
+test('ADR-033 例 2：<E, T extends Collection<E>> の E は、渡したリストの要素の型', () => {
+  const src = withMethods('    static <E, T extends Collection<E>> E first(T xs) { return xs.iterator().next(); }',
+    '        System.out.println(first(List.of(3)) + 1);');
+  assert.deepEqual(output(src), ['4']);
+});
+
+test('ADR-033 例 3：<T extends List<? extends Number>> の値には、要素を足せない（javac と同じ文面）', () => {
+  const e = compileError(withMethods('    static <T extends List<? extends Number>> void f(T xs) {\n        xs.add(1);\n    }', '        f(new ArrayList<Integer>());'));
+  assert.match(e.javac, /^no suitable method found for add\(int\)/);
+});

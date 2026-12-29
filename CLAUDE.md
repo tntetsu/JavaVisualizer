@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-032 -->
+<!-- 反映済み: ADR-033 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -180,4 +180,5 @@ Java で分かったこと：
 - クラスリテラル（ADR-030）は、`@lezer/java` が `Dog.class` を読めないので、`parse.js` の `maskClassLiterals` が読む前に `Dog$class` に置き換え、値が型の名前の `Literal`（`jtype: 'Class'`）にする。値は `getClass()` と同じ物。`synchronized (Main.class)` の鍵は `lockKey`（`static synchronized` のメソッドと同じ `JClass`）。`java.util.Objects` は `builtins.js`
 - ラムダ式の値の型（ADR-031）は、`check.js` の `checkFn` が付ける印 `fnType`（入れた先のインターフェース）で、評価器の `lambdaIface` が見る（キャスト・`instanceof`）。`Iterable`・`AutoCloseable`・`Comparable` も `fiDescriptor` で関数型インターフェースとして扱う
 - 総称メソッドの型引数を代入先の型から決める（ADR-032）：`check.js` の `inferDiamond` が、呼び出しの式に代入先の型の印 `inferTarget` を付け、`instMethod` が `fromTarget` で使う。引数の式は先に調べるので、入れる先が決まった後で `refine` で決め直す。`List.of(…)`・`asList` の要素の型を広げてよいかは `polyFits`
+- 境界が組み込みの型の型パラメータ（`T extends List<Integer>`。ADR-033）の値は、`check.js` の `boundView` が境界の型として見る。組み込みのメソッドの検査を足したら、受け手・引数の型を `boundView` に通す
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

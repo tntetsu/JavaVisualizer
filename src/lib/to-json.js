@@ -16,6 +16,7 @@ import { isClass, isJObject, isThrowable, isEnumConstant, throwableMessage, find
 import { isStringBuilder } from '../engine/collections.js';
 import { isStream, isOptional, isCollector } from '../engine/streams.js';
 import { isBigInteger } from '../engine/bigint.js';
+import { isTime } from '../engine/time.js';
 import { isIterator } from '../engine/iterators.js';
 import { createRecorder, stringOf } from '../engine/interpreter.js';
 import { isBuiltin } from '../engine/builtins.js';
@@ -123,6 +124,7 @@ export function createEncoder(roots) {
     if (typeof v === 'bigint') return { type: 'long', value: String(v) };
     if (v instanceof JDouble) return { type: 'double', value: doubleJSON(v.v) };
     if (isBigInteger(v)) return { type: 'BigInteger', value: String(v) };   // ADR-037
+    if (isTime(v)) return { type: v.kind, value: v.text };   // ADR-038
     if (v instanceof JChar) return { type: 'char', value: String.fromCharCode(v.code) };
     if (hasIdentity(v)) {
       if (done.has(v)) return { type: 'ref', id: ids.get(v) };

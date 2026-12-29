@@ -196,3 +196,18 @@ test('split：まだ置き換えられない正規表現は、違う答えを出
     assert.deepEqual(joinConsoleLines(run(re).consoleLogs).map(l => l.text), [String(n)], re);
   }
 });
+
+test('値の見せ方：日付・時刻は 2026-12-29 と 1 語で見せ、箱にしない（ADR-038）', () => {
+  const v = lastVars('        java.time.LocalDate d = java.time.LocalDate.of(2026, 12, 29);\n        java.time.Duration len = java.time.Duration.ofMinutes(90);\n        java.time.DayOfWeek w = d.getDayOfWeek();');
+  assert.deepEqual([v.d, v.len, v.w].map(x => [m.kind(x), m.literal(x), m.onHeap(x)]),
+    [['string', '2026-12-29', false], ['string', 'PT1H30M', false], ['string', 'DayOfWeek.TUESDAY', false]]);
+});
+
+test('DateTimeFormatter の hashCode()：本物は実行ごとに変わる。こちらは何度実行しても同じ数にする（ADR-038）', () => {
+  const src = 'import java.time.format.DateTimeFormatter;\npublic class Main {\n    public static void main(String[] args) {\n        DateTimeFormatter f = DateTimeFormatter.ofPattern("yyyy/MM/dd");\n        System.out.println(f.hashCode() == f.hashCode());\n        System.out.println(f.hashCode());\n        System.out.println(f.toString() + f.equals(f));\n    }\n}\n';
+  const out = output(src);
+  assert.equal(out[0], 'true');
+  assert.match(out[1], /^-?\d+$/);
+  assert.equal(out[2], 'yyyy/MM/ddtrue');
+  assert.deepEqual(output(src), out);
+});

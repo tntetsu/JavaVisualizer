@@ -1992,7 +1992,7 @@ test('ADR-035 例 3：import static した max・sqrt・PI が使える。ない
   assert.deepEqual([e.loc.line, e.javac], [1, 'cannot find symbol']);
   assert.deepEqual(output(`import static java.lang.Math.*;\n${withMethods('    static int abs(int n) { return 7; }', '        System.out.println(abs(-1));')}`), ['7']);
   // まだ対応していないクラスは、そう知らせる（ADR-034）
-  assert.match(compileError(`import static java.time.LocalDate.now;\n${main('        System.out.println(now());')}`).message, /Java にはありますが/);
+  assert.match(compileError(`import static java.time.Instant.now;\n${main('        System.out.println(now());')}`).message, /Java にはありますが/);
   assert.match(compileError(`import static com.example.Foo.bar;\n${main('        bar();')}`).message, /まだ対応していないだけかもしれません/);
 });
 
@@ -2115,4 +2115,63 @@ test('ADR-037：BigInteger の JSON の形・repr・typeName', () => {
   const { trace } = new JavaDebugger(big('BigInteger r = BigInteger.TWO.pow(70);', 'System.out.println(r);'));
   const r = trace.at(-1).env.find(f => 'r' in f)?.r ?? trace.findLast(e => e.env.some(f => f.r)).env.find(f => f.r).r;
   assert.deepEqual([javai.toJSON(r), javai.repr(r), javai.typeName(r)], [{ type: 'BigInteger', value: '1180591620717411303424' }, '1180591620717411303424', 'BigInteger']);
+});
+
+// ── ADR-038 日付と時刻 ──
+
+const timeMain = (...body) => `import java.time.*;\nimport java.time.temporal.ChronoUnit;\n${main(body.map(l => `        ${l}`).join('\n'))}`;
+
+test('ADR-038 例 1：LocalDate の変数は 2026-12-29 と 1 語で見え、plusDays の結果を入れると変わる', () => {
+  const src = timeMain('LocalDate due = LocalDate.of(2026, 12, 29);', 'due.plusDays(1);', 'due = due.plusDays(3);', 'LocalDate end = LocalDate.of(2027, 2, 4);', 'System.out.println(due + " " + ChronoUnit.DAYS.between(due, end) + " " + Period.between(due, end));');
+  assert.deepEqual(output(src), ['2027-01-01 34 P1M3D']);
+  const { trace } = new JavaDebugger(src);
+  const seen = [...new Set(trace.map(e => e.env.find(f => 'due' in f)?.due).filter(v => v !== undefined && v !== null).map(v => javaValueModel.literal(v)))];
+  assert.deepEqual(seen, ['2026-12-29', '2027-01-01']);
+  const last = trace.at(-1).env.find(f => 'due' in f) ?? trace.findLast(e => e.env.some(f => f.due)).env.find(f => f.due);
+  assert.deepEqual([javai.toJSON(last.due), javai.repr(last.due), javai.typeName(last.due)], [{ type: 'LocalDate', value: '2027-01-01' }, '2027-01-01', 'LocalDate']);
+});
+
+test('ADR-038 例 2：曜日で switch できる。定数の書き間違いはコンパイルエラー', () => {
+  const src = (sat) => timeMain('LocalDate due = LocalDate.of(2026, 12, 27);', 'DayOfWeek w = due.getDayOfWeek();', `System.out.println(w + " " + switch (w) { case ${sat}, SUNDAY -> "rest"; default -> "work"; });`);
+  assert.deepEqual(output(src('SATURDAY')), ['SUNDAY rest']);
+  const e = compileError(src('SATERDAY'));
+  assert.deepEqual([e.loc.line, e.javac], [7, 'cannot find symbol']);
+  assert.match(e.message, /enum の DayOfWeek に、定数 SATERDAY はありません/);
+});
+
+test('ADR-038 例 3：9:30 から 18:15 までの長さは PT8H45M、525 分', () => {
+  assert.deepEqual(output(timeMain('Duration len = Duration.between(LocalTime.of(9, 30), LocalTime.of(18, 15));', 'System.out.println(len + " " + len.toMinutes() + " " + LocalDate.of(2026, 1, 31).plusMonths(1));')), ['PT8H45M 525 2026-02-28']);
+});
+
+test('ADR-038 例 4：ない日付は DateTimeException、読めない文字列は DateTimeParseException（日本語の説明つき）', () => {
+  const run = (line) => compileError(timeMain(line)).message;   // 実行時エラーで止まる
+  assert.match(run('LocalDate d = LocalDate.of(2026, 2, 29);'), /日付や時刻にできない値です。java\.time\.DateTimeException: Invalid date 'February 29' as '2026' is not a leap year/);
+  assert.match(run('LocalDate d = LocalDate.parse("2026/01/05");'), /2026-01-05 の形で書きます.*java\.time\.format\.DateTimeParseException: Text '2026\/01\/05' could not be parsed at index 4/);
+});
+
+test('ADR-038 例 5：new LocalDate(…) と a < b はコンパイルエラー。import を忘れたら、その文面', () => {
+  const e = compileError(timeMain('LocalDate d = new LocalDate(2026, 1, 5);'));
+  assert.deepEqual([e.loc.line, e.javac], [5, 'LocalDate(int,int,int) has private access in LocalDate']);
+  assert.match(e.message, /LocalDate\.of\(…\) で作ります/);
+  assert.equal(compileError(timeMain('LocalDate a = LocalDate.MIN;', 'boolean b = a < a;')).javac, "bad operand types for binary operator '<'");
+  assert.match(compileError(main('        LocalDate a = null;')).message, /import java\.time\.LocalDate; を書きます/);
+  assert.match(compileError(timeMain('ZonedDateTime z = null;')).message, /Java にはありますが、このツールはまだ対応していません/);
+  // 同じ名前の自作のクラスは、そのまま使える
+  assert.deepEqual(output(withMethods('    static class Period { int n = 3; int days() { return n; } }', '        Period p = new Period();\n        System.out.println(p.days() + p.n);')), ['6']);
+});
+
+test('ADR-038 例 6：List.of(配列)・Set.of(配列)・Stream.of(配列) は、要素の並びになる', () => {
+  assert.deepEqual(output(`import java.util.*;\nimport java.util.stream.*;\n${main('        String[] a = { "x", "y" };\n        List<String> l = List.of(a);\n        System.out.println(l + " " + l.size() + " " + Set.of(a).contains("y") + " " + Stream.of(a).count() + " " + List.of(new int[] { 1, 2 }).size());')}`), ['[x, y] 2 true 2 1']);
+});
+
+test('ADR-038 例 7：自作の enum の case の書き間違い（case GREAN:）は、その行のコンパイルエラー', () => {
+  const e = compileError(withMethods('    enum Color { RED, GREEN }', '        Color c = Color.RED;\n        switch (c) {\n            case RED: break;\n            case GREAN: break;\n        }'));
+  assert.equal(e.javac, 'cannot find symbol');
+  assert.match(e.message, /enum の Color に、定数 GREAN はありません（RED・GREEN）/);
+});
+
+test('ADR-038：now() は今の日付。Thread.sleep で眠った分だけ、時刻が進む', () => {
+  const [year, ms] = output(`import java.time.*;\npublic class Main {\n    public static void main(String[] args) throws InterruptedException {\n        LocalDateTime a = LocalDateTime.now();\n        Thread.sleep(3000);\n        System.out.println(LocalDate.now().getYear());\n        System.out.println(Duration.between(a, LocalDateTime.now()).toMillis());\n    }\n}\n`);
+  assert.ok(Math.abs(Number(year) - new Date().getFullYear()) <= 1);
+  assert.ok(Number(ms) >= 2990 && Number(ms) < 60000, ms);
 });

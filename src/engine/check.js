@@ -16,6 +16,7 @@
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
 import { BIGINTEGER_METHODS } from './bigint.js';
+import { TIME, TIME_SUPER, TIME_COMPARABLE } from './time.js';
 import { hasMethod, hasField, missingMethod, missingClass } from './known-names.js';
 import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
@@ -247,6 +248,8 @@ const isIterableType = (t) => t !== null && (LIST_TYPES.has(baseType(t)) || SET_
 
 /** java.math.BigInteger か（自作の同じ名前のクラスがなければ。ADR-037） */
 const isBigType = (t, classes) => t === 'BigInteger' && !classes.has(t);
+/** java.time のクラスか（自作の同じ名前のクラスがなければ。ADR-038） */
+const isTimeType = (t, classes) => typeof t === 'string' && Object.hasOwn(TIME, t) && !classes.has(t);
 function assignable(from, to, classes, node) {
   if (from === '<lambda>') return to === null || fiDescriptor(to, classes) !== null;   // ラムダ式は関数型インターフェースに入る
   if (from === null || to === null || to === 'var') return true;
@@ -261,6 +264,8 @@ function assignable(from, to, classes, node) {
     return !!b && !isPrimitiveType(to) && assignable(b, to, classes);
   }
   if (tvars.has(to)) return from === 'null';
+  if (isTimeType(from, classes) && TIME_SUPER[from]?.includes(to)) return true;
+  if (isTimeType(from, classes) && baseType(to) === 'Comparable' && TIME_COMPARABLE[from]) return !typeArgs(to).length || argContained(TIME_COMPARABLE[from], typeArgs(to)[0], classes);
   // Comparable<String> c = "a";（String・ラッパー型は、自分と比べられる。ADR-032）
   if (baseType(to) === 'Comparable' && (from === 'String' || isBigType(from, classes) || BOXES[from] || BOXES[boxType(from)])) return !typeArgs(to).length || argContained(boxType(from), typeArgs(to)[0], classes);
   if (isPrimitiveType(to)) {
@@ -395,6 +400,7 @@ const STRING_METHODS = {
  */
 function ofElemType(args) {
   if (!args.length || args.some(a => !a)) return 'Object';
+  if (args.length === 1 && isArrayType(args[0]) && !isPrimitiveType(elemTypeOf(args[0]))) return elemTypeOf(args[0]);   // List.of(配列) は要素の並び
   const ts = [...new Set(args.map(boxType))];
   if (ts.length === 1) return ts[0];
   const base = baseType(ts[0]);
@@ -415,7 +421,7 @@ const EXACT1 = { params: [['int'], ['long']] };
 const EXACT2 = { params: [['int', 'int'], ['long', 'long']] };
 const FLOOR = [['int', 'int'], ['long', 'int'], ['long', 'long']];
 // ほかのクラスと親子の関係を持たない、組み込みのクラス（== で比べられる相手を決める。ADR-037）
-const SOLID = new Set([...Object.keys(BOXES), 'String', 'StringBuilder', 'BigInteger']);
+const SOLID = new Set([...Object.keys(BOXES), 'String', 'StringBuilder', 'BigInteger', ...Object.keys(TIME)]);
 
 const MATH_METHODS = {
   sqrt: D1, cbrt: D1, floor: D1, ceil: D1, sin: D1, cos: D1, tan: D1, log: D1, log10: D1, exp: D1,
@@ -458,6 +464,7 @@ const OBJECTS_STATIC = {
 };
 const STATIC_RETURNS = {
   BigInteger: { valueOf: 'BigInteger' },
+  ...Object.fromEntries(Object.entries(TIME).map(([k, c]) => [k, Object.fromEntries(Object.entries(c.statics).map(([n, m]) => [n, m.ret]))])),   // ADR-038
   Objects: { hash: 'int', ...Object.fromEntries(Object.entries(OBJECTS_STATIC).map(([k, m]) => [k, m.ret])) },
   Math: Object.fromEntries(Object.entries(MATH_METHODS).map(([k, m]) => [k, (args) => mathReturn(m, args)])),
   Thread: { sleep: 'void', currentThread: 'Thread' },   // ADR-023
@@ -518,6 +525,7 @@ const STATIC_FIELDS = {
   Double: { MAX_VALUE: 'double', MIN_VALUE: 'double', POSITIVE_INFINITY: 'double', NEGATIVE_INFINITY: 'double', NaN: 'double' },
   Math: { PI: 'double', E: 'double' },
   BigInteger: { ZERO: 'BigInteger', ONE: 'BigInteger', TWO: 'BigInteger', TEN: 'BigInteger' },   // ADR-037
+  ...Object.fromEntries(Object.entries(TIME).map(([k, c]) => [k, Object.fromEntries(Object.entries(c.fields).map(([n, [t]]) => [n, t]))])),   // ADR-038
   System: { out: 'PrintStream', in: 'InputStream' },
   TimeUnit: Object.fromEntries(['NANOSECONDS', 'MICROSECONDS', 'MILLISECONDS', 'SECONDS', 'MINUTES', 'HOURS', 'DAYS'].map(k => [k, 'TimeUnit'])),
 };
@@ -634,6 +642,9 @@ const JAVA_UTIL = new Set(['Scanner', 'Random', 'Arrays', 'ArrayList', 'List', '
 
 /** java.math のクラス（import が要る。ADR-037） */
 const JAVA_MATH = new Set(['BigInteger']);
+/** java.time のクラス → パッケージ（import が要る。ADR-038） */
+const JAVA_TIME = { ...Object.fromEntries(Object.entries(TIME).map(([k, c]) => [k, c.pkg])),
+  DateTimeException: 'java.time', DateTimeParseException: 'java.time.format', UnsupportedTemporalTypeException: 'java.time.temporal' };
 /** java.io のクラス（import が要る。try (資源) の Closeable と、その close() の IOException。ADR-020） */
 const JAVA_IO = new Set(['Closeable', 'IOException']);
 /** java.util.concurrent.atomic のクラス（import が要る。ADR-023） */
@@ -650,6 +661,8 @@ const STREAM_PKG = new Set(['Stream', 'IntStream', 'DoubleStream', 'Collectors']
 function importedUtil(imports) {
   const out = new Set();
   for (const line of imports ?? []) {
+    const tm = line.match(/^import\s+(java\.time(?:\.\w+)?)\.(\*|[A-Z]\w*)\s*;/);
+    if (tm) { if (tm[2] === '*') Object.keys(JAVA_TIME).filter(n => JAVA_TIME[n] === tm[1]).forEach(n => out.add(n)); else out.add(tm[2]); continue; }
     const m = line.match(/^import\s+java\.(?:util\.(?:(function|stream|concurrent\.atomic|concurrent\.locks|concurrent)\.)?|(io|math)\.)(\*|\w+)\s*;/);
     if (!m) continue;
     const all = m[2] === 'io' ? JAVA_IO : m[2] === 'math' ? JAVA_MATH : m[1] === 'function' ? FUNCTION_PKG : m[1] === 'stream' ? STREAM_PKG : m[1] === 'concurrent.atomic' ? JAVA_ATOMIC
@@ -1162,6 +1175,7 @@ export function check(ast, classes) {
       // Comparable<? super T> も（ADR-026）
       const ok = (x) => !want || argContained(x, want, classes);
       if (t === 'String' || BOXES[t] || isBigType(t, classes)) return ok(t);
+      if (isTimeType(t, classes)) return TIME_COMPARABLE[t] !== undefined && ok(TIME_COMPARABLE[t]);
       const cls = classes.get(baseType(t));
       for (const k of cls ? lookupOrder(cls) : []) {
         const i = (k.node?.interfaces ?? []).find(x => baseType(x) === 'Comparable');
@@ -1470,7 +1484,7 @@ export function check(ast, classes) {
     delete n.name;
   };
   const needImport = (name, loc) => {
-    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_MATH.has(name) ? 'java.math' : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
+    const pkg = JAVA_UTIL.has(name) ? 'java.util' : JAVA_MATH.has(name) ? 'java.math' : Object.hasOwn(JAVA_TIME, name) ? JAVA_TIME[name] : JAVA_IO.has(name) ? 'java.io' : FUNCTION_PKG.has(name) ? 'java.util.function' : STREAM_PKG.has(name) ? 'java.util.stream'
       : JAVA_ATOMIC.has(name) ? 'java.util.concurrent.atomic' : JAVA_CONCURRENT.has(name) ? 'java.util.concurrent'
       : JAVA_LOCKS.has(name) ? 'java.util.concurrent.locks' : null;
     if (pkg && !classes.has(name) && !imported.has(name)) {
@@ -1752,7 +1766,7 @@ export function check(ast, classes) {
       return;
     }
     if (base === 'StringBuilder') return;
-    if (isBigType(base, classes)) { needImport(base, loc); return; }
+    if (isBigType(base, classes) || (Object.hasOwn(JAVA_TIME, base) && !classes.has(base))) { needImport(base, loc); return; }
     if (base === 'Class' && !classes.has(base)) {
       if (targs.length > 1) throw err(`Class の型引数は 1 個です（${targs.length} 個書いています）`, loc, 'wrong number of type arguments; required 1');
       return;
@@ -1773,7 +1787,7 @@ export function check(ast, classes) {
       throw err(`型パラメータ ${base} の .class は書けません（実行するときには、型引数は残っていません）`, n.loc, 'cannot select from a type variable');
     }
     if (base === 'void') return 'Class<Void>';
-    if (BUILTIN_NAMES.has(base) && !classes.has(base)) { if (JAVA_UTIL.has(base) || JAVA_MATH.has(base) || STREAM_PKG.has(base)) needImport(base, n.loc); } else knownType(t, n.loc);
+    if (BUILTIN_NAMES.has(base) && !classes.has(base)) { if (JAVA_UTIL.has(base) || JAVA_MATH.has(base) || Object.hasOwn(JAVA_TIME, base) || STREAM_PKG.has(base)) needImport(base, n.loc); } else knownType(t, n.loc);
     return `Class<${boxType(t)}>`;
   }
 
@@ -1910,6 +1924,7 @@ export function check(ast, classes) {
       const ot = expr(o, locals, ctx);
       if (ot === 'PrintStream') body('void');
       else if (isBigType(ot, classes)) { if (!Object.hasOwn(BIGINTEGER_METHODS, n.name)) throw noMethod(ot, n.name, n.loc); body(BIGINTEGER_METHODS[n.name].ret); }
+      else if (isTimeType(ot, classes)) { const m = timeMethod(ot, n.name); if (!m) throw noMethod(ot, n.name, n.loc); body(m.ret ?? m.rets[0]); }
       else if (ot && classes.get(baseType(ot))) body(findMethods(classes.get(baseType(ot)), n.name)[0]?.returnType);
       return;
     }
@@ -1940,6 +1955,13 @@ export function check(ast, classes) {
       const R = { stream: E ? `Stream<${E}>` : 'Stream', size: 'int', isEmpty: 'boolean' }[n.name];
       if (R === undefined) throw invalid();
       body(R);
+      return;
+    }
+    // LocalDate::getYear・LocalDate::parse（ADR-038）
+    if (isTimeType(o.name, classes)) {
+      const m = timeMethod(o.name, n.name) ?? (Object.hasOwn(TIME[o.name].statics, n.name) ? TIME[o.name].statics[n.name] : null);
+      if (!m) throw invalid();
+      body(m.ret ?? m.rets[0]);
       return;
     }
     // BigInteger::add・BigInteger::valueOf・BigInteger::new（ADR-037）
@@ -2180,11 +2202,11 @@ export function check(ast, classes) {
    */
   function switchExprType(n, locals, ctx) {
     const dt = expr(n.discriminant, locals, ctx);
-    const enumCls = dt && classes.get(dt)?.kind === 'enum' ? classes.get(dt) : null;
+    const enumNames = enumConstants(dt);
     const patterns = checkPatternCases(n, dt, 'expression');
     if (!patterns && !n.cases.some(c => c.default)) {
       const covered = new Set(n.cases.flatMap(c => c.tests.map(t => t.name)));
-      if (!enumCls || !enumCls.fields.filter(f => f.enumConstant).every(f => covered.has(f.name))) {
+      if (!enumNames?.every(k => covered.has(k))) {
         throw err('switch 式には、どの値にも当てはまる default が必要です（enum なら、すべての定数の case を書きます）', n.loc,
           'the switch expression does not cover all possible input values');
       }
@@ -2223,6 +2245,11 @@ export function check(ast, classes) {
    * どの値にも当てはまるか（網羅）。パターンがあれば true
    */
   function checkPatternCases(n, dt, kind) {
+    // enum の case は、定数の名前（書き間違えた case MONDY: は、どの値にも当てはまらないので、誤りにする。ADR-038）
+    const constants = enumConstants(dt);
+    for (const t of constants ? n.cases.flatMap(c => c.tests) : []) {
+      if (t.type === 'Identifier' && !constants.includes(t.name)) throw err(`enum の ${dt} に、定数 ${t.name} はありません（${constants.slice(0, 7).join('・')}${constants.length > 7 ? ' など' : ''}）`, t.loc, 'cannot find symbol');
+    }
     const isNull = (t) => t.type === 'Literal' && t.jtype === 'null';
     if (!n.cases.some(hasPattern) && !n.cases.some(c => c.tests.some(isNull))) return false;
     if (dt && isPrimitiveType(dt)) {
@@ -2403,6 +2430,12 @@ export function check(ast, classes) {
       const d = argTypes[i];
       return d === undefined ? (EB ? `List<${EB}>` : 'List') : d && d.startsWith('Collector:') ? d.slice(10) : null;
     };
+    /** i 番目の引数（TreeMap::new・() -> new TreeMap<>()）が作るマップのクラス。引数が count 個でなければ Map */
+    const mapOf = (i, count) => {
+      const a = argTypes.length === count ? n.arguments[i] : null;
+      const t = a && (a.type === 'MethodReference' && a.name === 'new' ? a.object.name : baseType(bodyTypeOf(a)));
+      return MAP_TYPES.has(t) ? t : 'Map';
+    };
     const keyOf = (i) => { const r = bodyTypeOf(n.arguments[i]); return r && r !== 'void' ? boxType(r) : null; };
     switch (name) {
       case 'toList': return res(EB ? `List<${EB}>` : 'List');
@@ -2418,12 +2451,15 @@ export function check(ast, classes) {
       }
       case 'groupingBy':
         fnTargets[0] = `Function<${EB ?? '_'},_>`;
-        return () => { const k = keyOf(0), v = down(1); return res(k && v ? `Map<${k},${v}>` : 'Map'); };
+        // groupingBy(分け方, TreeMap::new, 下流)：入れる先のマップを自分で作る形（ADR-038 で直した）
+        if (argTypes.length === 3) fnTargets[1] = 'Supplier<_>';
+        return () => { const k = keyOf(0), v = down(argTypes.length === 3 ? 2 : 1), M = mapOf(1, 3); return res(k && v ? `${M}<${k},${v}>` : M); };
       case 'toMap':
         fnTargets[0] = `Function<${EB ?? '_'},_>`;
         fnTargets[1] = `Function<${EB ?? '_'},_>`;
         if (argTypes.length > 2) fnTargets[2] = 'BinaryOperator<_>';
-        return () => { const k = keyOf(0), v = keyOf(1); return res(k && v ? `Map<${k},${v}>` : 'Map'); };
+        if (argTypes.length === 4) fnTargets[3] = 'Supplier<_>';
+        return () => { const k = keyOf(0), v = keyOf(1), M = mapOf(3, 4); return res(k && v ? `${M}<${k},${v}>` : M); };
     }
     throw noMethod('Collectors', name, n.callee.loc);
   }
@@ -2532,6 +2568,25 @@ export function check(ast, classes) {
     return undefined;
   }
 
+  /** enum（自作・java.time）の型 t の、定数の名前。enum でなければ null */
+  function enumConstants(t) {
+    const cls = t && classes.get(t);
+    if (cls?.kind === 'enum') return cls.fields.filter(f => f.enumConstant).map(f => f.name);
+    return isTimeType(t, classes) && TIME[t].enum ? TIME[t].enum.constants.map(k => k.__enum.name) : null;
+  }
+  function timeMethod(t, name) { return Object.hasOwn(TIME[t].methods, name) ? TIME[t].methods[name] : null; }
+  /** java.time のメソッドの呼び出しの型。表の形（params）の順に当てはまるものを選ぶ（ADR-038） */
+  function timeCallType(table, cls, n, name, argTypes, loc) {
+    const ts = argTypes.map(boundView);
+    tableCallType(table, cls, n, name, ts, loc);
+    const m = Object.hasOwn(table, name) ? table[name] : null;
+    if (!m) return OBJECT_RETURNS[name];
+    const i = Math.max(0, m.params.findIndex(ps => ps.length === ts.length && ps.every((p, k) => ts[k] === null || (isPrimitiveType(p) ? widens(unboxType(ts[k]), p) : assignable(ts[k], p, classes)))));
+    m.params[i].forEach((p, k) => markUnbox(n.arguments[k], ts[k], p));
+    markType(n, 'libParams', m.params[i]);   // 例外の文面（Cannot invoke "java.time.LocalDate.plusDays(long)"）に使う
+    return m.rets ? m.rets[i] : m.ret;
+  }
+
   /** 表（THREAD_METHODS など）にあるメソッドの呼び出しの型。引数の数と型を、本物の多重定義と同じく調べる（ADR-023） */
   function tableCallType(table, clsName, n, name, argTypes, loc) {
     const m = Object.hasOwn(table, name) ? table[name] : null;
@@ -2543,7 +2598,7 @@ export function check(ast, classes) {
     if (!m.params.some(fits)) {
       const forms = m.params.map(ps => `${name}(${ps.join(', ')})`).join('・');
       throw err(`${clsName} の ${name} に渡す引数の数か型が合いません（${forms}）`, n.loc,
-        m.params.length > 1 || m.overloaded ? `no suitable method found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})` : `method ${name} in class ${clsName} cannot be applied to given types;`);
+        m.params.length > 1 || m.overloaded ? `no suitable method found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})` : `method ${name} in ${TIME[clsName]?.enum ? 'enum' : 'class'} ${clsName} cannot be applied to given types;`);
     }
     return m.ret;
   }
@@ -3009,6 +3064,12 @@ export function check(ast, classes) {
         const r = tableCallType(OBJECTS_STATIC, 'Objects', n, name, argTypes.map((t, i) => (i === 1 && t === '<lambda>' && name === 'requireNonNull' ? null : t)), c.loc);
         return r === 'Object' ? (argTypes[0] === 'null' ? argTypes[1] ?? 'Object' : boxType(argTypes[0] ?? 'Object')) : r;
       }
+      if (isTimeType(b, classes)) {   // LocalDate.of(2026, 12, 29)（ADR-038）
+        if (!Object.hasOwn(TIME[b].statics, name) && timeMethod(b, name)) {
+          throw err(`${name} は、クラスの名前（${b}）ではなく、${b} の値に対して呼びます`, n.loc, `non-static method ${name}(${timeMethod(b, name).params[0].join(',')}) cannot be referenced from a static context`);
+        }
+        return timeCallType(TIME[b].statics, b, n, name, argTypes, c.loc);
+      }
       if (b === 'Executors') return tableCallType(EXECUTORS_STATIC, 'Executors', n, name, argTypes, c.loc);
       // Math：引数の数と型を確かめ、ラッパー型は取り出す（null なら例外）。CAP#n の値は上限の型として見る（ADR-026）
       if (b === 'Math' && Object.hasOwn(MATH_METHODS, name)) {
@@ -3050,10 +3111,12 @@ export function check(ast, classes) {
       if (!(name in SCANNER_METHODS)) throw noMethod('Scanner', name, c.loc);
       return SCANNER_METHODS[name];
     }
+    if (isTimeType(ot, classes)) return timeCallType(TIME[ot].methods, ot, n, name, argTypes, c.loc);   // ADR-038
     if (isBigType(ot, classes)) {   // ADR-037
       const r = tableCallType(BIGINTEGER_METHODS, 'BigInteger', n, name, argTypes, c.loc);
       const form = BIGINTEGER_METHODS[name]?.params.find(ps => ps.length === argTypes.length);
       form?.forEach((p, i) => markUnbox(n.arguments[i], argTypes[i], p));
+      markType(n, 'libParams', form ?? []);
       return r;
     }
     if (ot === 'Random' && !classes.has('Random')) return randomCallType(n, name, argTypes, c.loc);
@@ -3404,6 +3467,10 @@ export function check(ast, classes) {
         if (isPrimitiveType(ot)) throw err(`${ot} の値にはフィールドがありません`, n.loc, `${ot} cannot be dereferenced`);
         // Object の変数からは、中が匿名クラスでも、そのクラスで足したフィールドは読めない（ADR-028）
         if (ot === 'Object') throw err(`Object の変数からは、フィールド ${name} は使えません（変数の型を、そのフィールドを持つクラスか var にします）`, n.loc, 'cannot find symbol');
+        if (isTimeType(ot, classes)) {   // a.year（本物では private。ADR-038）
+          const getter = TIME[ot].hidden?.[name];
+          throw getter ? err(`${ot} の ${name} は直接は読めません（${getter}() を使います）`, n.loc, `${name} has private access in ${ot}`) : err(`${ot} に ${name} はありません（つづりを確かめてください）`, n.loc, 'cannot find symbol');
+        }
         const cls = classes.get(baseType(ot));
         if (!cls) return null;
         const f = instanceFields(cls).find(x => x.name === name) ?? findStaticField(cls, name)?.field;
@@ -3490,6 +3557,13 @@ export function check(ast, classes) {
         }
         if (/^(ExecutorService|Future|Callable|Lock)$/.test(name) && !classes.has(name)) {
           throw err(`インターフェース ${name} は new で作れません（${name === 'ExecutorService' ? 'Executors.newFixedThreadPool(…) で作ります' : name === 'Lock' ? 'ReentrantLock を new します' : '実装したクラスを new します'}）`, n.loc, `${name} is abstract; cannot be instantiated`);
+        }
+        if (isTimeType(name, classes)) {   // new LocalDate(2026, 12, 29) は書けない（ADR-038）
+          if (TIME[name].enum) throw err(`enum の ${name} は new で作れません（定数を使います）`, n.loc, 'enum classes may not be instantiated');
+          const make = name === 'DateTimeFormatter' ? 'DateTimeFormatter.ofPattern("yyyy/MM/dd")' : name === 'Period' || name === 'Duration' ? `${name}.ofDays(3)` : `${name}.of(…)`;
+          // 本物のコンストラクタは private（形が合えば private access、合わなければ引数の誤り）
+          const ps = TIME[name].ctor, fits = ps && ps.length === argTypes.length && ps.every((p, i) => argTypes[i] === null || (isPrimitiveType(p) ? widens(unboxType(argTypes[i]), p) : assignable(argTypes[i], p, classes)));
+          throw err(`${name} は new で作れません（${make} で作ります）`, n.loc, fits ? `${name}(${ps.join(',')}) has private access in ${name}` : `constructor ${name} in class ${name} cannot be applied to given types;`);
         }
         if (isBigType(name, classes)) {   // new BigInteger("123")・new BigInteger("ff", 16)（ADR-037）
           const ok = argTypes.length >= 1 && argTypes.length <= 2 && (argTypes[0] === null || argTypes[0] === 'String')

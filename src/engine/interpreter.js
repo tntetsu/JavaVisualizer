@@ -28,8 +28,9 @@ import {
   ExecutorServiceClass, FutureClass, CountDownLatchClass, ReentrantLockClass, TimeUnitClass, TIME_UNITS, lookupOrder,
 } from './objects.js';
 import { Threads } from './threads.js';
+import { TIME, isTime, timeEquals, timeHashCode, timeEnumText, callTimeMethod } from './time.js';
 import { BIGINTEGER_METHODS, isBigInteger, bigHashCode, parseBigInteger, callBigIntegerMethod } from './bigint.js';
-import { missingMethod, missingField, missingInherited } from './known-names.js';
+import { missingMethod, missingField, missingInherited, packageOf } from './known-names.js';
 import { createBuiltins, isBuiltin, callStringMethod, createScanner, createRandom, JBuiltin } from './builtins.js';
 import { substType, erasureMap, classTypeMap, showArgs, showType, superView } from './generics.js';
 import {
@@ -247,15 +248,19 @@ function methodDescriptor(node, rt) {
   // 書き換えていない Object のメソッドは、本物でも Object のメソッドとして呼ぶ（"Object.toString()"）
   if (name === 'getClass' || (cls && /^(toString|hashCode|equals)$/.test(name) && !findMethods(cls, name).length)) return `Object.${name}(${name === 'equals' ? 'Object' : ''})`;
   const m = cls && findMethods(cls, name).find(x => x.paramTypes.join(',') === node.signature);
-  const params = m ? (m.erasedParamTypes ?? m.paramTypes).map(t => jvmTypeName(t, rt)).join(', ')
+  const params = node.libParams ? node.libParams.map(t => jvmTypeName(t, rt)).join(', ') : m ? (m.erasedParamTypes ?? m.paramTypes).map(t => jvmTypeName(t, rt)).join(', ')
     : recv === 'String' ? stringMethodParams(name, node.arguments) : /^(equals|compareTo)$/.test(name) ? 'Object' : '';
   return `${jvmTypeName(recv, rt)}.${name}(${params})`;
 }
+/** java.time のメソッドの引数の型（known-names.js の表にないもの） */
+const TIME_PARAMS = { ChronoLocalDate: 'java.time.chrono.ChronoLocalDate', ChronoLocalDateTime: 'java.time.chrono.ChronoLocalDateTime' };
 /** 例外の説明に出る型の名前（型引数はなし。String・Object だけはパッケージを付けない） */
 function jvmTypeName(t, rt) {
   const [, base, dims] = /^([^<[]*)(?:<.*>)?((?:\[\])*)$/.exec(t) ?? [null, t, ''];
   const cls = rt.classes.get(base);
-  return `${cls ? cls.binaryName : BOXES[base] || /^(Comparable|Runnable|Iterable|Thread|Number)$/.test(base) ? `java.lang.${base}` : base}${dims}`;
+  // 本物は java.lang.Object・java.lang.String で始まる名前から java.lang. を取って書く（StringBuilder も）
+  const full = cls ? cls.binaryName : TIME_PARAMS[base] ?? (packageOf(base) ? `${packageOf(base)}.${base}` : base);
+  return `${full.replace(/^java\.lang\.(?=Object|String)/, '')}${dims}`;
 }
 
 /** 「何をしようとしたか」（英語の action）の日本語 */
@@ -432,6 +437,7 @@ export function createRuntime(recorder, classes, { stdin = '' } = {}) {
     str: (v) => stringOf(v, rt),
     write: (text) => rt.recorder.write(text),   // rt.recorder を見る（ライブラリの repr が使い捨ての記録器に差し替える。ADR-017 決定 5）
     intern: rt.intern,
+    clock: () => rt.threads?.now ?? 0,   // Thread.sleep で進めた仮の時計（LocalTime.now()。ADR-038）
     unsupported: (ja, en) => { throw compileError(`${ja}はまだ対応していません`, rt.callSite?.loc, `${en} is not supported yet`); },
     equals: (a, b) => javaEquals(a, b, rt),
     compareTo: (a, b) => javaCompareTo(a, b, rt),
@@ -509,7 +515,7 @@ export function stringOf(v, rt, inherited = false) {
         const msg = drive(callMethod(gm, o, [], rt, depth, callDepth, loc));
         return msg === null ? o.cls.binaryName : `${o.cls.binaryName}: ${msg.s}`;
       }
-      if (isEnumConstant(o)) return o.__enum.name;
+      if (isEnumConstant(o)) return timeEnumText(o);
       if (o.cls === AtomicIntegerClass) return String(o.fields.value);   // ADR-023
       // Thread の toString（本物は Thread[#番号,名前,優先度,グループ]。番号は本物では JVM の中のスレッドの数で変わるので、ここでは作った順。
       // 終わったスレッドはグループが null なので空（本物と同じ）。ADR-023）
@@ -534,6 +540,7 @@ export function javaEquals(a, b, rt) {
   if (a === null || b === null) return a === b;
   if (isString(a)) return isString(b) && a.s === b.s;
   if (isBigInteger(a)) return isBigInteger(b) && a.v === b.v;   // ADR-037
+  if (isTime(a)) return timeEquals(a, b);   // ADR-038
   if (isList(a) && NON_LIST_KINDS.has(a.__jlist)) return a === b;   // ArrayDeque・PriorityQueue は Object の equals（ADR-019）
   if (isList(a)) return callListMethod(a, 'equals', [b], rt.bctx) === true;
   if (isMap(a)) return callMapMethod(a, 'equals', [b], rt.bctx) === true;
@@ -582,6 +589,7 @@ export function javaHashCode(v, rt) {
   if (isLong(v)) return Number(BigInt.asIntN(32, v ^ (BigInt.asUintN(64, v) >> 32n)));
   if (isChar(v)) return v.code;
   if (isBigInteger(v)) return bigHashCode(v);
+  if (isTime(v) && v.kind !== 'DateTimeFormatter') return timeHashCode(v);
   if (isBool(v)) return v ? 1231 : 1237;
   if (isDouble(v)) {
     const buf = new DataView(new ArrayBuffer(8));
@@ -615,7 +623,7 @@ const DESCRIPTORS = { int: 'I', long: 'J', double: 'D', float: 'F', char: 'C', b
 function arrayDescriptor(elem) {
   if (isArrayType(elem)) return `[${arrayDescriptor(elemTypeOf(elem))}`;
   if (DESCRIPTORS[elem]) return `[${DESCRIPTORS[elem]}`;
-  return `[L${elem === 'String' || elem === 'Object' ? `java.lang.${elem}` : elem};`;
+  return `[L${elem === 'String' || elem === 'Object' || BOXES[elem] ? `java.lang.${elem}` : Object.hasOwn(TIME, elem) || elem === 'BigInteger' ? `${packageOf(elem)}.${elem}` : elem};`;
 }
 
 // ── 名前の解決 ────────────────────────────────────────────────────────────────
@@ -782,6 +790,7 @@ function* lvalue(node, env, rt, d, callDepth) {
 function runtimeClassName(v) {
   if (isArray(v)) return arrayDescriptor(v.__jelem);
   if (isBigInteger(v)) return 'java.math.BigInteger';
+  if (isTime(v)) return `${TIME[v.kind].pkg}.${v.kind}`;
   if (isJObject(v)) return v.cls.binaryName;
   const n = typeName(v);
   return isString(v) ? 'java.lang.String' : isPrimitiveType(n) ? `java.lang.${boxType(n)}` : n;
@@ -1183,7 +1192,7 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
   } else if (typeName && isBuiltin(target)) {
     // Integer::sum・Math::max・String::valueOf は static、String::length・String::compareTo は 1 つ目の引数のメソッド
     const isStatic = typeof target.members[name] === 'function';
-    arity = isStatic ? undefined : target.name === 'BigInteger' ? 1 + BIGINTEGER_METHODS[name].params[0].length : name === 'compareTo' || name === 'equals' || name === 'compareToIgnoreCase' ? 2 : 1;
+    arity = isStatic ? undefined : target.name === 'BigInteger' ? 1 + BIGINTEGER_METHODS[name].params[0].length : TIME[target.name] && !rt.classes.has(target.name) ? 1 + TIME[target.name].methods[name].params[0].length : name === 'compareTo' || name === 'equals' || name === 'compareToIgnoreCase' ? 2 : 1;
     call = function* (args, depth, cd, loc) {
       return yield (isStatic ? invokeOn(target, name, args, { ...site, loc }, env, rt, depth, cd)
         : invokeOn(args[0], name, args.slice(1), { ...site, loc }, env, rt, depth, cd));
@@ -1745,6 +1754,7 @@ function instanceOf(v, t, rt = null) {
   if (t === 'StringBuilder') return isStringBuilder(v);
   if (BOXES[t]) return argDistance(v, BOXES[t]) === 0;
   if (isBigInteger(v)) return /^(BigInteger|Number|Comparable)$/.test(t);   // ADR-037
+  if (isTime(v)) return t === v.kind || (t === 'Comparable' && !/^(Period|DateTimeFormatter)$/.test(v.kind));   // ADR-038
   if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
   if (t === 'Comparable' && (isString(v) || isNumeric(v) || isBool(v))) return true;   // (Comparable<String>) x（ADR-032）
@@ -2611,6 +2621,11 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     // プール・Future・CountDownLatch・ReentrantLock（ADR-023 段階 2）
     if (CONCURRENT_CLASSES.has(obj.cls)) { const r = yield* concurrentMethod(obj, name, args, node, rt); if (r !== undefined) return r === VOID ? undefined : r; }
     // enum の定数のメソッド（ADR-008）
+    if (isEnumConstant(obj) && obj.cls.builtin && Object.hasOwn(TIME, obj.cls.name)) {   // MONDAY.plus(1)・DAYS.between(a, b)（ADR-038）
+      let r;
+      try { r = callTimeMethod(obj, name, args); } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = node.loc; throw e; }
+      if (r !== undefined) return r;
+    }
     if (isEnumConstant(obj)) {
       switch (name) {
         case 'name': return rt.intern(obj.__enum.name);
@@ -2656,6 +2671,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     else if (isIterator(obj)) r = callIteratorMethod(obj, name, args, rt.bctx);
     else if (isStream(obj)) r = callStreamMethod(obj, name, args, rt.bctx);
     else if (isBigInteger(obj)) r = callBigIntegerMethod(obj, name, args);   // ADR-037
+    else if (isTime(obj)) r = callTimeMethod(obj, name, args);   // ADR-038
     else if (isOptional(obj)) r = callOptionalMethod(obj, name, args, rt.bctx);
     else if (isQueueKind(obj)) r = callQueueMethod(obj, name, args, rt.bctx, node.argTypes);   // ADR-019
     else if (isList(obj)) r = callListMethod(obj, name, args, rt.bctx, node.argTypes);
@@ -2675,7 +2691,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
 
 /** 中身を書き換えない組み込みのクラス（static のメソッドだけ。値を作って返す） */
 const PURE_CLASSES = new Set(['Class', 'Objects', 'Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
-  'Stream', 'IntStream', 'Optional', 'Collectors', 'BigInteger']);
+  'Stream', 'IntStream', 'Optional', 'Collectors', 'BigInteger', ...Object.keys(TIME)]);
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
 const READ_ONLY = new Set(['getClass', 'get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
   'peek', 'element', 'getFirst', 'getLast', 'peekFirst', 'peekLast', 'empty', 'search',
@@ -2763,6 +2779,7 @@ function classNames(v, rt) {
   else if (isSet(v)) name = v.__jset === 'Set' || v.__jview ? null : `java.util.${v.__jset}`;
   else if (isMap(v)) name = v.kind === 'Map' ? null : v.kind === 'ConcurrentHashMap' ? 'java.util.concurrent.ConcurrentHashMap' : `java.util.${v.kind}`;
   else if (isBigInteger(v)) name = 'java.math.BigInteger';
+  else if (isTime(v)) name = `${TIME[v.kind].pkg}.${v.kind}`;
   else if (isOptional(v)) name = `java.util.${v.kind}`;
   else if (isJObject(v)) name = CONCURRENT_CLASSES.has(v.cls) && v.cls.name === 'ExecutorService' ? null : v.cls.binaryName;
   else if (isBuiltin(v)) name = v.name === 'Class' ? 'java.lang.Class' : /^(Scanner|Random)$/.test(v.name) ? `java.util.${v.name}` : null;

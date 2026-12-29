@@ -21,7 +21,7 @@
  * LinkedHashMap・LinkedHashSet は入れた順、TreeMap・TreeSet は自然な順序（compareTo）。
  * Map.of・Set.of は本物では実行のたびに順序が変わる（乱数で決まる）ので、ここでは書いた順にする。
  */
-import { JavaError, makeString, isSet, isMap, isEntry, isInt } from './values.js';
+import { JavaError, makeString, isSet, isMap, isEntry, isInt, varargs } from './values.js';
 import { JBuiltin } from './builtins.js';
 import { naturalCompare, cmpWith } from './collections.js';
 
@@ -504,7 +504,7 @@ export function createMapBuiltins() {
     ['Set', new JBuiltin('Set', {
       of: (args, ctx) => {
         const s = newSet('Set');
-        for (const x of args) {
+        for (const x of varargs(args)) {
           if (x === null) throw new JavaError('NullPointerException', null);
           if (setContains(s, x, ctx)) throw new JavaError('IllegalArgumentException', `duplicate element: ${ctx.str(x)}`);
           s.__jsetMap.entries.push(newEntry(x, true, 0, s.__jsetMap.__t.seq++));

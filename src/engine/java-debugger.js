@@ -48,6 +48,9 @@ const EXCEPTION_HINTS = {
   StackOverflowError: `メソッドの呼び出しが深くなりすぎました（このツールで扱える深さは ${MAX_CALL_DEPTH.toLocaleString()} 段までです）。`
     + '再帰が止まっていない可能性があります。止まる再帰なら、本物の Java ではもっと深くまで動きます',
   InputMismatchException: '入力欄の値を、読もうとした型（int など）として読めませんでした',
+  DateTimeException: '日付や時刻にできない値です',
+  DateTimeParseException: '文字列を日付や時刻として読めませんでした（LocalDate.parse は 2026-01-05 の形で書きます）',
+  UnsupportedTemporalTypeException: '日付だけの値の時刻や、時刻だけの値の日付は扱えません',
   NoSuchElementException: '入力欄に、読む値（行）がもうありません',
 };
 

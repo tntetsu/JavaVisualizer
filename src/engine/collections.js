@@ -12,10 +12,11 @@
  * argTypes は静的な検査が付けた引数の型（remove(int) と remove(Object) の区別に使う）。
  */
 import {
-  JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num,
+  JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num, varargs,
 } from './values.js';
 import { JClass, ObjectClass, makeObject } from './objects.js';
 import { isBigInteger, bigCompare } from './bigint.js';
+import { isTime, timeCompare } from './time.js';
 import { JBuiltin, createRandom } from './builtins.js';
 
 const S = (s) => makeString(s);
@@ -35,6 +36,7 @@ export function naturalCompare(a, b, ctx) {
     return a.s.length - b.s.length;
   }
   if (isBigInteger(a) && isBigInteger(b)) return bigCompare(a, b);   // ADR-037
+  if (isTime(a) && isTime(b) && timeCompare(a, b) !== undefined) return timeCompare(a, b);   // ADR-038
   if (isBool(a) && isBool(b)) return (a ? 1 : 0) - (b ? 1 : 0);
   if (isLong(a) && isLong(b)) return a < b ? -1 : a > b ? 1 : 0;
   if ((isInt(a) || isDouble(a) || isChar(a)) && (isInt(b) || isDouble(b) || isChar(b))) {
@@ -169,7 +171,8 @@ export function callListMethod(list, name, args, ctx, argTypes = []) {
 export function createCollectionBuiltins() {
   return new Map([
     ['List', new JBuiltin('List', {
-      of: (args) => {
+      of: (list) => {
+        const args = varargs(list);
         if (args.some(x => x === null)) throw new JavaError('NullPointerException', null);
         return makeList(args, { kind: 'List' });
       },

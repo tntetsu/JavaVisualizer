@@ -12,7 +12,7 @@
  * sorted は、上流の要素をすべて集めてから並べる（本物と同じ）。limit・findFirst・anyMatch は、要るだけ引き出して止まる。
  * ラムダ式は ctx.call で呼ぶ（呼んだ所は終端の操作。画面では、ラムダ式の呼び出しが要素ごとに並ぶ）。
  */
-import { JavaError, makeString, makeDouble, makeList, isLong, num } from './values.js';
+import { JavaError, makeString, makeDouble, makeList, isLong, num, varargs } from './values.js';
 import { JBuiltin } from './builtins.js';
 import { cmpWith } from './collections.js';
 import { newMap, mapPut, newSet, setAdd } from './maps.js';
@@ -177,7 +177,7 @@ export function callStreamMethod(s, name, args, ctx) {
 
 /** Collectors の結果を作る */
 function collect(it, c, ctx) {
-  const [a0, a1, a2] = c.args;
+  const [a0, a1, a2, a3] = c.args;
   switch (c.kind) {
     case 'toList': return makeList([...it]);
     case 'toSet': { const s = newSet('HashSet'); for (const x of it) setAdd(s, x, ctx); return s; }
@@ -193,7 +193,7 @@ function collect(it, c, ctx) {
     }
     case 'groupingBy': {
       // HashMap に、キーごとのリストを作り、最後に下流の Collector（counting など）でまとめる
-      const groups = newMap('HashMap');
+      const groups = c.args.length === 3 ? ctx.call(a1, [], 'get') : newMap('HashMap');   // groupingBy(分け方, TreeMap::new, 下流)
       const order = [];
       for (const x of it) {
         const k = ctx.call(a0, [x], 'apply');
@@ -202,7 +202,7 @@ function collect(it, c, ctx) {
         if (!g) { g = [k, []]; order.push(g); mapPut(groups, k, null, ctx); }
         g[1].push(x);
       }
-      const down = a1 ?? collector('toList');
+      const down = (c.args.length === 3 ? a2 : a1) ?? collector('toList');
       for (const e of groups.entries) e.value = collect(order.find(p => ctx.equals(p[0], e.key))[1][Symbol.iterator](), down, ctx);
       return groups;
     }
@@ -216,7 +216,7 @@ function collect(it, c, ctx) {
       return m;
     }
     case 'toMap': {
-      const m = newMap('HashMap');
+      const m = c.args.length === 4 ? ctx.call(a3, [], 'get') : newMap('HashMap');   // toMap(キー, 値, まとめ方, TreeMap::new)
       for (const x of it) {
         const k = ctx.call(a0, [x], 'apply');
         const v = ctx.call(a1, [x], 'apply');
@@ -259,7 +259,7 @@ export function createStreamBuiltins() {
   const ints = (xs) => makeStream('IntStream', () => xs[Symbol.iterator]());
   return new Map([
     ['Stream', new JBuiltin('Stream', {
-      of: (args) => streamOf(args),
+      of: (args) => streamOf(varargs(args)),
       iterate: ([seed, f], ctx) => makeStream('Stream', function* () { let x = seed; for (;;) { yield x; x = ctx.call(f, [x], 'apply'); } }),
       empty: () => streamOf([]),
     }, 'java.util.stream')],

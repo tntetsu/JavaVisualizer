@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-037 -->
+<!-- 反映済み: ADR-038 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -205,3 +205,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-29（9 回目）**：台帳 XR-075 の続き。メソッドの中のクラス（`class`・`record`・`enum`・`interface`）と `new ArrayList<>() {{ add(1); }}` を足し、自作の `Comparable` の配列が `Arrays.sort` でエラーなしに並ばない誤りを直した。[ADR-036](adr/ADR-036-local-classes-and-collection-initializers.md)。ライブラリ 0.1.16
 
 **2026-12-29（10 回目）**：台帳 XR-075 の続き。`BigInteger` を足し（値は数として見せる）、`s == 'a'` のような比べられない型の `==` がエラーなしに `false` になる誤りを直した。[ADR-037](adr/ADR-037-big-integer.md)。ライブラリ 0.1.17
+
+**2026-12-29（11 回目）**：台帳 XR-075 の続き。日付と時刻（`LocalDate`・`LocalTime`・`LocalDateTime`・`Period`・`Duration` など）を足し、`List.of(配列)` が配列 1 つのリストになる誤り、`enum` の `case` の書き間違いを見逃す誤りなどを直した。[ADR-038](adr/ADR-038-dates-and-times.md)。ライブラリ 0.1.18

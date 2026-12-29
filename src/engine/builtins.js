@@ -13,6 +13,7 @@ import {
 } from './values.js';
 
 import { isBigInteger, BIGINTEGER_STATIC } from './bigint.js';
+import { isTime, TIME, timeMembers } from './time.js';
 import { isJavaWhitespace, strip, stripLeading, stripTrailing, isBlank, trim, javaRegExp, splitJava } from './strings.js';
 
 export class JBuiltin {
@@ -94,6 +95,7 @@ function boxedName(v) {
   if (v && v.__type__ === 'JMap') return `java.util.${v.kind}`;
   if (Array.isArray(v) && v.__jset) return `java.util.${v.__jset}`;
   if (isBigInteger(v)) return 'java.math.BigInteger';
+  if (isTime(v)) return `${TIME[v.kind].pkg}.${v.kind}`;
   return 'java.lang.Object';
 }
 
@@ -522,6 +524,7 @@ export function createBuiltins() {
       },
     }, 'java.util')],
     ['BigInteger', new JBuiltin('BigInteger', BIGINTEGER_STATIC, 'java.math')],   // ADR-037
+    ...Object.keys(TIME).map(k => [k, new JBuiltin(k, timeMembers(k), TIME[k].pkg)]),   // ADR-038
     ['Arrays', new JBuiltin('Arrays', {
       toString: ([a], ctx) => S(a === null ? 'null' : `[${a.map(x => ctx.str(x)).join(', ')}]`),
       // Arrays.deepToString：入れ子の配列を何段でも [[1, 2], [3, 4]] の形で（ADR-024）

@@ -217,6 +217,23 @@ TimeUnitClass.constants = Object.keys(TIME_UNITS).map((name, ordinal) => {
   return o;
 });
 
+/** java.time の enum（曜日・月・時間の単位。メソッドは time.js。ADR-038） */
+const timeEnum = (name, pkg, constants) => {
+  const c = new JClass(name, ObjectClass, { builtin: true, pkg });
+  c.kind = 'enum';
+  c.constants = constants.split(' ').map((k, ordinal) => {
+    const o = makeObject(c);
+    Object.defineProperty(o, '__enum', { value: { name: k, ordinal }, enumerable: false });
+    return o;
+  });
+  return c;
+};
+export const DayOfWeekClass = timeEnum('DayOfWeek', 'java.time', 'MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY SUNDAY');
+export const MonthClass = timeEnum('Month', 'java.time', 'JANUARY FEBRUARY MARCH APRIL MAY JUNE JULY AUGUST SEPTEMBER OCTOBER NOVEMBER DECEMBER');
+export const ChronoUnitClass = timeEnum('ChronoUnit', 'java.time.temporal',
+  'NANOS MICROS MILLIS SECONDS MINUTES HOURS HALF_DAYS DAYS WEEKS MONTHS YEARS DECADES CENTURIES MILLENNIA ERAS FOREVER');
+const DateTimeException = new JClass('DateTimeException', RuntimeException, { builtin: true, pkg: 'java.time' });
+
 /** 組み込みのインターフェース AutoCloseable・Closeable（try (資源) で使う。ADR-020） */
 const AutoCloseable = new JClass('AutoCloseable', null, { builtin: true, pkg: 'java.lang' });
 AutoCloseable.kind = 'interface';
@@ -267,6 +284,10 @@ export const BUILTIN_CLASSES = new Map([
   new JClass('RejectedExecutionException', RuntimeException, { builtin: true, pkg: 'java.util.concurrent' }),   // shutdown の後の submit
   AutoCloseable,
   Closeable,
+  // 日付と時刻（ADR-038）
+  DayOfWeekClass, MonthClass, ChronoUnitClass, DateTimeException,
+  new JClass('DateTimeParseException', DateTimeException, { builtin: true, pkg: 'java.time.format' }),
+  new JClass('UnsupportedTemporalTypeException', DateTimeException, { builtin: true, pkg: 'java.time.temporal' }),
   Iterable,
   IteratorIface,
   ...functionIfaces,

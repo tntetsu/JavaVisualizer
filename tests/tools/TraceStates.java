@@ -239,6 +239,12 @@ public class TraceStates {
                 for (Value w : ((ArrayReference) o.getValue(t.fieldByName("mag"))).getValues()) b = b.shiftLeft(32).add(java.math.BigInteger.valueOf(((IntegerValue) w).value() & 0xffffffffL));
                 return (((IntegerValue) o.getValue(t.fieldByName("signum"))).value() < 0 ? b.negate() : b).toString();
             }
+            // ADR-038：日付・時刻は toString() の形
+            case "java.time.LocalDate" -> { return java.time.LocalDate.of(num(o, "year"), num(o, "month"), num(o, "day")).toString(); }
+            case "java.time.LocalTime" -> { return java.time.LocalTime.of(num(o, "hour"), num(o, "minute"), num(o, "second"), num(o, "nano")).toString(); }
+            case "java.time.LocalDateTime" -> { return repr(o.getValue(t.fieldByName("date")), depth) + "T" + repr(o.getValue(t.fieldByName("time")), depth); }
+            case "java.time.Period" -> { return java.time.Period.of(num(o, "years"), num(o, "months"), num(o, "days")).toString(); }
+            case "java.time.Duration" -> { return java.time.Duration.ofSeconds(((PrimitiveValue) o.getValue(t.fieldByName("seconds"))).longValue(), num(o, "nanos")).toString(); }
             case "java.util.ArrayList" -> {
                 int size = ((IntegerValue) o.getValue(t.fieldByName("size"))).value();
                 ArrayReference data = (ArrayReference) o.getValue(t.fieldByName("elementData"));
@@ -450,6 +456,8 @@ public class TraceStates {
         for (int i = 0; i < vs.size(); i++) sb.append(i > 0 ? ", " : "").append(repr(vs.get(i), depth + 1));
         return sb.append("]").toString();
     }
+
+    static int num(ObjectReference o, String f) { return ((PrimitiveValue) o.getValue(o.referenceType().fieldByName(f))).intValue(); }
 
     static boolean isEnum(ReferenceType t) {
         return t instanceof ClassType c && c.superclass() != null && c.superclass().name().equals("java.lang.Enum");

@@ -6,7 +6,7 @@
  */
 import { java } from '@codemirror/lang-java';
 import { JavaDebugger, ExecutionError } from '../engine/java-debugger.js';
-import { JDouble, JChar, JString, isArray, isList, isSet, isMap, isEntry, isObject, isBigInteger, num, literalOf } from '../engine/values.js';
+import { JDouble, JChar, JString, isArray, isList, isSet, isMap, isEntry, isObject, isBigInteger, isTime, num, literalOf } from '../engine/values.js';
 import { isClass } from '../engine/objects.js';
 import { isBuiltin } from '../engine/builtins.js';
 import { messageToEnglish } from '../engine/messages-en.js';
@@ -57,7 +57,7 @@ export const javaValueModel = {
       case 'function': return 'native';
     }
     if (v instanceof JDouble || isBigInteger(v)) return 'number';   // BigInteger は数として見せる（ADR-037）
-    if (v instanceof JChar || v instanceof JString) return 'string';
+    if (v instanceof JChar || v instanceof JString || isTime(v)) return 'string';   // 日付・時刻は 2026-12-29 と 1 語で書く（ADR-038）
     if (isObject(v) && v.__enum) return 'string';   // enum の定数は Color.GREEN と 1 語で書く（ADR-008）
     if (v.__type__ === 'JSFunction') return 'function';   // 呼び出し先のメソッド（ADR-003 追記）
     if (v.__type__ === 'JLambda') return 'function';      // ラムダ式・メソッド参照（ƒ x -> x * 2。ADR-010）

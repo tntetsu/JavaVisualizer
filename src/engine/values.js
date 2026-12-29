@@ -12,6 +12,7 @@
  * | 配列 | JS の配列＋列挙されない印 __jelem（要素の型の文字列。'int'・'int[]'・'String'） |
  * | クラスのインスタンス | { __type__: 'JObject', cls, fields: {…} }（objects.js） |
  * | BigInteger | JBigInteger（{ v: BigInt }。不変。同一性を持つ。ADR-037） |
+ * | LocalDate・Duration など | JTime（{ kind, d, text }。不変。同一性を持つ。ADR-038） |
  * | null | JS の null |
  */
 import { registerEnglish } from './messages-en.js';
@@ -69,6 +70,13 @@ export class JBigInteger {
   toString() { return this.v.toString(); }
 }
 export const isBigInteger = (v) => v instanceof JBigInteger;
+
+/** java.time の値（不変。計算とメソッドは time.js。ADR-038）。kind はクラスの名前、d は中身、text は toString()（DateTimeFormatter では書式） */
+export class JTime {
+  constructor(kind, d, text) { this.kind = kind; this.d = d; this.text = text; }
+  toString() { return this.text; }
+}
+export const isTime = (v) => v instanceof JTime;
 
 export const makeDouble = (v) => new JDouble(v);
 export const makeChar = (c) => new JChar(c);
@@ -142,8 +150,12 @@ export function typeName(v) {
   if (isArray(v)) return `${v.__jelem}[]`;
   if (isObject(v)) return v.cls.name;
   if (isBigInteger(v)) return 'BigInteger';
+  if (isTime(v)) return v.kind;
   return typeof v;
 }
+
+/** 可変長引数の並び：List.of(配列)・Set.of(配列)・Stream.of(配列) は、参照型の配列 1 つなら、その要素の並び（int[] などは 1 つの値。ADR-038 で直した） */
+export const varargs = (args) => (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem) ? [...args[0]] : args);
 
 /** 配列を作る（要素の型の印を付ける） */
 export function makeArray(elemType, items) {

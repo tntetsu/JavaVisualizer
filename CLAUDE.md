@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-037 -->
+<!-- 反映済み: ADR-038 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -185,4 +185,5 @@ Java で分かったこと：
 - 初期化ブロック・`import static`（ADR-035）：ブロックは `InitializerBlock`（クラスのメンバー。`static` のものだけ、フレームの外にイベントを 1 つ置く。ないと呼び出し木が `main` を見失う。「人」のステップは止まらない）で、`runFieldInits` がフィールドの初期化子と書いた順に実行する。`static` のブロックは `static { }` という名前のフレーム（JDI の `<clinit>` と同じく、変数の状態の比較では比べない）。コンストラクタのないクラスには、パーサーが引数なしのもの（`implicit`）を足す。初期化の間は、コンストラクタの引数を `hidden` で隠す。`import static` の名前と、`enum` の中の `values()`・`name()` は、静的な検査の `asStaticMember` が `Math.max`・`Level.values`・`this.name` の形に書き換える
 - メソッドの中のクラス（ADR-036）は、パーサーが囲むクラスの入れ子の宣言（`local` に本物の名前 `Main$1Node`・`static` か・見える範囲）として置き、文は `LocalClassDeclaration`（名前だけ。記録しない）。とらえた変数・外側の物は `__inner`（クラス → 写しの `Map`。継いだクラスの分も）に持ち、宣言を通ったときに写して `ctx.closures` で渡す。`new ArrayList<>() {{ … }}` は、静的な検査の始めに匿名クラスの印を外して `initBlocks` を付け、ふつうの `new` で作った物を `this` にしてブロックを実行する（`runInitBlocks`。型は `thisType`）。JDI の側では、この匿名クラスの物はもとのコレクションとして読む（`jdkType`）
 - `BigInteger`（ADR-037）の値は `JBigInteger`（`values.js`。中は JS の `BigInt`）で、メソッドの表（引数の形・戻り値の型・計算）は `src/engine/bigint.js` の `BIGINTEGER_METHODS`。静的な検査と評価器が同じ表を使う。本物に公開されていない多重定義があるメソッドには `overloaded` を付ける（`javac` の文面が変わる）。`==` の両側の型の組は `check.js` の `checkComparable`・`unrelated` が調べ、親子の関係が分からない組は通す。ほかのクラスと無関係な組み込みのクラスを足したら `SOLID` に足す（正しい組の題材は `tests/cases/compare_types.java`）
+- 日付と時刻（ADR-038）の値は `JTime`（`values.js`。`kind` がクラスの名前、`text` が `toString()`）で、クラスごとの表 `TIME`（`src/engine/time.js`。定数・`static` のメソッド・メソッドの引数の形と戻り値の型と計算）を、静的な検査と評価器が一緒に使う。メソッドを足すときは `TIME` に足すだけでよい（`tests/time.test.js` が、表にあるものをすべて本物と比べる）。クラスを足したら `scripts/gen-known-names.mjs` の `OWN` と `TraceStates.java` にも足す。曜日・月・単位は組み込みの `enum`（`objects.js` の `timeEnum`）。`List.of(配列)` などの可変長引数は `values.js` の `varargs` に通す
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

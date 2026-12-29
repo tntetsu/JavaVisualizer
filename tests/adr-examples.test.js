@@ -1830,3 +1830,26 @@ test('ADR-030 例 3：Objects.requireNonNull(null, "name") は NullPointerExcept
   const src = `import java.util.Objects;\n${main('        String s = null;\n        Objects.requireNonNull(s, "name");')}`;
   assert.throws(() => new JavaDebugger(src), /Objects\.requireNonNull に渡した値が null でした。java\.lang\.NullPointerException: name/);
 });
+
+// ── ADR-031 ラムダ式の値の型 ──
+
+test('ADR-031 例 1：(Runnable) () -> … は Runnable の値。ほかのインターフェースではない', () => {
+  const src = `import java.util.*;\n${main([
+    '        Object o = (Runnable) () -> System.out.println("run");',
+    '        ((Runnable) o).run();',
+    '        System.out.println((o instanceof Runnable) + " " + (o instanceof Comparator));',
+  ].join('\n'))}`;
+  assert.deepEqual(output(src), ['run', 'true false']);
+});
+
+test('ADR-031 例 2：Iterable に入れたラムダ式を拡張 for で回す。iterator()・hasNext()・next() の所に止まる', () => {
+  const src = `import java.util.*;\n${main([
+    '        Iterable<Integer> it = () -> List.of(1, 2, 3).iterator();',
+    '        int sum = 0;',
+    '        for (int x : it) sum += x;',
+    '        System.out.println(sum);',
+  ].join('\n'))}`;
+  assert.deepEqual(output(src), ['6']);
+  const calls = new JavaDebugger(src).trace.filter(e => e.nodeType === 'IteratorCall' && e.phase === 'enter');
+  assert.equal(calls.length, 1 + 4 + 3);
+});

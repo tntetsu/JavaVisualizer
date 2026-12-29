@@ -1057,7 +1057,7 @@ function* makeMethodRef(node, env, rt, d, callDepth) {
       : lib === 'StringBuilder' ? makeStringBuilder(args, rt.bctx)
         : QUEUE_KINDS.has(lib) ? constructQueue(lib, args, null, rt.bctx)
         : MAP_KINDS.has(lib) ? constructMap(lib, args, {}, rt.bctx) : constructSet(lib, args, null, rt.bctx));
-    Object.defineProperty(f, '__fn', { value: { native: make }, enumerable: false });
+    Object.defineProperty(f, '__fn', { value: { native: make, iface: node.fnType }, enumerable: false });
     return f;
   }
   const typeName = o.type === 'Identifier' && isTypeName(o, env, rt);
@@ -1644,8 +1644,14 @@ function instanceOf(v, t, rt = null) {
   if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
   if (isJObject(v)) return isSubtypeName(v.cls, t);
+  if (isLambda(v)) {
+    const own = lambdaIface(v), cls = rt?.classes.get(own) ?? BUILTIN_CLASSES.get(own);
+    return cls ? isSubtypeName(cls, t) : own === null || own === t;
+  }
   return false;
 }
+/** ラムダ式・メソッド参照の値の型（入れた先のインターフェースの名前。ADR-031）。分からなければ null。組み込みのメソッドが作る値は Comparator */
+const lambdaIface = (f) => f.__fn.iface ?? (f.__fn.node ? f.__fn.node.fnType ?? null : 'Comparator');
 
 /**
  * ラッパー型の値どうしの ==（参照の比較）。自動ボクシングは valueOf を使い、Integer・Long・Short・Byte は -128〜127、
@@ -1781,6 +1787,15 @@ function addSuppressed(exc, sup) {
 }
 
 // ── 自作の Iterable の拡張 for（ADR-021） ───────────────────────────────────────
+
+/** Iterable の既定の forEach：iterator() を呼び、要素ごとに fn を呼ぶ（自作のクラス・ラムダ式の値。ADR-021・ADR-031） */
+function iterableForEach(obj, fn, node, env, rt, d, callDepth) {
+  const site = (o, nm) => drive(invokeOn(o, nm, [], { loc: node.loc, callee: { loc: node.loc }, arguments: [] }, env, rt, d, callDepth));
+  const it = site(obj, 'iterator');
+  if (it === null) throw npe(node.loc);
+  while (site(it, 'hasNext')) rt.bctx.call(fn, [site(it, 'next')], 'accept');
+  return undefined;
+}
 
 /** 拡張 for の右の式の静的な型が、配列・コレクションでない（自作の Iterable・Iterable<T>）か */
 const iterableStatic = (node) => !!node.iterableUser;
@@ -1983,7 +1998,7 @@ function* _eval(node, env, rt, depth, callDepth) {
     case 'ForOfStatement': {
       const coll = yield ev(node.right);
       // 自作の Iterable：本物と同じく iterator() を呼び、各回に hasNext()・next() を呼ぶ（ADR-021）
-      if (isJObject(coll) && isSubtypeName(coll.cls, 'Iterable')) return yield* forOfIterable(node, coll, env, rt, d, callDepth);
+      if (isLambda(coll) || (isJObject(coll) && isSubtypeName(coll.cls, 'Iterable'))) return yield* forOfIterable(node, coll, env, rt, d, callDepth);
       if (coll === null) {
         if (iterableStatic(node)) throw npeAt(node.right.loc, 'Cannot invoke "java.lang.Iterable.iterator()"', node.right, env, rt);
         throw npeAt(node.right.loc, 'Cannot read the array length', node.right, env, rt);
@@ -2485,11 +2500,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     if (name === 'compareTo' && isSubtypeName(obj.cls, 'Comparable')) return javaCompareTo(obj, args[0], rt);
     // Iterable の forEach・Iterator の remove（書いていなければ、本物の既定のメソッドと同じ。ADR-021）
     if (name === 'forEach' && args.length === 1 && isSubtypeName(obj.cls, 'Iterable')) {
-      const site = (o, nm) => drive(invokeOn(o, nm, [], { loc: node.loc, callee: { loc: node.loc }, arguments: [] }, env, rt, d, callDepth));
-      const it = site(obj, 'iterator');
-      if (it === null) throw npe(node.loc);
-      while (site(it, 'hasNext')) rt.bctx.call(args[0], [site(it, 'next')], 'accept');
-      return undefined;
+      return iterableForEach(obj, args[0], node, env, rt, d, callDepth);
     }
     if (name === 'remove' && args.length === 0 && isSubtypeName(obj.cls, 'Iterator')) {
       throw new JavaError('UnsupportedOperationException', 'remove', node.loc);
@@ -2500,6 +2511,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   // ラムダ式の値：抽象メソッド（apply・test・compare・自作のインターフェースのメソッドなど）は本体を呼ぶ。
   // reversed・negate などは新しい値を作る（ADR-010）
   if (isLambda(obj)) {
+    if (name === 'forEach' && lambdaIface(obj) === 'Iterable') return iterableForEach(obj, args[0], node, env, rt, d, callDepth);
     // 自作のインターフェースの default メソッド（Box<String> b = () -> "x"; b.isEmpty()）は、
     // ラムダ式を this にしてインターフェースのメソッドの本体を呼ぶ（ADR-025）
     const iface = node.recvType && rt.classes.get(baseType(node.recvType));
@@ -2510,7 +2522,7 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
     }
     try {
       const r = functionalDefault(obj, name, args, rt.bctx);
-      if (r !== undefined) return r;
+      if (r !== undefined) { r.__fn.iface ??= lambdaIface(obj); return r; }   // negate・andThen などの結果は、もとと同じ型
     } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = node.loc; throw e; }
     return yield callFunctional(obj, args, rt, d, callDepth, node.loc, name);
   }

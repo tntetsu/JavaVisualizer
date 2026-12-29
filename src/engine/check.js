@@ -183,7 +183,7 @@ const FUNCTIONAL = {
 const BUILTIN_ABSTRACTS = {
   Iterable: (a) => [{ name: 'iterator', params: [], ret: `Iterator<${a[0]}>` }],
   Iterator: (a) => [{ name: 'hasNext', params: [], ret: 'boolean' }, { name: 'next', params: [], ret: a[0] }],
-  AutoCloseable: () => [{ name: 'close', params: [], ret: 'void' }], Closeable: () => [{ name: 'close', params: [], ret: 'void' }],
+  AutoCloseable: () => [{ name: 'close', params: [], ret: 'void', throws: ['Exception'] }], Closeable: () => [{ name: 'close', params: [], ret: 'void', throws: ['IOException'] }],
   Comparable: (a) => [{ name: 'compareTo', params: [a[0]], ret: 'int' }],
 };
 /** 組み込みのインターフェース name の抽象メソッド { name, params, ret }（型引数がなければ Object。ADR-028） */
@@ -216,6 +216,11 @@ function fiDescriptor(t0, classes) {
   // 型引数の _ は「分からない」（Stream の map(x -> …) の戻り値の型など。ADR-011）
   if (FUNCTIONAL[base] && !classes.has(base)) return FUNCTIONAL[base](typeArgs(t).map(x => (x === '_' ? null : x ?? null)));
   const cls = classes.get(base);
+  // Iterable・AutoCloseable・Comparable も、抽象メソッドが 1 つなのでラムダ式を入れられる（Iterable<Integer> it = () -> xs.iterator();。ADR-031）
+  if (!cls && Object.hasOwn(BUILTIN_ABSTRACTS, base)) {
+    const abs = BUILTIN_ABSTRACTS[base]([typeArgs(t)[0] ?? 'Object']);
+    return abs.length === 1 ? abs[0] : null;
+  }
   if (!cls || cls.kind !== 'interface') return null;
   const abs = lookupOrder(cls).flatMap(k => [...k.methods.values()].flat()).filter(m => !m.body && !m.static);
   if (abs.length !== 1) return null;
@@ -1635,8 +1640,10 @@ export function check(ast, classes) {
     const fd = target ? fiDescriptor(target, classes) : null;
     if (target && target !== 'var' && !fd) {
       throw err(`${target} は関数型インターフェースではないので、${n.type === 'MethodReference' ? 'メソッド参照' : 'ラムダ式'}は入れられません`, n.loc,
-        `incompatible types: ${target} is not a functional interface`);
+        `incompatible types: ${target.replace(/<.*>/, '')} is not a functional interface`);
     }
+    // 入れる先のインターフェース。評価器が、キャスト・instanceof で値の型として見る（ADR-031）
+    markType(n, 'fnType', fd ? baseType(target) : null);
     if (n.type === 'MethodReference') { checkMethodRef(n, fd, locals, ctx); return target ?? '<lambda>'; }
     if (fd && fd.params.length !== n.params.length) {
       throw err(`ラムダ式の引数の数（${n.params.length} 個）が、${baseType(target)} の ${fd.name} の引数の数（${fd.params.length} 個）と合いません`, n.loc,
@@ -3162,6 +3169,12 @@ export function check(ast, classes) {
         }
         return `${n.elemType}[]`;
       case 'CastExpression': {
+        // (Runnable) () -> … ：キャストの型が、ラムダ式・メソッド参照を入れる先の型（JLS 15.16。ADR-031）
+        if (isFn(n.argument)) {
+          knownType(n.targetType, n.loc);
+          checkFn(n.argument, n.targetType, locals, ctx);
+          return n.targetType;
+        }
         const t = expr(n.argument, locals, ctx);
         knownType(n.targetType, n.loc);
         // 型パラメータへのキャスト：実行時は消去した型で確かめる（ADR-015）

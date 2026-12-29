@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-030 -->
+<!-- 反映済み: ADR-031 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -191,3 +191,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-29（2 回目）**：`@Override` の付け間違いと、同じメソッド・コンストラクタ・フィールドの二重の宣言を、本物と同じコンパイルエラーにした。値の `getClass()`（`getName()`・`getSimpleName()`・`==` での比較）を足した。値は画面で `class Main$Dog` の 1 語（[ADR-029](adr/ADR-029-override-and-getclass.md)）。クラスリテラル（`Dog.class`）はまだ扱わない（ライブラリ 0.1.9）
 
 **2026-12-29（3 回目）**：クラスリテラル（`Dog.class`・`int[].class`。`getClass()` と同じ値。`isInstance` と、`synchronized (Main.class)` の鍵も）と、`java.util.Objects`（`hash`・`equals`・`requireNonNull` など）を足した（[ADR-030](adr/ADR-030-class-literals-and-objects.md)。ライブラリ 0.1.10）
+
+**2026-12-29（4 回目）**：ラムダ式・メソッド参照のキャスト（`(Runnable) () -> …`）と、`Iterable`・`AutoCloseable`・`Comparable` にラムダ式を入れる書き方を足した。ラムダ式の値が、入れた先のインターフェースの型を持つようにした（[ADR-031](adr/ADR-031-lambda-value-types.md)。ライブラリ 0.1.11）

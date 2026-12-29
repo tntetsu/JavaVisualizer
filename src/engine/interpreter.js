@@ -1643,6 +1643,7 @@ function instanceOf(v, t, rt = null) {
   if (BOXES[t]) return argDistance(v, BOXES[t]) === 0;
   if (t === 'Number') return isNumeric(v) && !isChar(v);   // Integer・Long・Double など（ADR-026）
   if (t === 'String') return isString(v);
+  if (t === 'Comparable' && (isString(v) || isNumeric(v) || isBool(v))) return true;   // (Comparable<String>) x（ADR-032）
   if (isJObject(v)) return isSubtypeName(v.cls, t);
   if (isLambda(v)) {
     const own = lambdaIface(v), cls = rt?.classes.get(own) ?? BUILTIN_CLASSES.get(own);

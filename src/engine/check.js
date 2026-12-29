@@ -255,6 +255,8 @@ function assignable(from, to, classes, node) {
     return !!b && !isPrimitiveType(to) && assignable(b, to, classes);
   }
   if (tvars.has(to)) return from === 'null';
+  // Comparable<String> c = "a";（String・ラッパー型は、自分と比べられる。ADR-032）
+  if (baseType(to) === 'Comparable' && (from === 'String' || BOXES[from] || BOXES[boxType(from)])) return !typeArgs(to).length || argContained(boxType(from), typeArgs(to)[0], classes);
   if (isPrimitiveType(to)) {
     // ラッパー型からの取り出し（Integer → int・long。アンボクシングのあと拡大変換。ADR-007）
     if (BOXES[from]) return widens(BOXES[from], to);
@@ -1198,7 +1200,25 @@ export function check(ast, classes) {
    * 総称メソッドは、明示の型引数（Main.<Integer>max）か、渡した値の型から型パラメータを決める。
    * @returns {{ m, paramTypes: string[], returnType: string|null, map: object|null, error?: () => Error }}
    */
-  function instMethod(m, recv, n, argTypes, owner) {
+  /**
+   * 引数の式 a（型 t）を、型 p として渡せるか。List.of(1, 2)・Arrays.asList(1, 2)・総称メソッドの呼び出しは、要素の型が p に
+   * 合わせて決まる（List<Number> の引数に List.of(1, 2)。JLS 15.12・18.5。ADR-032）
+   */
+  function polyFits(a, t, p) {
+    if (a?.type !== 'CallExpression' || !t || !p || !typeArgs(p).length || typeArgs(p).some(x => x.includes('?'))) return false;
+    if (a.refine) return !a.typeArguments && assignable(t.replace(/<.*>/, ''), p.replace(/<.*>/, ''), classes) && a.refine(p, true);
+    const lib = a.callee.type === 'MemberExpression' && /^(List\.of|Set\.of|Arrays\.asList)$/.test(`${a.callee.object.name}.${a.callee.property.name}`);
+    return lib && typeArgs(t).length === 1 && typeArgs(p).length === 1 && !classes.has(baseType(t)) && assignable(baseType(t), baseType(p), classes)
+      && !isPrimitiveType(elemOfArray(typeArgs(t)[0])) && (typeArgs(t)[0] === typeArgs(p)[0] || a.arguments.every(x => polyElem(x, typeArgs(p)[0])));
+  }
+  const elemOfArray = (t) => t.replace(/(\[\])+$/, '');
+  /** List.of(…) に並べた 1 つの式を、要素の型 e として入れられるか（調べたときの型は、ノードに残した argType） */
+  function polyElem(x, e) {
+    if (isFn(x)) return fiDescriptor(e, classes) !== null;
+    const t = x.argType ?? null;
+    return isArrayType(t ?? '') && x.soleArg ? assignable(elemTypeOf(t), e, classes) : assignable(t && isPrimitiveType(t) ? boxType(t) : t, e, classes) || polyFits(x, t, e);
+  }
+  function instMethod(m, recv, n, argTypes, owner, target = n.inferTarget ?? null) {
     const mtps = m.typeParams ?? [];
     const own = new Set(mtps.map(tp => tp.name));
     // 受け手の型を、メソッドを書いたクラスとして見る（IntBox の get() は Box<Integer> の get()。ADR-025）
@@ -1213,13 +1233,21 @@ export function check(ast, classes) {
     const fail = (ja) => ({ m, paramTypes: ps0, returnType: null, map: null, error: () => err(ja, n.loc, `${where} cannot be applied to given types;`) });
     const map = {};
     const unresolved = new Set();   // 引数から決まらなかった型パラメータ（ラムダ式の本体の型で決めうる）
-    let unknownRet = false;
+    let unknownRet = false, targetError = null;
     if (n.typeArguments) {
       if (n.typeArguments.length !== mtps.length) return fail(`メソッド ${m.name} の型引数は ${mtps.length} 個です（${n.typeArguments.length} 個書いています）`);
       mtps.forEach((tp, i) => { map[tp.name] = n.typeArguments[i]; });
     } else {
       const found = {};
       ps0.forEach((p, i) => unify(p, argTypes[i], own, found));
+      const t = fromTarget(ret0, target, own, mtps, cmap);
+      const wanted = {};   // 引数からも決まるが、代入先がもっと広い型を求めるもの（List<Object> xs = mk(1) の T は Object）
+      targetError = t.error;
+      for (const tp of mtps) {
+        const w = t.types[tp.name];
+        if (w && !found[tp.name]) found[tp.name] = [w];
+        else if (w && t.exact && !found[tp.name].some(c => c.startsWith('prim:'))) wanted[tp.name] = w;
+      }
       for (const tp of mtps) {
         const r = resolveVar(found[tp.name]);
         if (r.prim) {
@@ -1233,15 +1261,71 @@ export function check(ast, classes) {
         if (r.type === null) unresolved.add(tp.name);
         map[tp.name] = r.type ?? erasureOf(tp);
       }
+      if (Object.keys(wanted).length) {
+        const wider = { ...map, ...wanted };
+        const ok = ps0.every((p, i) => assignable(argTypes[i], substType(p, wider), classes) || polyFits(n.arguments[i], argTypes[i], substType(p, wider)))
+          && mtps.every(tp => !tp.bound || satisfiesBound(wider[tp.name], substType(substType(tp.bound, cmap), wider)));
+        if (ok) { Object.assign(map, wanted); unknownRet = mtps.some(tp => unresolved.has(tp.name)); }
+        else {
+          const [k] = Object.keys(wanted).filter(x => wanted[x] !== map[x]);
+          if (k) targetError ??= ps0.includes(k) ? `inference variable ${k} has incompatible bounds` : `inference variable ${k} has incompatible equality constraints ${wanted[k]},${map[k]}`;
+        }
+      }
     }
     for (const tp of mtps) {
+      if (unresolved.has(tp.name)) continue;   // 決まらなかったものは、条件も調べない
       if (isPrimitiveType(map[tp.name])) return fail(`型引数にはプリミティブ型（${map[tp.name]}）は使えません（${boxType(map[tp.name])} を使います）`);
       if (tp.bound && !satisfiesBound(map[tp.name], substType(substType(tp.bound, cmap), map))) {
         return fail(`メソッド ${m.name} の型パラメータ ${tp.name} は、${tp.bound} の条件を満たす型でなければなりません（${map[tp.name]} は満たしません）`);
       }
     }
     const ret = ret0 ? substType(ret0, map) : ret0;
-    return { m, paramTypes: ps0.map(p => substType(p, map)), returnType: unknownRet && ret0 !== ret ? null : ret, map, ps0, ret0, unresolved };
+    // T をそのまま返すメソッドの結果が、代入先に入らない（Integer d = or("a", "b");）
+    if (target && own.has(ret0) && !n.typeArguments && !unresolved.has(ret0) && !assignable(ret, target, classes)) targetError ??= `inference variable ${ret0} has incompatible bounds`;
+    return { m, paramTypes: ps0.map(p => substType(p, map)), returnType: unknownRet && ret0 !== ret ? null : ret, map, ps0, ret0, unresolved, targetError };
+  }
+
+  /**
+   * 総称メソッドの戻り値の型 ret を、代入先の型 target に合わせて、型パラメータの型を求める（JLS 18.5.2。ADR-032）。
+   * exact は、型引数が同じでなければ入らない形（List<T> を List<Object> へ）。error は、どう決めても入らないときの javac の文面
+   * @returns {{ types: Record<string, string>, exact: boolean, error: string|null }}
+   */
+  function fromTarget(ret, target, vars, tps, cmap) {
+    const none = { types: {}, exact: false, error: null };
+    if (!ret || !target || target === 'null') return none;
+    const bare = vars.has(ret);
+    let view = ret;
+    if (!bare && !isArrayType(ret)) {
+      if (!typeArgs(ret).some(a => [...vars].some(v => new RegExp(`(^|\\W)${v}(\\W|$)`).test(a)))) return none;
+      const raw = (t) => t.replace(/<.*>/, '');
+      if (!assignable(raw(ret), raw(target), classes)) {
+        return { ...none, error: `no instance(s) of type variable(s) ${tps.map(tp => tp.name).join(',')} exist so that ${ret} conforms to ${target}` };
+      }
+      // 自作のクラスは、代入先のクラスとして見る（IntBox<T> を Box<Integer> へ）
+      const cls = classes.get(baseType(ret)), tb = baseType(target);
+      if (cls && cls.name !== tb) {
+        const a = superTypeArgs(cls, tb, ret);
+        if (!a?.length) return none;
+        view = `${tb}<${a.join(',')}>`;
+        const uses = a.some(x => [...vars].some(v => new RegExp(`(^|\\W)${v}(\\W|$)`).test(x)));
+        if (!uses && !assignable(view, target, classes)) {
+          return { ...none, error: `no instance(s) of type variable(s) ${tps.map(tp => tp.name).join(',')} exist so that ${ret} conforms to ${target}` };
+        }
+      }
+    }
+    const found = {}, types = {};
+    unify(view, target, vars, found);
+    for (const tp of tps) {
+      const r = resolveVar(found[tp.name]);
+      if (!r.type || r.lub || r.prim) continue;
+      if (tp.bound && !satisfiesBound(r.type, substType(substType(tp.bound, cmap), { [tp.name]: r.type }))) {
+        // T をそのまま返すなら、T は代入先より狭い型でよい（Object o = least();）
+        if (!bare) return { ...none, error: `inference variable ${tp.name} has incompatible bounds` };
+        continue;
+      }
+      types[tp.name] = r.type;
+    }
+    return { types, exact: !bare && !typeArgs(target).some(a => a.includes('?')), error: null };
   }
 
   /**
@@ -1275,6 +1359,16 @@ export function check(ast, classes) {
 
   /** new ArrayList<>() の <> を、代入先の型（List<Integer>・Map<String,Integer>）から決める（要素の型の印に使う） */
   function inferDiamond(init, target0) {
+    // 総称メソッドの呼び出し：引数から決まらない型パラメータを、代入先の型から決める（Comparator<String> c = rev();。ADR-032）
+    if (init?.type === 'ConditionalExpression') {
+      for (const x of [init.consequent, init.alternate]) if (x?.type === 'CallExpression') inferDiamond(x, target0);
+      return true;
+    }
+    if (init?.type === 'CallExpression') {
+      if (!target0 || target0 === 'var' || target0 === 'void') return true;
+      markType(init, 'inferTarget', target0);
+      return init.refine ? init.refine(target0) : true;   // 引数の式は、調べた後で入れる先が決まる
+    }
     const target = dewild(target0);   // new ArrayList<>() を List<? super Integer> に入れるなら ArrayList<Integer>（ADR-026）
     // 匿名クラスは、代入先が同じ型のときだけ（ほかは、書いたメソッドの型から決める。ADR-028）
     if (init?.anonymous && target && (baseType(target) !== init.callee.name || typeArgs(target).includes('_'))) return;
@@ -2510,9 +2604,10 @@ export function check(ast, classes) {
     let actx = ctx;
     if (pre?.ot && c.property.name === 'collect' && baseType(pre.ot) === 'Stream') actx = { ...ctx, collectorElem: typeArgs(pre.ot)[0] ?? null };
     const argTypes = n.arguments.map(a => (isFn(a) ? '<lambda>' : plainType(expr(a, locals, actx))));
+    n.arguments.forEach((a, i) => { markType(a, 'argType', argTypes[i]); if (n.arguments.length === 1) markType(a, 'soleArg', true); });
     const fnTargets = [];
     const r = callTypeInner(n, locals, ctx, argTypes, fnTargets, pre);
-    n.arguments.forEach((a, i) => { if (isFn(a)) checkFn(a, fnTargets[i] ?? null, locals, ctx); });
+    n.arguments.forEach((a, i) => { if (isFn(a)) checkFn(a, fnTargets[i] ?? null, locals, ctx); else if (a.refine && fnTargets[i]) inferDiamond(a, fnTargets[i]); });
     // 戻り値の型が、ラムダ式の本体の型で決まるもの（map(x -> …)）は、ラムダ式を調べてから求める
     return typeof r === 'function' ? r() : r;
   }
@@ -2550,7 +2645,7 @@ export function check(ast, classes) {
       const insts = cands.map(m => instMethod(m, recv, n, argTypes, owner));
       // メソッドの引数には、定数の縮小（char c = 97; の形）は当てはまらない（JLS 5.3）ので、式を渡さない
       let ok = insts.filter(im => !im.error && im.paramTypes.length === argTypes.length
-        && im.paramTypes.every((p, i) => assignable(argTypes[i], p, classes)));
+        && im.paramTypes.every((p, i) => assignable(argTypes[i], p, classes) || polyFits(n.arguments[i], argTypes[i], p)));
       // 可変長引数を並べて渡す形（本物の 3 段目。1・2 段目で当てはまるものがないときだけ。ADR-020）
       if (!ok.length) ok = varargsCands(insts.filter(im => !im.error && im.m.varargs), argTypes);
       if (!ok.length) {
@@ -2569,7 +2664,26 @@ export function check(ast, classes) {
       markSignature(n, m);
       markVarargs(n, im);
       if (im.map) markType(n, 'typeArgMap', im.map);
-      im.paramTypes.forEach((p, i) => { markUnbox(n.arguments[i], argTypes[i], p); inferDiamond(n.arguments[i], p); fnTargets[i] = p; });
+      if (im.targetError) {
+        throw err(`メソッド ${name} の戻り値（${im.ret0}）は、${n.inferTarget} の変数や引数に入れられません（型パラメータに当てはまる型がありません）`, n.loc, `incompatible types: ${im.targetError}`);
+      }
+      // この呼び出しが引数なら、入れる先の型は後で決まる。引数から決まらなかった型パラメータを、そのとき決め直す（ADR-032）
+      if (im.map && !n.inferTarget) {
+        Object.defineProperty(n, 'refine', { configurable: true, enumerable: false, value: (t, wide = false) => {
+          const again = instMethod(m, recv, n, argTypes, owner, t);
+          if (again.error || (again.targetError && (wide || im.unresolved.size))) return false;
+          if (im.unresolved.size || !again.targetError) markType(n, 'typeArgMap', again.map);
+          return true;
+        } });
+      }
+      im.paramTypes.forEach((p, i) => {
+        markUnbox(n.arguments[i], argTypes[i], p);
+        if (inferDiamond(n.arguments[i], p) === false) {
+          throw err(`メソッド ${name} の ${i + 1} 番目の引数（${p}）に、${n.arguments[i].callee.property?.name ?? n.arguments[i].callee.name} の戻り値は渡せません`, n.loc,
+            `method ${name} in ${m.cls ? ownerOf(m.cls) : `class ${owner}`} cannot be applied to given types;`);
+        }
+        fnTargets[i] = p;
+      });
       for (const t of m.throws ?? []) requireHandled(t, n.loc, ctx);
       return inferFromLambdas(n, im, fnTargets) ?? im.returnType;
     };
@@ -2703,7 +2817,8 @@ export function check(ast, classes) {
       if (b === 'Comparator') fnTargets.fill(null, 0, argTypes.length);
       if (b === 'Collectors') return collectorType(n, name, argTypes, fnTargets, ctx.collectorElem ?? null);
       const r = Object.hasOwn(STATIC_RETURNS[b] ?? {}, name) ? STATIC_RETURNS[b][name] : null;   // JS の valueOf・toString を拾わない
-      return typeof r === 'function' ? r(argTypes) : r ?? null;
+      const t = typeof r === 'function' ? r(argTypes) : r ?? null;
+      return n.inferTarget && polyFits(n, t, n.inferTarget) ? `${baseType(t)}<${typeArgs(n.inferTarget)[0]}>` : t;
     }
     if (ot.startsWith('class:')) {
       const cls = classes.get(ot.slice(6));

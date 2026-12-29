@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-031 -->
+<!-- 反映済み: ADR-032 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -179,4 +179,5 @@ Java で分かったこと：
 - `@Override`・二重の宣言の検査と `getClass()`（ADR-029）は `check.js` の `checkOverrideMark`・`checkDuplicates`。組み込みのクラス・インターフェースに、書き換えられるメソッドを足したら `OVERRIDABLE` に足す（足し忘れると、正しい `@Override` が誤りになる。題材は `tests/cases/override_marks.java`）。`getClass()` の値はクラスごとに 1 つの組み込みの物（`interpreter.js` の `classValue`）で、組み込みの値を足したら `classNames` に本物の名前を足す（決められないものは null にして「まだ対応していません」）
 - クラスリテラル（ADR-030）は、`@lezer/java` が `Dog.class` を読めないので、`parse.js` の `maskClassLiterals` が読む前に `Dog$class` に置き換え、値が型の名前の `Literal`（`jtype: 'Class'`）にする。値は `getClass()` と同じ物。`synchronized (Main.class)` の鍵は `lockKey`（`static synchronized` のメソッドと同じ `JClass`）。`java.util.Objects` は `builtins.js`
 - ラムダ式の値の型（ADR-031）は、`check.js` の `checkFn` が付ける印 `fnType`（入れた先のインターフェース）で、評価器の `lambdaIface` が見る（キャスト・`instanceof`）。`Iterable`・`AutoCloseable`・`Comparable` も `fiDescriptor` で関数型インターフェースとして扱う
+- 総称メソッドの型引数を代入先の型から決める（ADR-032）：`check.js` の `inferDiamond` が、呼び出しの式に代入先の型の印 `inferTarget` を付け、`instMethod` が `fromTarget` で使う。引数の式は先に調べるので、入れる先が決まった後で `refine` で決め直す。`List.of(…)`・`asList` の要素の型を広げてよいかは `polyFits`
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

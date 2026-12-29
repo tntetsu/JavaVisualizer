@@ -1853,3 +1853,25 @@ test('ADR-031 例 2：Iterable に入れたラムダ式を拡張 for で回す�
   const calls = new JavaDebugger(src).trace.filter(e => e.nodeType === 'IteratorCall' && e.phase === 'enter');
   assert.equal(calls.length, 1 + 4 + 3);
 });
+
+// ── ADR-032 総称メソッドの型引数を、代入先の型から決める ──
+
+const withMethods = (methods, body) => `import java.util.*;\npublic class Main {\n${methods}\n    public static void main(String[] args) {\n${body}\n    }\n}\n`;
+
+test('ADR-032 例 1：Comparator<String> c = rev(); の T は String。コールスタックに <String>rev と出る', () => {
+  const src = withMethods('    static <T extends Comparable<T>> Comparator<T> rev() {\n        return (a, b) -> b.compareTo(a);\n    }',
+    '        Comparator<String> c = rev();\n        System.out.println(c.compare("a", "b"));');
+  assert.deepEqual(output(src), ['1']);
+  assert.ok(new JavaDebugger(src).trace.some(e => e.callStack.at(-1)?.name === '<String>rev'));
+});
+
+test('ADR-032 例 2：List<Number> の変数・引数に List.of(1, 2) が入る', () => {
+  const src = withMethods('    static int size(List<Number> xs) { return xs.size(); }',
+    '        List<Number> xs = List.of(1, 2.5);\n        System.out.println(xs + " " + size(List.of(1, 2)));');
+  assert.deepEqual(output(src), ['[1, 2.5] 2']);
+});
+
+test('ADR-032 例 3：String s = empty(); は、List<T> が String に入らないコンパイルエラー', () => {
+  const e = compileError(withMethods('    static <T> List<T> empty() { return new ArrayList<>(); }', '        String s = empty();'));
+  assert.equal(e.javac, 'incompatible types: no instance(s) of type variable(s) T exist so that List<T> conforms to String');
+});

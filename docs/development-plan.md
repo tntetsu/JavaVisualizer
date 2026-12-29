@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-029 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -187,3 +187,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 | 6 | 公開の方法（GitHub のリポジトリを公開するか） | **決定**（2026-11-26）：リポジトリを公開し、GitHub Pages で公開する。公開（デプロイ）はワークフローの手動の実行（workflow_dispatch）で行い、main への push ではテストとビルドだけ |
 
 **2026-12-29**：台帳 XR-069 の違い（`split`・`isWhitespace`・`strip` がエラーなしで本物と違う答えになる 3 つと、正しいのにコンパイルエラーになる 5 種類）を直し、匿名クラス（`new Comparator<String>() { … }`）を足した（台帳 XR-075 の Java の分。[ADR-028](adr/ADR-028-anonymous-classes.md)）。匿名クラスは、パーサーが囲むクラスの入れ子のクラスとして置くので、新しいノード型はない。見出しは本物の名前に作るもとの型を添えた `Main$1 (Comparator<String>)`、外側から写した変数は、ラムダ式と同じく、それを使うメソッドのローカル変数として見せる。題材を足す途中で見つけた、`null` の入った `String` の変数の連結が誤ってコンパイルエラーになるのも直した（ライブラリ 0.1.8）
+
+**2026-12-29（2 回目）**：`@Override` の付け間違いと、同じメソッド・コンストラクタ・フィールドの二重の宣言を、本物と同じコンパイルエラーにした。値の `getClass()`（`getName()`・`getSimpleName()`・`==` での比較）を足した。値は画面で `class Main$Dog` の 1 語（[ADR-029](adr/ADR-029-override-and-getclass.md)）。クラスリテラル（`Dog.class`）はまだ扱わない（ライブラリ 0.1.9）

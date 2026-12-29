@@ -17,6 +17,7 @@ export function srepr(v, depth = 0) {
   if (isString(v)) return quoteString(v.s);
   if (isChar(v)) return `'${String.fromCharCode(v.code)}'`;
   if (isDouble(v)) return doubleToString(v.v);
+  if (v.javaClass) return String(v);   // getClass() の値：class Main$Dog（ADR-029）
   if (isBuiltin(v)) return `<${v.name}>`;
   if (isLambda(v)) return '<lambda>';   // ラムダ式・メソッド参照の値（ADR-010）
   // ストリーム・Optional（ADR-011）

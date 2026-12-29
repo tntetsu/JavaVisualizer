@@ -78,6 +78,7 @@ export const javaValueModel = {
     if (isObject(v) && v.__enum) return `${v.cls.name}.${v.__enum.name}`;
     if (v?.__type__ === 'JStream' || v?.__type__ === 'JIterator') return v.kind;
     if (v?.__type__ === 'JCollector') return 'Collector';
+    if (v?.javaClass) return String(v);   // getClass() の値は println と同じ class Main$Dog（ADR-029）
     if (isClass(v) || isBuiltin(v)) return v.name;
     return literalOf(v);
   },

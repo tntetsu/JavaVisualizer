@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-<!-- 反映済み: ADR-028 -->
+<!-- 反映済み: ADR-029 -->
 
 このファイルは、Claude Code がこのリポジトリで作業する際のガイドです。
 
@@ -176,4 +176,5 @@ Java で分かったこと：
 - エラーを作る場所で、日本語の説明と `javac` の英語の文面を対にする（`compileError(日本語, loc, javac)`）。対になっていることは `tests/messages-en.test.js` が調べる
 - ラベル（`outer:`。ADR-027）は新しいノード型にせず、パーサーがラベルの付いた文に列挙されない `labels`（`[{ name, loc }]`）を持たせる。ループ・`switch` は `loopControl` で自分のラベルの合図だけを受け止め、ループでない文は `evaluate` の `exit` の後で受け止める。到達の解析（`hasBreak`）はラベルつきの `break` を入れ子の深さによらず数える
 - 匿名クラス（ADR-028）は、パーサーが囲むクラスの入れ子の宣言（`anonymous` に作るもとの型・`scopeTypeParams` に使える型パラメータ）として置き、式は `NewExpression` の `anonymous`（`Main$1`）だけ。静的な検査は式のある場所で本体を検査する（外側の変数が見えるように）。評価器は、外側の物・とらえた変数を列挙されない `__inner` に持ち、とらえた変数はそれを使うメソッドのローカル変数として置く（`frame.captured`。変数の状態の比較では外す）。外側のクラスのフィールド・メソッドは `enclosing`・`fieldInScope` でたどる（check.js・interpreter.js に同じ名前の道具）
+- `@Override`・二重の宣言の検査と `getClass()`（ADR-029）は `check.js` の `checkOverrideMark`・`checkDuplicates`。組み込みのクラス・インターフェースに、書き換えられるメソッドを足したら `OVERRIDABLE` に足す（足し忘れると、正しい `@Override` が誤りになる。題材は `tests/cases/override_marks.java`）。`getClass()` の値はクラスごとに 1 つの組み込みの物（`interpreter.js` の `classValue`）で、組み込みの値を足したら `classNames` に本物の名前を足す（決められないものは null にして「まだ対応していません」）
 - 変数の状態の比較は、JDI の行単位のステップに合わせ、「同じフレームで行が変わった最初の enter のイベント」をチェックポイントにする（文の一覧を持たない）。新しいノード型を足しても、チェックポイントの一覧を直す必要はない

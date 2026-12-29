@@ -1770,3 +1770,41 @@ test('ADR-028 例 5：匿名クラスの誤りは javac と同じ文面のコン
   // コレクションを継ぐ匿名クラスは、まだ対応していない（そう知らせる）
   assert.match(compileError(`import java.util.*;\n${main('        List<Integer> xs = new ArrayList<>() { public int size() { return 0; } };')}`).message, /まだ対応していません/);
 });
+
+// ── ADR-029 @Override・二重定義の検査と getClass() ──
+
+test('ADR-029 例 1：@Override を付けた tostring() は、@Override の行のコンパイルエラー。toString() なら動く', () => {
+  const src = (name) => `public class Main {\n    static class Dog {\n        @Override\n        public String ${name}() { return "dog"; }\n    }\n    public static void main(String[] args) {\n        System.out.println(new Dog());\n    }\n}\n`;
+  const e = compileError(src('tostring'));
+  assert.ok(e);
+  assert.equal(e.javac, 'method does not override or implement a method from a supertype');
+  assert.match(e.message, /3行目.*@Override が付いていますが、tostring\(\)/);
+  assert.deepEqual(output(src('toString')), ['dog']);
+});
+
+test('ADR-029 例 2：@Override を付けた equals(Point o) はコンパイルエラー。equals(Object o) なら動く', () => {
+  const src = (t) => `public class Main {\n    static class Point {\n        int x;\n        @Override\n        public boolean equals(${t} o) { return true; }\n    }\n    public static void main(String[] args) {\n        System.out.println(new Point().equals(new Point()));\n    }\n}\n`;
+  assert.match(compileError(src('Point')).message, /4行目.*equals\(Point\)/);
+  assert.deepEqual(output(src('Object')), ['true']);
+});
+
+test('ADR-029 例 3：引数の型が同じメソッドを 2 つ書くと、2 つ目の行のコンパイルエラー', () => {
+  const e = compileError('public class Main {\n    static int sum(int a, int b) { return a + b; }\n    static double sum(int x, int y) { return x + y; }\n    public static void main(String[] args) { }\n}\n');
+  assert.equal(e.javac, 'method sum(int,int) is already defined in class Main');
+  assert.match(e.message, /3行目/);
+});
+
+test('ADR-029 例 4：getClass() の値は、画面で class Main$Dog の 1 語で見せる（中身は出ない）', () => {
+  const src = main([
+    '        Animal a = new Animal(), d = new Dog();',
+    '        Class<?> c = d.getClass();',
+    '        System.out.println(c + " " + d.getClass().getSimpleName() + " " + (a.getClass() == d.getClass()) + " " + (c == new Dog().getClass()));',
+  ].join('\n')).replace(/\}\n$/, '    static class Animal { }\n    static class Dog extends Animal { }\n}\n');
+  assert.deepEqual(output(src), ['class Main$Dog Dog false true']);
+  const c = stops(src).at(-1).vars.c;
+  assert.equal(javaValueModel.literal(c), 'class Main$Dog');
+  assert.equal(javaValueModel.kind(c), 'other');
+  assert.deepEqual(javai.toJSON(c), { type: 'builtin', name: 'Class', class: 'Main$Dog' });
+  // 本物の名前を決められない値は、違う名前を出さずに知らせる
+  assert.match(compileError(main('        System.out.println(java.util.List.of(1).getClass());')).message, /まだ対応していません/);
+});

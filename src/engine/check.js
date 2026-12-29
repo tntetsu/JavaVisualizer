@@ -15,7 +15,7 @@
  */
 import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
-import { substType, classTypeMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
+import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(anonText(capText(ja, true), true), loc, anonText(capText(javac, false), false));
 
@@ -534,6 +534,23 @@ const RLOCK_METHODS = {
 };
 /** Object のメソッドの戻り値の型（表にないとき） */
 const OBJECT_RETURNS = { equals: 'boolean', hashCode: 'int', toString: 'String' };
+/** 例外のクラスが Throwable から継ぐメソッド（自作の例外の中で、受け手なしで getMessage() と書ける） */
+const THROWABLE_RETURNS = { getMessage: 'String', getCause: 'Throwable', getSuppressed: 'Throwable[]', addSuppressed: 'void' };
+/** getClass() の値（Class<?>）のメソッド（ADR-029） */
+const CLASS_METHODS = {
+  getName: { params: [[]], ret: 'String' }, getSimpleName: { params: [[]], ret: 'String' }, toString: { params: [[]], ret: 'String' },
+};
+/**
+ * @Override を付けて書き換えられる、組み込みのクラス・インターフェースのメソッド（引数の型）。抽象メソッドは builtinAbstracts から。
+ * null は引数を見ない（既定のメソッドなど。使えないものを書いても、書き間違いとは言わない。ADR-029）
+ */
+const OVERRIDABLE = {
+  Object: { equals: 'Object', hashCode: '', toString: '', clone: '', finalize: '' },
+  Throwable: { getMessage: '', getLocalizedMessage: '', getCause: '', initCause: 'Throwable', fillInStackTrace: '', getStackTrace: '', printStackTrace: null },
+  Thread: { run: '', start: '', interrupt: '', isInterrupted: '' },
+  Iterator: { remove: '', forEachRemaining: null }, Iterable: { forEach: null, spliterator: '' },
+  Comparator: { reversed: '', thenComparing: null, thenComparingInt: null, thenComparingDouble: null, thenComparingLong: null },
+};
 /** Object の wait・notify・notifyAll（どの参照型の値でも呼べる） */
 const MONITOR_METHODS = {
   wait: { params: [[], ['long']], ret: 'void', throws: ['InterruptedException'] }, notify: { params: [[]], ret: 'void' }, notifyAll: { params: [[]], ret: 'void' },
@@ -988,6 +1005,59 @@ export function check(ast, classes) {
     throw err(`${iface} の ${m.name}(…) を実装するメソッドには、public を付けます（インターフェースのメソッドは public です）`, m.node.loc,
       `${m.name}(${m.paramTypes.join(',')}) in ${shownName(cls)} cannot implement ${sig} in ${iface}`);
   }
+  /** 上のクラス・インターフェースに、メソッド m が書き換えるメソッドがあるか（JLS 8.4.2・9.6.4.4。ADR-029） */
+  function overridesSomething(cls, m) {
+    if (cls.record && !m.paramTypes.length && cls.record.some(c => c.name === m.name)) return true;   // record の成分の読み出し
+    const self = selfType(cls.name, cls.typeParams), own = m.paramTypes.join(',');
+    // 引数の型は、そのまま同じか、上のメソッドの型引数・型パラメータを消した形と同じ
+    const plain = (ts, tps) => ts.map(t => substType(t, tps.length ? erasureMap(tps) : null).replace(/<.*>/, '')).join(',');
+    const fits = (ps, tps = []) => ps.join(',') === own || (ps.length === m.paramTypes.length && plain(ps, tps) === (m.typeParams?.length ? plain(m.paramTypes, m.typeParams) : own));
+    for (const k of [...lookupOrder(cls), BUILTIN_CLASSES.get('Object')]) {
+      if (k === cls) continue;
+      if (!k.builtin) {
+        const map = k.typeParams?.length ? classTypeMap(k.typeParams, superView(cls, k, self)) : null;
+        if ((k.methods.get(m.name) ?? []).some(x => !x.static && !x.node?.modifiers?.includes('private') && fits(x.paramTypes.map(p => substType(p, map)), x.typeParams))) return true;
+        continue;
+      }
+      const table = Object.hasOwn(OVERRIDABLE, k.name) ? OVERRIDABLE[k.name] : FUNCTIONAL_DEFAULTS[k.name];
+      if (table && Object.hasOwn(table, m.name) && (typeof table[m.name] !== 'string' || k.name in FUNCTIONAL_DEFAULTS || table[m.name] === own)) return true;
+      const args = superTypeArgs(cls, k.name, self);
+      const abs = k.name === 'Comparable' ? [{ name: 'compareTo', params: [args?.[0] ?? 'Object'] }] : builtinAbstracts(k.name, args ?? []);
+      if (abs.some(a => a.name === m.name && (args ? fits(a.params) : a.params.length === m.paramTypes.length))) return true;
+    }
+    return false;
+  }
+  /** @Override の付け間違い（ADR-029） */
+  function checkOverrideMark(cls, m) {
+    const at = m.node?.overrideLoc;
+    if (!at) return;
+    if (m.static) throw err('static メソッドには @Override を付けられません（static メソッドは書き換えられません）', at, 'static methods cannot be annotated with @Override');
+    if (overridesSomething(cls, m)) return;
+    throw err(`@Override が付いていますが、${m.name}(${m.paramTypes.join(', ')}) と同じ名前・同じ引数の型のメソッドが、上のクラスやインターフェースにありません（メソッド名のつづりと、引数の型を確かめてください）`,
+      at, 'method does not override or implement a method from a supertype');
+  }
+  const notForOverride = (at) => err('@Override は、メソッドにだけ付けられます', at, 'annotation interface not applicable to this kind of declaration');
+  /** 同じクラスの中の、同じ引数の型のメソッド・コンストラクタと、同じ名前のフィールドの二重の宣言（ADR-029） */
+  function checkDuplicates(cls) {
+    const where = `${cls.kind === 'enum' ? 'enum' : classWord(cls)} ${shownName(cls)}`;
+    const seen = new Map(), fields = new Set();
+    const members = cls.node?.body?.body ?? [];
+    const all = [...cls.fields, ...cls.ctors, ...[...cls.methods.values()].flat()].filter(m => !m.accessor);
+    all.sort((a, b) => members.indexOf(a.node) - members.indexOf(b.node));   // 書いた順（enum の定数は先頭）
+    const checkField = (f) => {
+      if (fields.has(f.name)) throw err(`フィールド ${f.name} は、同じクラスの中ですでに宣言されています（別の名前にします）`, (f.decl ?? f.node)?.loc ?? cls.node.loc, `variable ${f.name} is already defined in ${where}`);
+      fields.add(f.name);
+    };
+    for (const m of all) {
+      if (!m.paramTypes) { checkField(m); continue; }
+      const sig = `${m.name}(${m.paramTypes.join(',')})`, key = `${m.kind} ${m.name}(${(m.erasedParamTypes ?? m.paramTypes).map(t => t.replace(/<.*>/, '')).join(',')})`;
+      const old = seen.get(key);
+      if (old === undefined) { seen.set(key, sig); continue; }
+      const ctor = m.kind === 'constructor', what = ctor ? 'コンストラクタ' : 'メソッド';
+      if (old === sig) throw err(`${what} ${sig} は、同じクラスの中ですでに宣言されています（名前か、引数の型を変えます。戻り値の型や引数の名前だけの違いは、区別されません）`, m.node.loc, `${ctor ? 'constructor' : 'method'} ${sig} is already defined in ${where}`);
+      throw err(`${what} ${sig} と ${old} は、型引数を消すと同じ引数の型になるので、同じクラスに両方は書けません`, m.node.loc, `name clash: ${sig} and ${old} have the same erasure`);
+    }
+  }
   /**
    * 抽象クラスでないクラス・enum が、上のクラス・インターフェースの抽象メソッドをすべて実装しているか（ADR-008）。
    * Comparable<T> の compareTo は、引数 1 つの compareTo があればよい
@@ -1006,7 +1076,7 @@ export function check(ast, classes) {
       return !ret || !m.returnType || ret === 'void' || assignable(substType(m.returnType, map), ret, classes);
     }));
     for (const k of lookupOrder(cls)) {
-      if (k.builtin && k.name === 'Comparable' && !concrete('compareTo', null)) {
+      if (k.builtin && k.name === 'Comparable' && !concrete('compareTo', superTypeArgs(cls, 'Comparable', self)?.[0] ?? null)) {
         throw err(`${ja} は Comparable を実装すると書いていますが、compareTo メソッドがありません`, cls.node.loc,
           `${en} is not abstract and does not override abstract method compareTo(${superTypeArgs(cls, 'Comparable', self)?.[0] ?? 'Object'}) in Comparable`);
       }
@@ -1239,6 +1309,7 @@ export function check(ast, classes) {
     classTvarNames = new Set((cls.typeParams ?? []).map(tp => tp.name));
     tvars = new Map([...(isStatic ? [] : cls.typeParams ?? []), ...mtps].map(tp => [tp.name, tp.bound]));
   };
+  for (const cls of classes.values()) if (!cls.anon) checkDuplicates(cls);   // javac と同じく、本体を調べるより先
   for (const cls of classes.values()) {
     if (cls.anon) continue;   // 匿名クラスは、new の式を調べるときに調べる（外側の変数が要る。ADR-028）
     // implements Closeable・Iterator・Comparator は import が要る（ADR-020・ADR-021）
@@ -1246,6 +1317,7 @@ export function check(ast, classes) {
       const b = baseType(t);
       if ((JAVA_IO.has(b) || JAVA_UTIL.has(b) || JAVA_CONCURRENT.has(b) || FUNCTION_PKG.has(b)) && !classes.has(b)) needImport(b, cls.node.loc);
     }
+    if (cls.node?.overrideLoc) throw notForOverride(cls.node.overrideLoc);
     checkFields(cls);
     setTvars(cls, false);
     for (const tp of cls.typeParams ?? []) if (tp.bound) knownType(tp.bound, cls.node.loc);
@@ -1261,6 +1333,7 @@ export function check(ast, classes) {
       if (cls.record && !f.static && !f.node?.recordComponent) {
         throw err(`record には、成分のほかにインスタンスのフィールドは書けません（static のフィールドか、record の成分にします）`, f.node.loc, 'field declaration must be static');
       }
+      if (f.node?.overrideLoc) throw notForOverride(f.node.overrideLoc);
       setTvars(cls, f.static);
       knownType(f.type, (f.decl ?? f.node)?.loc ?? cls.node.loc);
       if (!f.init) continue;
@@ -1280,6 +1353,8 @@ export function check(ast, classes) {
     for (const tp of m.typeParams ?? []) if (tp.bound) knownType(tp.bound, m.node.loc);
     m.paramTypes.forEach((t, i) => knownType(t, m.node.value.params[i]?.loc ?? m.node.loc));
     if (m.returnType && m.returnType !== 'void') knownType(m.returnType, m.node.loc);
+    if (m.kind === 'constructor' && m.node?.overrideLoc) throw notForOverride(m.node.overrideLoc);
+    checkOverrideMark(cls, m);
     if (!m.body) return;   // 抽象メソッド（本体なし）
     const locals = outer ? new Locals(outer.locals, captureMark(cls, m), cls) : new Locals();
     m.params.forEach((p, i) => locals.vars.set(p, m.paramTypes[i]));
@@ -1401,6 +1476,7 @@ export function check(ast, classes) {
     cls.anonTvars = tvars;
     cls.captures = new Map();
     const outer = { locals, ctx };
+    checkDuplicates(cls);
     checkFields(cls, outer);
     checkOverrides(cls);
     for (const m of [...cls.methods.values()].flat()) checkMethod(cls, m, outer);
@@ -1451,6 +1527,10 @@ export function check(ast, classes) {
       return;
     }
     if (base === 'StringBuilder') return;
+    if (base === 'Class' && !classes.has(base)) {
+      if (targs.length > 1) throw err(`Class の型引数は 1 個です（${targs.length} 個書いています）`, loc, 'wrong number of type arguments; required 1');
+      return;
+    }
     if (FUNCTIONAL[base] && !classes.has(base)) { needImport(base, loc); return; }
     if (STREAM_TYPES.has(base) && !classes.has(base)) { needImport(base, loc); return; }
     if (JAVA_IO.has(base) && !classes.has(base)) { needImport(base, loc); return; }
@@ -2460,14 +2540,31 @@ export function check(ast, classes) {
       for (const t of m.throws ?? []) requireHandled(t, n.loc, ctx);
       return inferFromLambdas(n, im, fnTargets) ?? im.returnType;
     };
+    /** Object・Throwable から継いだメソッドの型。継いでいなければ null */
+    const inheritedReturn = (cls, name) => (name === 'getClass' ? 'Class' : Object.hasOwn(OBJECT_RETURNS, name) ? OBJECT_RETURNS[name]
+      : cls && Object.hasOwn(THROWABLE_RETURNS, name) && isSubtypeName(cls, 'Throwable') ? THROWABLE_RETURNS[name] : null);
+    /** 継いだメソッドの呼び出しの型。t は受け手の型（getClass() は Class<? extends 型引数を消した t>。JLS 4.3.2） */
+    const inheritedCall = (t, name) => {
+      if (name !== 'getClass') return inheritedReturn(classes.get(baseType(t)) ?? BUILTIN_CLASSES.get(baseType(t)), name);
+      if (argTypes.length) throw err('getClass() は引数を受け取りません', n.loc, 'method getClass in class Object cannot be applied to given types;');
+      const raw = isArrayType(t) ? t.replace(/<.*>/, '') : tvars.has(t) ? baseType(tvars.get(t) ?? 'Object') : baseType(t);
+      return `Class<? extends ${raw}>`;
+    };
     if (c.type === 'Identifier') {
       // 自分のクラスになければ、外側のクラスのメソッド（static の入れ子のクラスには外側のインスタンスがないので、static のものだけ）
       // 匿名クラスは、囲むクラスのインスタンスのメソッドも（ADR-028）。Object・Thread から継いだメソッドは、囲むクラスのものより先
-      const inherited = ctx.outerCtx && (OBJECT_RETURNS[c.name] || (isSubtypeName(ctx.cls, 'Thread') && (THREAD_STATIC[c.name] || THREAD_METHODS[c.name])));
+      const fromObject = inheritedReturn(ctx.cls, c.name);
+      const inherited = fromObject || (ctx.outerCtx && isSubtypeName(ctx.cls, 'Thread') && (THREAD_STATIC[c.name] || THREAD_METHODS[c.name]));
       if (inherited) markType(n, 'ownCall', true);   // 評価器も、囲むクラスまで探さない
       const at = (inherited ? [ctx] : enclosing(ctx)).find(x => findMethods(x.cls, c.name).length) ?? ctx;
       const owner = at.cls;
-      if (ctx.outerCtx && OBJECT_RETURNS[c.name] && !findMethods(owner, c.name).length) { markType(n, 'ownCall', true); return OBJECT_RETURNS[c.name]; }
+      if (fromObject && !findMethods(owner, c.name).length) {
+        if (ctx.isStatic) {
+          throw err(`static メソッドの中から、インスタンスのメソッド ${c.name} は呼べません`, n.loc,
+            `non-static method ${c.name}(${OVERRIDABLE.Object[c.name] ?? ''}) cannot be referenced from a static context`);
+        }
+        return inheritedCall(ctx.cls.name, c.name);
+      }
       // extends Thread のクラスの中の getName()・sleep(…) など：Thread のメソッド（ADR-023）
       if (!findMethods(owner, c.name).length && isSubtypeName(ctx.cls, 'Thread')) {
         if (THREAD_STATIC[c.name]) {
@@ -2497,12 +2594,16 @@ export function check(ast, classes) {
       return userCall(owner, c.name, { fromStatic: at.isStatic, recv: selfType(owner.name, owner.typeParams) });
     }
     const name = c.property.name;
+    if (c.object.type === 'Super' && !findMethods(ctx.cls.superClass, name).length && inheritedReturn(ctx.cls.superClass, name)) return inheritedCall(ctx.cls.name, name);
     if (c.object.type === 'Super') return ctx.cls.superClass?.builtin ? null : userCall(ctx.cls.superClass, name, { recv: superView(ctx.cls, ctx.cls.superClass, selfType(ctx.cls.name, ctx.cls.typeParams)) });
     let ot = pre ? pre.ot : expr(c.object, locals, ctx);
     while (isCap(ot)) ot = captures.get(ot).upper;   // CAP#n の値のメソッドは、上限の型のメソッド（ADR-026）
     // T の値のメソッドは、本物では型パラメータを消した型（境界。なければ Object）のメソッド
     markType(n, 'recvType', tvars.has(ot) ? baseType(tvars.get(ot) ?? 'Object') : ot?.startsWith('class:') ? ot.slice(6) : ot);
     if (ot === null) return null;
+    if (name === 'getClass' && /^(builtin|class):/.test(ot) && !findMethods(classes.get(ot.slice(6)) ?? BUILTIN_CLASSES.get('Object'), name).length) {
+      throw err(`getClass() は、クラスの名前（${ot.replace(/^\w+:/, '')}）ではなく、オブジェクトに対して呼びます`, n.loc, 'non-static method getClass() cannot be referenced from a static context');
+    }
     if (ot.startsWith('builtin:')) {
       const b = ot.slice(8);
       // Collections.sort(list, (a, b) -> …)・Collections.max(list, 比べ方)・Arrays.sort(配列, 比べ方)（ADR-010）
@@ -2568,6 +2669,9 @@ export function check(ast, classes) {
       }
       return cls ? userCall(cls, name, { staticOnly: true }) : null;
     }
+    // getClass()（Object の final のメソッド。どの参照型の値でも。ADR-029）
+    if (name === 'getClass' && !isPrimitiveType(ot)) return inheritedCall(ot, name);
+    if (baseType(ot) === 'Class' && !classes.has('Class')) return tableCallType(CLASS_METHODS, 'Class', n, name, argTypes, c.loc);
     // wait・notify・notifyAll（Object の final のメソッド。どの参照型の値でも。ADR-023 段階 2）
     if (Object.hasOwn(MONITOR_METHODS, name) && !isPrimitiveType(ot)) return throwingCall(MONITOR_METHODS, 'Object', n, name, argTypes, c.loc, ctx);
     if (ot === 'PrintStream') return 'void';
@@ -2651,7 +2755,8 @@ export function check(ast, classes) {
     const ie = iterableElem(ot, classes);
     if (name === 'forEach' && ie !== undefined && argTypes.length === 1) { fnTargets[0] = `Consumer<${boxType(ie)}>`; return 'void'; }
     if (cls && name === 'remove' && argTypes.length === 0 && isSubtypeName(cls, 'Iterator')) return 'void';
-    if (ot === 'Object' && !OBJECT_RETURNS[name] && name !== 'getClass') {
+    if (name === 'getMessage' && !argTypes.length && isSubtypeName(cls ?? BUILTIN_CLASSES.get(baseType(ot)), 'Throwable')) return 'String';
+    if (ot === 'Object' && !OBJECT_RETURNS[name]) {
       throw err(`Object の変数からは、メソッド ${name} は呼べません（変数の型を、そのメソッドを持つクラスか var にします）`, c.loc, 'cannot find symbol');
     }
     return null;

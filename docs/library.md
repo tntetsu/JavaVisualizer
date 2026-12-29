@@ -16,7 +16,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.8.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.9.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 [GitHub の Release](https://github.com/tntetsu/JavaVisualizer/releases) から `java-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './java-interpreter-0.1.8.js';
+import { run } from './java-interpreter-0.1.9.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 Release の `java-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。
 
 ```bash
-node java-interpreter-cli-0.1.8.mjs Main.java                  # 出力を表示する
-node java-interpreter-cli-0.1.8.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
-node java-interpreter-cli-0.1.8.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
+node java-interpreter-cli-0.1.9.mjs Main.java                  # 出力を表示する
+node java-interpreter-cli-0.1.9.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
+node java-interpreter-cli-0.1.9.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -79,7 +79,7 @@ node java-interpreter-cli-0.1.8.mjs Main.java --trace out.json # トレースを
 | `repr(value, result?)` | `String.valueOf(value)`（`println` と同じ文字列）。`result` を渡すと利用者の `toString()` を呼ぶ |
 | `typeName(value)` | 実行時の値の型の名前（`int`・`String`・`int[]`・`ArrayList<Integer>`・`Node`） |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.8'`） |
+| `VERSION` | 版（`'0.1.9'`） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source }`（共通コアのタグとコミット、JavaVisualizer のコミット） |
 
 ### run(source, options?)
@@ -281,6 +281,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | `Collectors.toList()` など | `{"type": "collector", "kind": "toList"}` |
 | 呼び出すメソッド（`fib(5)` の `fib`・`System.out.println` の値） | `{"type": "method", "name": "fib"}`（0.1.1 から。0.1.0 では組み込みのメソッドに JavaScript のソースが出ていた） |
 | `Scanner` | `{"type": "builtin", "name": "Scanner"}`（0.1.1 から） |
+| `getClass()` の値 | `{"type": "builtin", "name": "Class", "class": "Main$Dog"}`（`class` は `getName()` と同じ。0.1.9 から。[ADR-029](adr/ADR-029-override-and-getclass.md)） |
 
 同じ物を 2 か所から指す所（循環を含む）は、初めの所に `"id": n` を付け、2 回目からは `{"type": "ref", "id": n}` と書く。**`String` も同じ**で、`==` で同じ `String` は `ref` になり、`equals` だけ同じ `String`（`new String("hi")`）は別の物として書く（`==` と `equals` の違いを JSON から読める）。文字列のリテラルは本物と同じく共有されるので、同じリテラルは `ref` になる。`enum` の定数・包みの型には付けない。`traceToJSON` では、1 つのイベントの中で番号をそろえる（イベントをまたいだ同じ物は書かない）。
 
@@ -313,7 +314,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | スレッドの割り込み | `Thread t = new Thread(() -> { }); t.interrupt();` | CompileError（cannot find symbol） |
 | 正規表現 | `java.util.regex.Pattern p = java.util.regex.Pattern.compile("a");` | CompileError（cannot find symbol） |
 
-ほかに、複数のファイル・`package` の解決・リフレクション・クラスリテラル（`String.class`）もない。使える範囲の全体は [README の「使える Java の範囲」](../README.md#使える-java-の範囲) と同じ。
+ほかに、複数のファイル・`package` の解決・リフレクション（`getClass()` は `getName()`・`getSimpleName()` だけ）・クラスリテラル（`String.class`）もない。`List.of(…)`・`keySet()`・ラムダ式など、本物では内部のクラスになる値の `getClass()` は「not supported」と知らせる。使える範囲の全体は [README の「使える Java の範囲」](../README.md#使える-java-の範囲) と同じ。
 
 扱いが本物の Java と違うもの：
 
@@ -350,6 +351,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | 0.1.6 | 2026-12-28 | あふれたら `ArithmeticException` にする計算 `Math.addExact`・`subtractExact`・`multiplyExact`・`incrementExact`・`decrementExact`・`negateExact`・`toIntExact`・`absExact`（`int`・`long` の版）を足した。`Math::max`・`Math::addExact` などのメソッド参照が `cannot find symbol` で止まっていたのを直した。日本語の `error.message` は、`ArithmeticException` の説明をメッセージに合わせる（いつも「整数を 0 で割りました」だった。プログラムが自分で作ったものには付けない）。0.1.5 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 2 本は、新しく動くプログラム）。共通コア `multilang-core-2026.12.15` |
 | 0.1.7 | 2026-12-28 | `Math` のすべてのメソッドで、引数の数と型を本物と同じように検査する：`Math.sqrt("a")`・`Math.floorMod(1.5, 2)`・`Math.max(1)` や、型の合わないメソッド参照（`Function<String, Double> f = Math::sqrt;`）は `syntax-error`（0.1.6 までは `NaN` などを出して動いていた）。`null` のラッパー型を渡すと `NullPointerException`。`Math.floorMod(long, int)` は本物と同じく `int` を返す（前は `long` で、`int x = Math.floorMod(5L, 2);` が誤って `syntax-error` になっていた）。0.1.6 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違うのは、`null` のラッパー型を渡す新しい題材 1 本）。共通コアは同じ |
 | 0.1.8 | 2026-12-29 | 匿名クラス（`new Comparator<String>() { … }`・`new Animal("Pochi") { … }`。[ADR-028](adr/ADR-028-anonymous-classes.md)）と、`implements Function<…>` など `java.util.function` のインターフェースの実装を足した。エラーなしで本物と違う答えになっていたものを直した：`split` は終わりの空の文字列をすべて捨てる（`",,".split(",").length` は 0）・上限の引数・Java の正規表現の `\s` など（まだ置き換えられない書き方は「not supported」と知らせる）、`Character.isWhitespace`・`strip`・`isBlank`・`trim`・`Scanner` の区切りの空白の範囲。正しいのに `syntax-error` などになっていたものを直した：`new HashMap<A, List<B>>()` の `>>`、`String args[]`・`int board[][]`、`Integer[]` を `Object[]` として渡す（違う型の要素を入れると `ArrayStoreException`）、`(double)` を `Integer` に付けるキャスト、`Long.valueOf`、`null` の入った `String` の変数の連結（`s + 1` は `null1`）、継いだ総称クラスのフィールドの型。`Integer.parseInt(5)` のような引数の型の誤りと、インターフェースのメソッドの `public` の付け忘れは、javac と同じ `syntax-error` にした。プログラムが書き換えた `getMessage()` を、例外の表示に使う。`NullPointerException` の説明のクラスの名前を本物に合わせた（`Main$Box.get()`。前は `Box<T>.get()`）。0.1.7 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 9 本は、どれもこの版で足した題材）。値の JSON の形・共通コアは同じ |
+| 0.1.9 | 2026-12-29 | `@Override` の付け間違いと、同じメソッド・コンストラクタ・フィールドの二重の宣言を、javac と同じ `syntax-error` にした（前は、エラーなしで動いていた）。値の `getClass()`（`getName()`・`getSimpleName()`・`==`・`equals`）を足した（[ADR-029](adr/ADR-029-override-and-getclass.md)）。直したもの：自作のクラスの中で `hashCode()`・`getMessage()` など継いだメソッドを受け手なしで呼ぶとエラーになる、`super.toString()` が `StackOverflowError` になる、`hashCode()` を書き換えたクラスの `println` が本物（`Main$P@1f`）と違う、`implements Comparable<C>` に `compareTo(Object)` だけを書いたものを通す、2 段に継いだ例外の `super(m)` の直後に、外側のコンストラクタの `this` のメッセージが古いまま見える。0.1.8 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 2 本は、この版で足した題材）。値の JSON の形は `getClass()` の値が増えただけで、ほかは同じ。共通コアは同じ |
 | 0.1.3 | 2026-12-13 | 扱える Java を広げた：`java.util.Random`（種を決めれば本物と同じ列。[ADR-022](adr/ADR-022-java-util-random.md)）、`Arrays.asList`（配列を指すリスト。[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）、総称のインターフェース・総称クラスの継承（[ADR-025](adr/ADR-025-generic-interfaces.md)）、ワイルドカード（[ADR-026](adr/ADR-026-wildcards.md)）、`flatMap`（[ADR-011](adr/ADR-011-streams.md) の追記）、`new Scanner("…")`（文字列を読む。[ADR-005](adr/ADR-005-scanner-input.md) の追記）、スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`Future`・`CountDownLatch`・`ReentrantLock`・`wait`／`notify`・`ConcurrentHashMap`。[ADR-023](adr/ADR-023-threads.md)）。結果に `stderr`（ほかのスレッドの例外の 1 行。`output` は標準出力だけ）と `races`、`consoleLogs` に `level`、イベントに `flows`・`races`（`flow` は 0.1.2 から書いていたが、説明に載せた）、`traceToJSON` に `flows: false`、CLI に `--no-flows`。デッドロックと `shutdown()` を忘れたプールは `runtime-error`（`'Deadlock'`・`'PoolNotShutdown'`）。値の JSON の形は同じ（スレッド・プール・`Future` などはオブジェクトの形）。あわせて、終わったスレッドの `toString()` のグループを本物と同じ空にした（`Thread[#3,Thread-0,5,]`）。0.1.2 で動いていた題材とテストのプログラムのうち、トレースが変わったのは 3 本で、どれも 0.1.2 の誤り：自作のインターフェースのラムダ式の値で `default` メソッドを呼ぶと、ラムダ式の本体を呼んでいた（出力が本物と違った。[ADR-025](adr/ADR-025-generic-interfaces.md)）、`new Scanner("…")` が文字列を読まず `InputMismatchException` になった、`new Scanner((String) null)` が `NullPointerException` にならなかった（`compare-lib-release.mjs`。違う 33 本のうち、ほかの 30 本は新しく動くプログラム）。共通コアは同じ |
 | 0.1.2 | 2026-12-12 | 扱える Java を広げた：キュー・スタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。[ADR-019](adr/ADR-019-queues-and-stacks.md)）、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)）、自作の `Iterable`・`Iterator`（[ADR-021](adr/ADR-021-user-iterables.md)）。新しいイベントのノード型 `ResourceClose`・`IteratorCall`。値の JSON の形は同じ（キュー・スタックはリストの形。record・自作のイテレーターはオブジェクトの形）。0.1.1 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 14 本は、新しく動くプログラム）。共通コアは同じ |
 

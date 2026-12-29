@@ -348,6 +348,13 @@ export function parse(source) {
     const m = child(n, 'Modifiers');
     return m ? kids(m).map(text) : [];
   };
+  /** 宣言 node に、書いてある @Override の位置（javac の誤りの行）を持たせる。トレースには出ない（ADR-029） */
+  const withOverride = (n, node) => {
+    const m = child(n, 'Modifiers');
+    const a = m && kids(m).find(c => /^@\s*(java\.lang\.)?Override$/.test(text(c)));
+    if (a) Object.defineProperty(node, 'overrideLoc', { value: pm.loc(a.from), enumerable: false });
+    return node;
+  };
 
   /**
    * 型パラメータの並び（<T>・<K, V>・<T extends Comparable<T>>）→ [{ name, bound }]（境界がなければ bound は null。ADR-015）。
@@ -469,10 +476,10 @@ export function parse(source) {
           const t = typeOf(typeChild(m));
           // インターフェースのフィールドは、書かなくても public static final
           const constant = m.name === 'ConstantDeclaration' || kind === 'interface';
-          members.push(mk('FieldDeclaration', m, {
+          members.push(withOverride(m, mk('FieldDeclaration', m, {
             static: constant || mods.includes('static'), final: constant || mods.includes('final'), modifiers: mods, varType: t,
             declarations: children(m, 'VariableDeclarator').map(d => declarator(d, t)),
-          }));
+          })));
           break;
         }
         case 'CompactConstructorDeclaration': {
@@ -506,7 +513,7 @@ export function parse(source) {
           // 本体のないメソッドは抽象メソッド（インターフェースのメソッドは、default・static でなければ抽象）
           const isAbstract = !bodyNode;
           if (isAbstract && !(mods.includes('abstract') || kind === 'interface')) unsupported('本体のないメソッド', m);
-          members.push(mk('MethodDefinition', m, {
+          members.push(withOverride(m, mk('MethodDefinition', m, {
             kind: ctor ? 'constructor' : 'method',
             static: mods.includes('static'), abstract: isAbstract, modifiers: mods, typeParams: mtparams,
             key: mk('Identifier', def, { name: text(def) }),
@@ -518,7 +525,7 @@ export function parse(source) {
               params: params(child(m, 'FormalParameters')),
               body: bodyNode ? block(bodyNode) : null,
             }),
-          }));
+          })));
           here.tps = classTps;
           break;
         }
@@ -553,7 +560,7 @@ export function parse(source) {
         }));
       }
     }
-    return mk('ClassDeclaration', n, {
+    return withOverride(anon ? id : n, mk('ClassDeclaration', n, {
       id: mk('Identifier', id, { name }),
       kind, outer, typeParams: tparams,
       record: components ? components.map(c => ({ name: c.name, type: c.type })) : null,
@@ -563,7 +570,7 @@ export function parse(source) {
       interfaces,
       constants, ...(anon ? { anonymous: anon.type, scopeTypeParams: outerTps } : {}),
       body: mk('ClassBody', body, { body: members }),
-    });
+    }));
   }
 
   // ── 文 ──

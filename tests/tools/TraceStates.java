@@ -171,6 +171,8 @@ public class TraceStates {
     static String repr(Value v, int depth) {
         if (v == null) return "null";
         if (v instanceof StringReference s) return quote(s.value());
+        // getClass() の値（ADR-029）。配列のクラスは getName() の形（[I）で
+        if (v instanceof ClassObjectReference c) return "class " + (c.reflectedType() instanceof ArrayType t ? t.signature().replace('/', '.') : c.reflectedType().name());
         if (v instanceof CharValue c) return "'" + c.value() + "'";
         if (v instanceof DoubleValue d) return Double.toString(d.value());
         if (v instanceof FloatValue d) return Float.toString(d.value());

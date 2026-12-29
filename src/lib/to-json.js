@@ -155,6 +155,7 @@ export function createEncoder(roots) {
     if (isClass(v)) return { type: 'class', name: v.name };
     // 呼び出すメソッド（メソッドの呼び出しの callee の値）：自作のメソッドと組み込みのメソッド。名前だけを書く（0.1.1。前は JS のソースが出ていた）
     if (v.__type__ === 'JSFunction' || typeof v === 'function') return { type: 'method', name: v.name || null };
+    if (v?.javaClass) return { type: 'builtin', name: 'Class', class: v.javaClass };   // getClass() の値（ADR-029）
     if (isBuiltin(v)) return { type: 'builtin', name: v.name };   // Scanner の値
     return { type: typeof v === 'object' ? 'unknown' : typeof v, repr: plainRepr(v) };
   };

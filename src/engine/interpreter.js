@@ -238,6 +238,8 @@ function methodDescriptor(node, rt) {
   }
   // クラスの名前は本物の名前（Main$Box）、引数の型は型パラメータを消した型（T → Object）
   const cls = rt.classes.get(baseType(recv));
+  // 書き換えていない Object のメソッドは、本物でも Object のメソッドとして呼ぶ（"Object.toString()"）
+  if (name === 'getClass' || (cls && /^(toString|hashCode|equals)$/.test(name) && !findMethods(cls, name).length)) return `Object.${name}(${name === 'equals' ? 'Object' : ''})`;
   const m = cls && findMethods(cls, name).find(x => x.paramTypes.join(',') === node.signature);
   const params = m ? (m.erasedParamTypes ?? m.paramTypes).map(t => jvmTypeName(t, rt)).join(', ')
     : recv === 'String' ? stringMethodParams(name, node.arguments) : /^(equals|compareTo)$/.test(name) ? 'Object' : '';
@@ -467,7 +469,7 @@ function currentDepths(rt) {
 }
 
 /** String.valueOf(v)：オブジェクトはユーザーの toString() があれば呼ぶ */
-export function stringOf(v, rt) {
+export function stringOf(v, rt, inherited = false) {
   return javaStr(v, (o) => {
     if (isList(o)) return listString(o, rt.bctx);
     if (isMap(o)) return mapString(o, rt.bctx);
@@ -482,7 +484,8 @@ export function stringOf(v, rt) {
     if (isLambda(o)) return `${o.__fn.ctx?.cls?.name ?? 'java.util.Comparator'}$$Lambda@${identityHash(o, rt).toString(16)}`;
     if (isStringBuilder(o)) return o.fields.value.s;
     if (isJObject(o)) {
-      const m = findMethods(o.cls, 'toString').find(x => x.paramTypes.length === 0 && !x.static);
+      // inherited：Object から継いだ toString() そのもの（super.toString()。書き換えたものは呼ばない）
+      const m = !(inherited && o === v) && findMethods(o.cls, 'toString').find(x => x.paramTypes.length === 0 && !x.static);
       if (m) {
         const { depth, callDepth, loc } = currentDepths(rt);
         noteHeapWrite();   // 組み込みのメソッドの途中からの呼び戻し（ADR-014。bctx.call と同じ）
@@ -508,7 +511,9 @@ export function stringOf(v, rt) {
       if (conc !== null) return conc;
       // record の toString（Point[x=1, y=2]。ADR-020）
       if (o.cls.record) return `${o.cls.name}[${o.cls.record.map(c => `${c.name}=${stringOf(o.fields[c.name], rt)}`).join(', ')}]`;
-      return `${o.cls.binaryName}@${identityHash(o, rt).toString(16)}`;
+      // 本物は 名前@hashCode() の 16 進。hashCode() を書き換えていれば、その値
+      const own = rt.recorder && findMethods(o.cls, 'hashCode').some(x => x.paramTypes.length === 0 && !x.static && x.body);
+      return `${o.cls.binaryName}@${own ? (javaHashCode(o, rt) >>> 0).toString(16) : identityHash(o, rt).toString(16)}`;
     }
     if (isArray(o)) return `${arrayDescriptor(o.__jelem)}@${identityHash(o, rt).toString(16)}`;
     if (isClass(o)) return `class ${o.name}`;
@@ -525,7 +530,7 @@ export function javaEquals(a, b, rt) {
   if (isMap(a)) return callMapMethod(a, 'equals', [b], rt.bctx) === true;
   if (isSet(a)) return callSetMethod(a, 'equals', [b], rt.bctx) === true;
   if (isEntry(a)) return entryEquals(a, b, rt.bctx);
-  if (isArray(a) || isLambda(a)) return a === b;
+  if (isArray(a) || isLambda(a) || isBuiltin(a)) return a === b;   // getClass() の値・Random などは Object の equals
   if (isJObject(a)) {
     const m = findMethods(a.cls, 'equals').find(x => !x.static && x.paramTypes.length === 1 && x.paramTypes[0] === 'Object');
     if (m) {
@@ -922,7 +927,7 @@ function* construct(cls, obj, args, rt, depth, callDepth, loc, signature) {
     return;
   }
   if (cls.builtin) {
-    if (cls !== ObjectClass && isString(args[0])) obj.fields.message = args[0];
+    if (cls !== ObjectClass && isString(args[0])) { noteHeapWrite(); obj.fields.message = args[0]; }   // 2 段に継いだ例外では、外側のコンストラクタの this も変わる
     return;
   }
   if (cls.ctors.length === 0) {
@@ -950,6 +955,7 @@ function argDistance(v, t) {
     case 'short': case 'byte': return -1;
     case 'boolean': return isBool(v) ? 0 : -1;
     case 'String': return v === null || isString(v) ? 0 : -1;
+    case 'Class': return v === null || v?.javaClass ? 0 : -1;
     case 'Object': return v === null ? 1 : isJObject(v) || Array.isArray(v) || isString(v) ? 1 : 5;   // プリミティブは包んで渡す
     // T extends Comparable<T> を消去した型（ADR-015）：文字列・数・文字・真偽値の箱と、Comparable を実装したクラス
     case 'Comparable': return v === null || isString(v) || isNumeric(v) || isBool(v) || (isJObject(v) && isSubtypeName(v.cls, 'Comparable')) ? 1 : -1;
@@ -2352,10 +2358,10 @@ function* evalCall(node, env, rt, d, callDepth) {
   // super.m(…)：上のクラスのメソッドを、オーバーライドを経由せずに呼ぶ
   if (callee.object.type === 'Super') {
     const sup = ctx.cls.superClass;
-    const cands = sup.builtin ? [] : findMethods(sup, name);
+    const cands = findMethods(sup, name);
     recordCallee(() => (cands.length ? methodValue(rt, cands) : nativeValue(rt, name)));
     const args = yield* evArgs();
-    if (sup.builtin) return objectMethod(ctx.thisObj, name, args, rt, node.loc);
+    if (!cands.length) return objectMethod(ctx.thisObj, name, args, rt, node.loc);
     return yield callMethod(chooseMethod(cands, args, node.loc, name, node.signature), ctx.thisObj, args, rt, d, callDepth, node.loc, callInfo(node, env));
   }
 
@@ -2389,6 +2395,8 @@ function* invokeOn(obj, name, args, node, env, rt, d, callDepth) {
 
 function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
   const callee = node.callee;
+  if (name === 'getClass' && !args.length && obj !== null && !isClass(obj)) return classValue(obj, rt, node.loc);   // ADR-029
+  if (isBuiltin(obj) && !(name in obj.members) && /^(equals|hashCode|toString)$/.test(name)) return objectMethod(obj, name, args, rt, node.loc);   // Class・Random などの物が Object から継いだもの
   if (isBuiltin(obj)) {
     const f = obj.members[name];
     if (typeof f !== 'function') throw compileError(`${obj.name}.${name}(…) はありません（まだ対応していないメソッドかもしれません）`, callee.loc, 'cannot find symbol');
@@ -2528,10 +2536,10 @@ function* invokeOnInner(obj, name, args, node, env, rt, d, callDepth) {
 }
 
 /** 中身を書き換えない組み込みのクラス（static のメソッドだけ。値を作って返す） */
-const PURE_CLASSES = new Set(['Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
+const PURE_CLASSES = new Set(['Class', 'Math', 'Integer', 'Long', 'Double', 'Character', 'String', 'List', 'Map', 'Set', 'Comparator',
   'Stream', 'IntStream', 'Optional', 'Collectors']);
 /** ArrayList・HashMap・StringBuilder などの、読むだけのメソッド */
-const READ_ONLY = new Set(['get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
+const READ_ONLY = new Set(['getClass', 'get', 'size', 'isEmpty', 'contains', 'containsKey', 'containsValue', 'getOrDefault', 'indexOf',
   'peek', 'element', 'getFirst', 'getLast', 'peekFirst', 'peekLast', 'empty', 'search',
   'lastIndexOf', 'equals', 'hashCode', 'toString', 'length', 'charAt', 'stream', 'getKey', 'getValue', 'first', 'last',
   'firstKey', 'lastKey', 'keySet', 'values', 'entrySet', 'subList', 'substring', 'compareTo', 'iterator']);
@@ -2589,10 +2597,50 @@ function calleeValue(obj, name, rt) {
   return nativeValue(rt, name);
 }
 
+/** 型の名前（要素の型・自作のクラス）→ getClass().getName() の形 */
+function binaryTypeName(t, rt) {
+  const b = baseType(t), cls = rt.classes.get(b) ?? BUILTIN_CLASSES.get(b);
+  if (cls) return cls.binaryName;
+  return BOXES[b] || /^(String|Object|Number|StringBuilder|Class)$/.test(b) ? `java.lang.${b}` : `java.util.${b}`;
+}
+/** 値のクラスの名前（getClass().getName()）と短い名前（getSimpleName()）。分からないものは null（ADR-029） */
+function classNames(v, rt) {
+  if (isArray(v)) {
+    const elem = v.__jelem.replace(/<.*>/, ''), base = elem.replace(/(\[\])+$/, ''), dims = '['.repeat((elem.length - base.length) / 2 + 1);
+    const cls = rt.classes.get(base);
+    return { name: dims + (DESCRIPTORS[base] ?? `L${binaryTypeName(base, rt)};`), simple: `${cls?.anon ? '' : base}[]${elem.slice(base.length)}` };
+  }
+  // List.of・keySet() など、本物では内部のクラスになる値は、名前を決められない（作り方・大きさで変わる）
+  let name = null;
+  if (v?.__jlist === 'Arrays.asList') name = 'java.util.Arrays$ArrayList';
+  else if (isList(v)) name = /^(List|Collection)$/.test(v.__jlist) ? null : `java.util.${v.__jlist}`;
+  else if (isSet(v)) name = v.__jset === 'Set' || v.__jview ? null : `java.util.${v.__jset}`;
+  else if (isMap(v)) name = v.kind === 'Map' ? null : v.kind === 'ConcurrentHashMap' ? 'java.util.concurrent.ConcurrentHashMap' : `java.util.${v.kind}`;
+  else if (isOptional(v)) name = `java.util.${v.kind}`;
+  else if (isJObject(v)) name = CONCURRENT_CLASSES.has(v.cls) && v.cls.name === 'ExecutorService' ? null : v.cls.binaryName;
+  else if (isBuiltin(v)) name = v.name === 'Class' ? 'java.lang.Class' : /^(Scanner|Random)$/.test(v.name) ? `java.util.${v.name}` : null;
+  else if (isString(v) || isNumeric(v) || isBool(v)) name = runtimeClassName(v);
+  return name && { name, simple: v.cls?.anon ? '' : name.replace(/^.*[.$]/, '') };
+}
+/** getClass() の値（Class）。同じクラスなら同じ物（== で比べられる。ADR-029） */
+function classValue(v, rt, loc) {
+  const names = classNames(v, rt);
+  if (!names) throw compileError(`この値（${typeName(v)}）の getClass() はまだ対応していません`, loc, 'getClass() of this value is not supported yet');
+  rt.classValues ??= new Map();
+  if (!rt.classValues.has(names.name)) {
+    const c = new JBuiltin('Class', { getName: () => rt.intern(names.name), getSimpleName: () => rt.intern(names.simple) });
+    c.javaClass = names.name;
+    c.toString = () => `class ${names.name}`;
+    rt.classValues.set(names.name, c);
+  }
+  return rt.classValues.get(names.name);
+}
+
 /** Object・Throwable から受け継ぐメソッド */
 function objectMethod(obj, name, args, rt, loc) {
   switch (name) {
-    case 'toString': return makeString(stringOf(obj, rt));
+    case 'getClass': return classValue(obj, rt, loc);
+    case 'toString': return makeString(stringOf(obj, rt, true));
     // record は成分で比べる（javaEquals・javaHashCode。ほかのクラスは同一性。ADR-020）
     case 'equals': return obj.cls?.record ? javaEquals(obj, args[0], rt) : obj === args[0];
     case 'hashCode': return obj.cls?.record ? javaHashCode(obj, rt) : identityHash(obj, rt);

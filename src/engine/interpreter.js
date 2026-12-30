@@ -18,7 +18,7 @@ import {
 } from 'js-interpreter/core';
 import {
   JavaError, JavaCompileError, makeDouble, makeChar, makeString, makeArray, javaCloneHook,
-  isInt, isLong, isDouble, isChar, isBool, isString, isArray, isList, isSet, isMap, isEntry, isLambda, isNumeric, num, makeList, BOXES, baseType, boxType,
+  isInt, isLong, isDouble, isChar, isBool, isString, isArray, isCharArray, charsRange, isList, isSet, isMap, isEntry, isLambda, isNumeric, num, makeList, BOXES, baseType, boxType,
   coerce, defaultValue, isPrimitiveType, isArrayType, elemTypeOf, javaStr, typeName,
 } from './values.js';
 import {
@@ -298,6 +298,19 @@ const arrayKind = (arrType) => {
 
 // ── 実行の準備 ────────────────────────────────────────────────────────────────
 
+/**
+ * extends・implements に書いた、このツールが継げない Java のクラス・インターフェース（class L<T> extends LinkedList<T>・implements LongSupplier）。
+ * Java にある名前なら「まだ対応していません」、なければ書き間違い（ADR-034。台帳 XR-085）
+ */
+function missingSuper(kind, t, loc, imports) {
+  const base = baseType(t), pkg = packageOf(base, imports);
+  if (pkg) {
+    return compileError(`${base}（${pkg}.${base}）を${kind === 'class' ? '継ぐ（extends）' : '実装する・継ぐ（implements・extends）'}書き方は、このツールはまだ対応していません`, loc,
+      `${kind === 'class' ? 'extending' : 'implementing'} ${pkg}.${base} is not supported yet`);
+  }
+  return compileError(`${kind === 'class' ? 'クラス' : 'インターフェース'} ${kind === 'class' ? t : base} が見つかりません`, loc, 'cannot find symbol');
+}
+
 /** AST のクラス宣言から JClass を作る */
 export function buildClasses(ast) {
   const classes = new Map();
@@ -324,13 +337,13 @@ export function buildClasses(ast) {
     }
     if (decl.superClass) {
       const sup = classes.get(baseType(decl.superClass.name)) ?? BUILTIN_CLASSES.get(baseType(decl.superClass.name));
-      if (!sup) throw compileError(`クラス ${decl.superClass.name} が見つかりません`, decl.superClass.loc, 'cannot find symbol');
+      if (!sup) throw missingSuper('class', decl.superClass.name, decl.superClass.loc, ast.imports);
       cls.superClass = sup;
     } else cls.superClass = cls.kind === 'interface' ? null : ObjectClass;
     // implements・インターフェースの extends（Comparable は組み込みのインターフェース。ADR-008）
     cls.interfaces = (decl.interfaces ?? []).map(t => {
       const i = classes.get(baseType(t)) ?? BUILTIN_CLASSES.get(baseType(t));
-      if (!i) throw compileError(`インターフェース ${baseType(t)} が見つかりません`, decl.loc, 'cannot find symbol');
+      if (!i) throw missingSuper('interface', t, decl.loc, ast.imports);
       return i;
     });
     // enum の定数は、その enum の型の static final フィールド（初期化は ensureInit が定数を作って行う）
@@ -2339,7 +2352,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       const name = node.callee.name;
       if ((name === 'ArrayList' || name === 'StringBuilder') && !rt.classes.has(name)) {
-        const args = yield* evAll(node.arguments);
+        const args = charsAsInts(yield* evAll(node.arguments));
         if (name === 'StringBuilder') return makeStringBuilder(args, rt.bctx);
         // new ArrayList<>()・new ArrayList<>(容量)・new ArrayList<>(別のリスト)。要素の型は静的な検査が付けた印（ADR-007）
         if (args[0] === null) throw new JavaError('NullPointerException', null, node.loc);
@@ -2347,7 +2360,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       // LinkedList・Stack・ArrayDeque・PriorityQueue。要素の型は静的な検査が付けた印（ADR-019）
       if (QUEUE_KINDS.has(name) && !rt.classes.has(name)) {
-        const args = yield* evAll(node.arguments);
+        const args = charsAsInts(yield* evAll(node.arguments));
         try {
           return constructQueue(name, args, node.elemType ?? null, rt.bctx);
         } catch (e) {
@@ -2357,7 +2370,7 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       // HashMap・TreeMap・LinkedHashMap・HashSet・TreeSet・LinkedHashSet。型引数は静的な検査が付けた印（ADR-009）
       if ((MAP_KINDS.has(name) || SET_KINDS.has(name)) && name !== 'Map' && name !== 'Set' && !rt.classes.has(name)) {
-        const args = yield* evAll(node.arguments);
+        const args = charsAsInts(yield* evAll(node.arguments));
         const ta = node.typeArgs ?? [];
         try {
           if (MAP_KINDS.has(name)) return constructMap(name, args, { keyType: ta[0] ?? null, valType: ta[1] ?? null }, rt.bctx);
@@ -2385,13 +2398,17 @@ function* _eval(node, env, rt, depth, callDepth) {
       }
       if (name === 'Random' && !rt.classes.has('Random')) {
         // new Random()・new Random(種)（ADR-022）
-        const args = yield* evAll(node.arguments);
+        const args = charsAsInts(yield* evAll(node.arguments));
         return createRandom(args.length ? args[0] : null);
       }
       if (name === 'String' && !rt.classes.has('String')) {
         // new String(…) は、中身が同じでも別のオブジェクト（== が false になる）
         const args = yield* evAll(node.arguments);
-        if (args.length > 1) throw compileError('new String(…) の引数は 0 個か 1 個です', node.loc, 'no suitable constructor found for String');
+        // new String(char[])・new String(char[], 始まり, 個数) は、文字を並べた文字列（台帳 XR-082）
+        if (isCharArray(args[0]) && (args.length === 1 || args.length === 3)) {
+          try { return makeString(charsRange(args[0], args[1] ?? 0, args[2] ?? args[0].length)); } catch (e) { if (e instanceof JavaError && !e.loc) e.loc = node.loc; throw e; }
+        }
+        if (args.length > 1) throw compileError('new String(…) に渡せるのは、なし・文字列・char の配列・char の配列と始まりと個数 です', node.loc, 'no suitable constructor found for String');
         return makeString(args.length ? stringOf(args[0], rt) : '');
       }
       const cls = rt.classes.get(name) ?? BUILTIN_CLASSES.get(name);
@@ -2752,6 +2769,9 @@ function calleeValue(obj, name, rt) {
 }
 
 /** 組み込みの型の、java.util でないパッケージ（BUILTIN_CLASSES にないもの） */
+/** 組み込みのクラスのコンストラクタの引数：char を渡せるのは int（容量・種）の所だけなので、文字コードの int にする（台帳 XR-082） */
+const charsAsInts = (args) => args.map(a => (isChar(a) ? a.code : a));
+
 const LANG_NAMES = /^(Integer|Long|Double|Character|Boolean|Short|Byte|Float|String|Object|Number|StringBuilder|Class|Math|System|Void)$/;
 const STREAM_NAMES = /^(Stream|IntStream|DoubleStream|Collectors)$/;
 /** 組み込みの型のうちインターフェース（println(List.class) は interface java.util.List） */

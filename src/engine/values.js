@@ -157,6 +157,16 @@ export function typeName(v) {
 /** 可変長引数の並び：List.of(配列)・Set.of(配列)・Stream.of(配列) は、参照型の配列 1 つなら、その要素の並び（int[] などは 1 つの値。ADR-038 で直した） */
 export const varargs = (args) => (args.length === 1 && isArray(args[0]) && !isPrimitiveType(args[0].__jelem) ? [...args[0]] : args);
 
+/** char[] か（new String(char[])・append(char[]) は、文字を並べた文字列にする。台帳 XR-082） */
+export const isCharArray = (v) => isArray(v) && v.__jelem === 'char';
+/** char[] の文字を並べた JS の文字列 */
+export const charsText = (a) => a.map(c => String.fromCharCode(c.code)).join('');
+/** char[] の off から count 個（new String(t, off, count)・String.valueOf(t, off, count)。範囲の外は本物と同じ文面の例外） */
+export function charsRange(a, off, count) {
+  if (off < 0 || count < 0 || off + count > a.length) throw new JavaError('StringIndexOutOfBoundsException', `Range [${off}, ${off} + ${count}) out of bounds for length ${a.length}`);
+  return charsText(a.slice(off, off + count));
+}
+
 /** 配列を作る（要素の型の印を付ける） */
 export function makeArray(elemType, items) {
   const a = [...items];

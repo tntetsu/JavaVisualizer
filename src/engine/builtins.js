@@ -9,7 +9,7 @@
  */
 import {
   JavaError, makeDouble, makeChar, makeString, makeArray, makeAsList, isPrimitiveType,
-  isInt, isLong, isDouble, isChar, isBool, isString, isArray, num, doubleToString, shortestDecimal,
+  isInt, isLong, isDouble, isChar, isBool, isString, isArray, isCharArray, charsText, charsRange, coerce, num, doubleToString, shortestDecimal,
 } from './values.js';
 
 import { isBigInteger, BIGINTEGER_STATIC } from './bigint.js';
@@ -246,6 +246,7 @@ export function parseDoubleJava(s) {
 const sioobe = (msg) => new JavaError('StringIndexOutOfBoundsException', msg);
 
 function needInt(v, what) {
+  if (isChar(v)) return v.code;   // char を渡すと、文字コードの int になる（台帳 XR-082）
   if (!isInt(v)) throw argErr(`${what}: int が必要です`);
   return v;
 }
@@ -269,8 +270,8 @@ export function callStringMethod(str, name, args, ctx) {
     }
     case 'indexOf': case 'lastIndexOf': {
       const t = isChar(a0) ? String.fromCharCode(a0.code) : isInt(a0) ? String.fromCodePoint(a0) : ctx.str(a0);
-      if (name === 'indexOf') return args.length > 1 ? s.indexOf(t, Math.max(0, args[1])) : s.indexOf(t);
-      return args.length > 1 ? s.lastIndexOf(t, args[1]) : s.lastIndexOf(t);
+      if (name === 'indexOf') return args.length > 1 ? s.indexOf(t, Math.max(0, num(args[1]))) : s.indexOf(t);
+      return args.length > 1 ? s.lastIndexOf(t, num(args[1])) : s.lastIndexOf(t);
     }
     case 'equals': return isString(a0) && a0.s === s;
     case 'equalsIgnoreCase': return isString(a0) && a0.s.toLowerCase() === s.toLowerCase();
@@ -294,8 +295,9 @@ export function callStringMethod(str, name, args, ctx) {
     case 'stripTrailing': return S(stripTrailing(s));
     case 'concat': return S(s + a0.s);
     case 'repeat': {
-      if (a0 < 0) throw argErr(`count is negative: ${a0}`);
-      return S(s.repeat(a0));
+      const n = needInt(a0, 'repeat');
+      if (n < 0) throw argErr(`count is negative: ${n}`);
+      return S(s.repeat(n));
     }
     case 'replace': {
       const f = isChar(a0) ? String.fromCharCode(a0.code) : a0.s;
@@ -307,7 +309,7 @@ export function callStringMethod(str, name, args, ctx) {
       if (a0 === null) throw new JavaError('NullPointerException', null);
       const re = javaRegExp(a0.s);
       if (!re) ctx.unsupported(`正規表現「${a0.s}」`, `the regular expression "${a0.s}"`);
-      return makeArray('String', splitJava(s, re, args.length > 1 ? args[1] : 0).map(S));
+      return makeArray('String', splitJava(s, re, args.length > 1 ? num(args[1]) : 0).map(S));
     }
     case 'hashCode': {
       let h = 0;
@@ -408,10 +410,17 @@ function nextBits(bits) {
 }
 resetRandom();
 
+/** Character.toUpperCase・toLowerCase：char なら char、int（コードポイント）なら int を返す。1 文字にならない変換（ß → SS）は、本物と同じくそのまま */
+function caseOf(c, f) {
+  const t = String.fromCodePoint(num(c))[f]();
+  // 小文字が 2 文字になるもの（İ → i と結合文字）は、本物は 1 文字目
+  const code = [...t].length === 1 || f === 'toLowerCase' ? t.codePointAt(0) : num(c);
+  return isChar(c) ? makeChar(code) : code;
+}
+
 /** println(char[]) は文字を並べて出す（ほかの配列は [I@… の形） */
 function printArg(v) {
-  if (isArray(v) && v.__jelem === 'char') return makeString(v.map(c => String.fromCharCode(c.code)).join(''));
-  return v;
+  return isCharArray(v) ? makeString(charsText(v)) : v;
 }
 
 export function createBuiltins() {
@@ -451,13 +460,14 @@ export function createBuiltins() {
       MAX_VALUE: 2147483647, MIN_VALUE: -2147483648,
       parseInt: ([s, r]) => parseIntJava(s, r ?? 10),
       valueOf: ([s, r]) => (isString(s) || s === null ? parseIntJava(s, r ?? 10) : num(s)),
-      toString: ([v, r]) => S(r ? (v < 0 ? '-' : '') + Math.abs(v).toString(r) : String(v)),
-      toBinaryString: ([v]) => S((v >>> 0).toString(2)),
-      toHexString: ([v]) => S((v >>> 0).toString(16)),
-      compare: ([a, b]) => (a < b ? -1 : a > b ? 1 : 0),
-      sum: ([a, b]) => (a + b) | 0,
-      max: ([a, b]) => Math.max(a, b),
-      min: ([a, b]) => Math.min(a, b),
+      // 引数は int。char を渡すと文字コードの int になる（num。台帳 XR-082）
+      toString: ([v, r]) => S(r ? (num(v) < 0 ? '-' : '') + Math.abs(num(v)).toString(num(r)) : String(num(v))),
+      toBinaryString: ([v]) => S((num(v) >>> 0).toString(2)),
+      toHexString: ([v]) => S((num(v) >>> 0).toString(16)),
+      compare: ([a, b]) => (num(a) < num(b) ? -1 : num(a) > num(b) ? 1 : 0),
+      sum: ([a, b]) => (num(a) + num(b)) | 0,
+      max: ([a, b]) => Math.max(num(a), num(b)),
+      min: ([a, b]) => Math.min(num(a), num(b)),
     })],
     ['Long', new JBuiltin('Long', {
       MAX_VALUE: 9223372036854775807n, MIN_VALUE: -9223372036854775808n,
@@ -483,18 +493,20 @@ export function createBuiltins() {
     ['Character', new JBuiltin('Character', {
       valueOf: ([c]) => c,
       toString: ([c]) => S(String.fromCodePoint(num(c))),
-      isDigit: ([c]) => /\p{Nd}/u.test(String.fromCharCode(c.code)),
-      isLetter: ([c]) => /\p{L}/u.test(String.fromCharCode(c.code)),
-      isLetterOrDigit: ([c]) => /[\p{L}\p{Nd}]/u.test(String.fromCharCode(c.code)),
-      isUpperCase: ([c]) => /\p{Lu}/u.test(String.fromCharCode(c.code)),
-      isLowerCase: ([c]) => /\p{Ll}/u.test(String.fromCharCode(c.code)),
+      // どれも char でも、コードポイントの int でも（isLetter(90)。台帳 XR-082）
+      isDigit: ([c]) => /\p{Nd}/u.test(String.fromCodePoint(num(c))),
+      isLetter: ([c]) => /\p{L}/u.test(String.fromCodePoint(num(c))),
+      isLetterOrDigit: ([c]) => /[\p{L}\p{Nd}]/u.test(String.fromCodePoint(num(c))),
+      isUpperCase: ([c]) => /\p{Lu}/u.test(String.fromCodePoint(num(c))),
+      isLowerCase: ([c]) => /\p{Ll}/u.test(String.fromCodePoint(num(c))),
       isWhitespace: ([c]) => isJavaWhitespace(String.fromCodePoint(num(c))),   // char でも、コードポイントの int でも
-      toUpperCase: ([c]) => makeChar(String.fromCharCode(c.code).toUpperCase().charCodeAt(0)),
-      toLowerCase: ([c]) => makeChar(String.fromCharCode(c.code).toLowerCase().charCodeAt(0)),
-      getNumericValue: ([c]) => { const d = parseInt(String.fromCharCode(c.code), 36); return Number.isNaN(d) ? -1 : d; },
+      toUpperCase: ([c]) => caseOf(c, 'toUpperCase'),
+      toLowerCase: ([c]) => caseOf(c, 'toLowerCase'),
+      getNumericValue: ([c]) => { const d = parseInt(String.fromCodePoint(num(c)), 36); return Number.isNaN(d) ? -1 : d; },
     })],
     ['String', new JBuiltin('String', {
-      valueOf: ([v], ctx) => S(ctx.str(printArg(v))),
+      // valueOf(char[])・valueOf(char[], 始まり, 個数)（台帳 XR-082）
+      valueOf: ([v, off, count], ctx) => S(off === undefined ? ctx.str(printArg(v)) : charsRange(v, off, count)),
       format: (args, ctx) => S(javaFormat(args[0].s, args.slice(1), ctx)),
       join: ([sep, ...rest], ctx) => {
         const items = rest.length === 1 && Array.isArray(rest[0]) ? rest[0] : rest;
@@ -551,8 +563,9 @@ export function createBuiltins() {
       // Arrays.fill(配列, 値)・(配列, 始め, 終わり, 値)
       fill: (args) => {
         const [a] = args;
-        if (args.length >= 4) a.fill(args[3], ...arrayRange(a, args[1], args[2]));
-        else a.fill(args[1]);
+        const v = coerce(args.at(-1), a.__jelem);   // 値は要素の型に広げる（double[] に int、int[] に char。台帳 XR-082）
+        if (args.length >= 4) a.fill(v, ...arrayRange(a, num(args[1]), num(args[2])));
+        else a.fill(v);
         return undefined;
       },
     }, 'java.util')],
@@ -678,7 +691,8 @@ export function createRandom(s = null) {
   const nextDouble = () => (next(26) * 2 ** 27 + next(27)) * 2 ** -53;
   setSeed(s ?? BigInt(Math.floor(Math.random() * 2 ** 48)));
   return new JBuiltin('Random', {
-    nextInt: ([a, b] = []) => {
+    nextInt: (args = []) => {
+      const [a, b] = args.map(v => (isChar(v) ? v.code : v));   // char は文字コードの int
       if (a === undefined) return nextInt();
       if (b === undefined) {
         // nextInt(bound)：2 のべき乗なら掛け算、ほかは偏りが出る値を捨てて取り直す
@@ -717,6 +731,6 @@ export function createRandom(s = null) {
       nextGaussian = v2 * mul;
       return makeDouble(v1 * mul);
     },
-    setSeed: ([v]) => { setSeed(v); return undefined; },
+    setSeed: ([v]) => { setSeed(isChar(v) ? v.code : v); return undefined; },
   }, 'java.util');
 }

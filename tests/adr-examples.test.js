@@ -1942,6 +1942,17 @@ test('ADR-034 例 4：ほかのライブラリの import から来た名前は�
   }
 });
 
+test('ADR-034 例 6（台帳 XR-085）：AbstractMap.SimpleEntry・implements LongSupplier・extends LinkedList<T> は未対応、書き間違いの extends はつづりの注意（日英）', () => {
+  saysJaEn(`import java.util.*;\n${main('        Map.Entry<String, Integer> e = new AbstractMap.SimpleEntry<String, Integer>("a", 1);')}`,
+    'AbstractMap.SimpleEntry は Java にはありますが、このツールはまだ対応していません', 'AbstractMap.SimpleEntry exists in Java, but it is not supported yet');
+  saysJaEn(`import java.util.function.LongSupplier;\n${withMethods('    static class C implements LongSupplier { public long getAsLong() { return 5L; } }', '')}`,
+    'LongSupplier（java.util.function.LongSupplier）を実装する・継ぐ（implements・extends）書き方は、このツールはまだ対応していません', 'implementing java.util.function.LongSupplier is not supported yet');
+  saysJaEn(`import java.util.*;\n${withMethods('    static class L<T> extends LinkedList<T> { }', '')}`,
+    'LinkedList（java.util.LinkedList）を継ぐ（extends）書き方は、このツールはまだ対応していません', 'extending java.util.LinkedList is not supported yet');
+  saysJaEn(withMethods('    static class L extends Foo<String> { }', ''), 'クラス Foo<String> が見つかりません', 'cannot find symbol');
+  saysJaEn(withMethods('    static class L implements Bar<String> { }', ''), 'インターフェース Bar が見つかりません', 'cannot find symbol');
+});
+
 test('ADR-034 例 5：パッケージ名から書いた java.util.concurrent.Executors が動く', () => {
   assert.deepEqual(output(main('        var p = java.util.concurrent.Executors.newFixedThreadPool(1);\n        p.submit(() -> System.out.println("run"));\n        p.shutdown();')), ['run']);
 });

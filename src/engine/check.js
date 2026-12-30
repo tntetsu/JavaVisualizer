@@ -62,7 +62,7 @@ function captureType(t, classes) {
     if (!w) return a;
     const name = `CAP#${++capCount}`;
     const declared = tps[i]?.bound ?? null;
-    captures.set(name, { upper: (w.kind === 'extends' ? w.bound : declared) ?? 'Object', lower: w.kind === 'super' ? w.bound : null, wild: a });
+    captures.set(name, { upper: (w.kind === 'extends' && w.bound !== 'Object' ? w.bound : declared) ?? 'Object', lower: w.kind === 'super' ? w.bound : null, wild: a });
     return name;
   }).join(',')}>`;
 }
@@ -227,14 +227,23 @@ function fiDescriptor(t0, classes) {
     return abs.length === 1 ? abs[0] : null;
   }
   if (!cls || cls.kind !== 'interface') return null;
-  const abs = lookupOrder(cls).flatMap(k => [...k.methods.values()].flat()).filter(m => !m.body && !m.static);
-  if (abs.length !== 1) return null;
+  const order = lookupOrder(cls);
+  const abs = order.flatMap(k => [...k.methods.values()].flat()).filter(m => !m.body && !m.static);
+  // 組み込みの関数型インターフェースを継いだもの（interface R<F> extends Function<R<F>, F> { }）は、その抽象メソッド（台帳 XR-082）
+  const inherited = order.filter(k => k.builtin && k.name !== 'Object')
+    .flatMap(k => builtinAbstracts(k.name, superTypeArgs(cls, k.name, t) ?? []))
+    .filter(a => !order.some(k => !k.builtin && (k.methods.get(a.name) ?? []).some(m => !m.static && m.paramTypes.length === a.params.length)));
+  if (abs.length === 0 && inherited.length === 1) return { throws: [], ...inherited[0] };
+  if (abs.length !== 1 || inherited.length) return null;
   // 総称のインターフェース（Transformer<String, Integer>）は、型引数で置き換える（ADR-025）
   const k = abs[0].cls;
   const map = k?.typeParams?.length ? classTypeMap(k.typeParams, k === cls ? t : superView(cls, k, t)) : null;
   const sub = (x) => (map && x ? substType(x, map) : x);
   return { name: abs[0].name, params: abs[0].paramTypes.map(sub), ret: sub(abs[0].returnType), throws: abs[0].throws ?? [] };
 }
+
+/** よく使う、Java のクラスの中のクラス（まだ対応していない。名前 → 外側のクラス） */
+const NESTED_JDK = { SimpleEntry: 'AbstractMap', SimpleImmutableEntry: 'AbstractMap' };
 
 /** ストリーム・Optional の型（ADR-011） */
 const STREAM_TYPES = new Set(['Stream', 'IntStream', 'DoubleStream', 'Optional', 'OptionalInt', 'OptionalDouble']);
@@ -474,7 +483,9 @@ const STATIC_RETURNS = {
   Character: {
     valueOf: 'Character', toString: 'String',
     isDigit: 'boolean', isLetter: 'boolean', isLetterOrDigit: 'boolean', isUpperCase: 'boolean', isLowerCase: 'boolean',
-    isWhitespace: 'boolean', toUpperCase: 'char', toLowerCase: 'char', getNumericValue: 'int',
+    isWhitespace: 'boolean', getNumericValue: 'int',
+    // toUpperCase(int)・toLowerCase(int) は int を返す（コードポイント）
+    toUpperCase: ([t]) => (unboxType(t ?? 'char') === 'char' ? 'char' : 'int'), toLowerCase: ([t]) => (unboxType(t ?? 'char') === 'char' ? 'char' : 'int'),
   },
   String: { valueOf: 'String', format: 'String', join: 'String' },
   Arrays: {
@@ -830,6 +841,28 @@ function checkFlow(body, params) {
     switch (e.type) {
       case 'Identifier': use(e.name, e.loc, da); return da;
       case 'Literal': case 'ThisExpression': case 'Super': return da;
+      case 'LambdaExpression': {
+        // ラムダ式の本体が使う外側の変数は、ラムダ式を書いた所で値が入っていること（台帳 XR-082）
+        const own = new Set((e.params ?? []).map(p => p?.name ?? p?.id?.name));
+        const walk = (n) => {
+          if (!n || typeof n !== 'object') return;
+          if (Array.isArray(n)) { n.forEach(walk); return; }
+          if (n.type === 'VariableDeclarator') own.add(n.id.name);
+          if (n.type === 'ForOfStatement') own.add(n.left.name);
+          if (n.type === 'CatchClause' || n.param?.name) own.add(n.param?.name);
+          if (n.type === 'LambdaExpression') for (const p of n.params ?? []) own.add(p?.name ?? p?.id?.name);
+          if (n.type === 'Identifier') { if (!own.has(n.name)) use(n.name, n.loc, da); return; }
+          for (const k of Object.keys(n)) {
+            if (k === 'loc' || k === 'end' || k === 'range') continue;
+            if (k === 'property' && n.type === 'MemberExpression' && !n.computed) continue;   // x.name の name は変数ではない
+            if (k === 'callee' && n.type === 'CallExpression' && n.callee.type === 'Identifier') continue;   // f(…) の f はメソッド
+            if (k === 'left' && n.type === 'AssignmentExpression' && n.operator === '=' && n.left.type === 'Identifier') continue;
+            walk(n[k]);
+          }
+        };
+        walk(e.body);
+        return da;
+      }
       case 'AssignmentExpression':
         if (e.left.type === 'Identifier') {
           if (e.operator !== '=') use(e.left.name, e.left.loc, da);
@@ -931,16 +964,22 @@ function checkFlow(body, params) {
         for (const c of s.cases) block(c.consequent, d === ALL ? d : union(d, assignedNames(s.cases)));
         if (!s.cases.some(c => c.default)) return d;
         // default があれば、各 case から（break のない case は次の case へ続けて）入る変数の共通部分が入っている
+        // return・throw だけで終わる case（default: throw …）からは switch の後へ来ないので、数えない（台帳 XR-082）
         let common = null;
         s.cases.forEach((c, i) => {
           const names = new Set();
           for (let j = i; j < s.cases.length; j++) {
-            assignedNames(s.cases[j].consequent, names);
-            if (s.arrow || !s.cases[j].consequent.every(canComplete)) break;
+            const body = s.cases[j].consequent;
+            assignedNames(body, names);
+            if (!body.every(canComplete)) {
+              if (!hasBreak(body, s.labels)) return;
+              break;
+            }
+            if (s.arrow) break;
           }
           common = common === null ? names : new Set([...common].filter(x => names.has(x)));
         });
-        return union(d, common ?? new Set());
+        return common === null ? ALL : union(d, common);
       }
       case 'TryStatement': {
         let out = stmt(s.block, da);
@@ -960,6 +999,166 @@ function checkFlow(body, params) {
   }
 
   stmt(body, new Set(params));
+  checkBlankFinals(body);
+}
+
+/**
+ * 初期化子のない final のローカル変数（final int u;）に、値を 2 回入れていないかを調べる（JLS 16 章の「確実に未代入」の簡略版。台帳 XR-082）。
+ * 状態は「もう値が入っているかもしれない変数の集合」。DEAD は「ここには来ない」（return・break のあと）で、合わせるときは相手になる。
+ * 誤ってエラーにしないことを優先する（try の中の break・ラムダ式の中は見ない）
+ */
+function checkBlankFinals(body) {
+  const blank = new Set();   // 初期化子のない final の変数の名前
+  const DEAD = null;
+  const join = (a, b) => (a === DEAD ? b : b === DEAD ? a : new Set([...a, ...b]));
+  const frames = [];   // break・continue の行き先（ループ・switch・ラベルの付いた文）
+
+  const assign = (name, loc, pa) => {
+    if (pa === DEAD || !blank.has(name)) return pa;
+    if (pa.has(name)) {
+      throw err(`final の変数 ${name} には、もう値が入っているかもしれません（final の変数に値を入れられるのは 1 回だけです）`, loc, `variable ${name} might already have been assigned`);
+    }
+    return new Set([...pa, name]);
+  };
+  /** 文の中で、名前 name に値を入れている最初の所 */
+  const firstAssign = (n, name) => {
+    if (!n || typeof n !== 'object') return null;
+    if (Array.isArray(n)) { for (const x of n) { const r = firstAssign(x, name); if (r) return r; } return null; }
+    if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === name) return n.left.loc;
+    if (n.type === 'UpdateExpression' && n.argument.type === 'Identifier' && n.argument.name === name) return n.argument.loc;
+    for (const k of Object.keys(n)) {
+      if (k === 'loc' || k === 'end' || k === 'range') continue;
+      const r = firstAssign(n[k], name);
+      if (r) return r;
+    }
+    return null;
+  };
+  /** ループの中で宣言した変数の名前（繰り返しのたびに新しい変数なので、ループの検査から外す） */
+  const declared = (n, out = new Set()) => {
+    if (!n || typeof n !== 'object') return out;
+    if (Array.isArray(n)) { n.forEach(x => declared(x, out)); return out; }
+    if (n.type === 'VariableDeclarator') out.add(n.id.name);
+    for (const k of Object.keys(n)) if (k !== 'loc' && k !== 'end' && k !== 'range') declared(n[k], out);
+    return out;
+  };
+  /** 繰り返しで戻る所に、ループの中で値を入れた final の変数が残っていないか */
+  const loopBack = (s, entry, back) => {
+    if (back === DEAD) return;
+    const inner = declared(s);
+    for (const name of back) {
+      if (entry.has(name) || !blank.has(name) || inner.has(name)) continue;
+      throw err(`final の変数 ${name} に、ループの中で値を入れています（繰り返すと 2 回入るので、final の変数には入れられません）`, firstAssign(s, name) ?? s.loc, `variable ${name} might be assigned in loop`);
+    }
+  };
+
+  function expr(e, pa) {
+    if (!e || typeof e !== 'object' || pa === DEAD) return pa;
+    if (Array.isArray(e)) return e.reduce((d, x) => expr(x, d), pa);
+    switch (e.type) {
+      case 'LambdaExpression': return pa;
+      case 'AssignmentExpression':
+        if (e.left.type === 'Identifier') return assign(e.left.name, e.left.loc, expr(e.right, pa));
+        return expr(e.right, expr(e.left, pa));
+      case 'UpdateExpression':
+        return e.argument.type === 'Identifier' ? assign(e.argument.name, e.argument.loc, pa) : expr(e.argument, pa);
+      case 'ConditionalExpression': { const c = expr(e.test, pa); return join(expr(e.consequent, c), expr(e.alternate, c)); }
+      case 'SwitchExpression': {
+        const d = expr(e.discriminant, pa);
+        return e.cases.reduce((out, c) => join(out, c.consequent.reduce((x, st) => stmt(st, x), d)), d);
+      }
+    }
+    let d = pa;
+    for (const k of Object.keys(e)) if (k !== 'loc' && k !== 'end' && k !== 'range') d = expr(e[k], d);
+    return d;
+  }
+
+  function decl(s, pa) {
+    let d = pa;
+    for (const v of s.declarations) {
+      if (v.init) d = expr(v.init, d);
+      if (s.kind === 'const' && !v.init) {
+        blank.add(v.id.name);
+        if (d !== DEAD && d.has(v.id.name)) { d = new Set(d); d.delete(v.id.name); }   // 別のブロックの同じ名前の変数
+      } else blank.delete(v.id.name);
+    }
+    return d;
+  }
+
+  function stmt(s, pa) {
+    if (!s || pa === DEAD) return pa;
+    const frame = { labels: (s.labels ?? []).map(l => l.name), loop: LOOP_TYPES.test(s.type), sw: s.type === 'SwitchStatement', breaks: DEAD, continues: DEAD };
+    frames.push(frame);
+    let out;
+    try { out = inner(s, pa, frame); } finally { frames.pop(); }
+    return join(out, frame.breaks);
+  }
+
+  function inner(s, pa, frame) {
+    switch (s.type) {
+      case 'BlockStatement': return s.body.reduce((d, x) => stmt(x, d), pa);
+      case 'VariableDeclaration': return decl(s, pa);
+      case 'ExpressionStatement': return expr(s.expression, pa);
+      case 'IfStatement': { const c = expr(s.test, pa); return join(stmt(s.consequent, c), s.alternate ? stmt(s.alternate, c) : c); }
+      case 'WhileStatement': {
+        const c = expr(s.test, pa);
+        loopBack(s, pa, join(stmt(s.body, c), frame.continues));
+        return isTrueLiteral(s.test) ? DEAD : c;
+      }
+      case 'DoWhileStatement': {
+        const c = expr(s.test, join(stmt(s.body, pa), frame.continues));
+        if (isTrueLiteral(s.test)) { loopBack(s, pa, c); return DEAD; }
+        if (!(s.test.type === 'Literal' && s.test.value === false)) loopBack(s, pa, c);   // while (false) は繰り返さない
+        return c;
+      }
+      case 'ForStatement': {
+        const d = !s.init ? pa : s.init.type === 'VariableDeclaration' ? decl(s.init, pa) : expr(s.init, pa);
+        const c = s.test ? expr(s.test, d) : d;
+        loopBack(s, d, expr(s.update, join(stmt(s.body, c), frame.continues)));
+        return !s.test || isTrueLiteral(s.test) ? DEAD : c;
+      }
+      case 'ForOfStatement': {
+        const d = expr(s.right, pa);
+        blank.delete(s.left.name);
+        loopBack(s, d, join(stmt(s.body, d), frame.continues));
+        return d;
+      }
+      case 'SwitchStatement': {
+        const d = expr(s.discriminant, pa);
+        let cur = DEAD, out = DEAD;
+        for (const c of s.cases) {
+          cur = c.consequent.reduce((x, st) => stmt(st, x), s.arrow ? d : join(d, cur));   // break のない case は次の case へ続く
+          if (s.arrow) out = join(out, cur);
+        }
+        if (!s.arrow) out = cur;
+        return s.cases.some(c => c.default) || s.exhaustive ? out : join(out, d);
+      }
+      case 'TryStatement': {
+        const names = (n) => new Set([...assignedNames(n)].filter(x => blank.has(x)));
+        let out = stmt(s.block, pa);
+        const inTry = names(s.block);   // try の途中で例外が起きたときは、入っているかもしれない
+        for (const h of s.handlers) {
+          blank.delete(h.param.name);
+          out = join(out, stmt(h.body, join(pa, inTry)));
+        }
+        if (!s.finalizer) return out;
+        const f = stmt(s.finalizer, join(join(pa, inTry), names(s.handlers)));
+        return f === DEAD || out === DEAD ? DEAD : join(out, f);
+      }
+      case 'ReturnStatement': case 'ThrowStatement': expr(s.argument, pa); return DEAD;
+      case 'YieldStatement': return expr(s.argument, pa);
+      case 'BreakStatement': case 'ContinueStatement': {
+        const loopOnly = s.type === 'ContinueStatement';
+        const f = s.label ? frames.findLast(x => x.labels.includes(s.label)) : frames.findLast(x => x.loop || (!loopOnly && x.sw));
+        if (f && loopOnly) f.continues = join(f.continues, pa);
+        else if (f) f.breaks = join(f.breaks, pa);
+        return DEAD;
+      }
+      case 'SynchronizedStatement': return stmt(s.body, expr(s.object, pa));
+    }
+    return pa;
+  }
+
+  stmt(body, new Set());
 }
 
 // ── 検査例外（JLS 11.2） ─────────────────────────────────────────────────────
@@ -1169,6 +1368,18 @@ export function check(ast, classes) {
    */
   function satisfiesBound(t, bound) {
     if (t === null) return true;
+    // ワイルドカード（V<?>・V<? extends Number>・V<? super Integer>。台帳 XR-082）：? はいつでも書ける。
+    // ? extends X は、X と境界のどちらかがもう一方に入るか、インターフェースが関わるとき。? super X は、X が境界に入るとき
+    if (t === '?') return true;
+    const wild = /^\?\s+(extends|super)\s+(.+)$/.exec(t);
+    if (wild) {
+      const x = wild[2];
+      if (wild[1] === 'super') return satisfiesBound(x, bound);
+      // 中身の分からない組み込みの型は、誤って止めないようインターフェースと同じに扱う（String・ラッパー型は final のクラス）
+      const isIface = (y) => (classes.get(baseType(y)) ?? BUILTIN_CLASSES.get(baseType(y)))?.kind === 'interface'
+        || !(classes.has(baseType(y)) || BUILTIN_CLASSES.has(baseType(y)) || y === 'String' || BOXES[y] || y === 'Number');
+      return tvars.has(x) || satisfiesBound(x, bound) || assignable(bound, x, classes) || isIface(x) || isIface(bound);
+    }
     if (tvars.has(t)) return assignable(t, bound, classes);
     if (baseType(bound) === 'Comparable') {
       const want = typeArgs(bound)[0];
@@ -1777,6 +1988,10 @@ export function check(ast, classes) {
     if (classes.has(base) || BUILTIN_CLASSES.has(base) || BOXES[base]) return;
     const known = missingClass(base, ast.imports);
     if (known) throw err(known[0], loc, known[1]);
+    // Java のクラスの中のクラス（new AbstractMap.SimpleEntry<>(k, v)）は、名前の表にないので、ここで知らせる（台帳 XR-085）
+    if (Object.hasOwn(NESTED_JDK, base)) {
+      throw err(`${NESTED_JDK[base]}.${base} は Java にはありますが、このツールはまだ対応していません`, loc, `${NESTED_JDK[base]}.${base} exists in Java, but it is not supported yet`);
+    }
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
 
@@ -1979,7 +2194,7 @@ export function check(ast, classes) {
         const forms = MATH_METHODS[n.name].params.map(xs => `${n.name}(${xs.join(', ')})`).join('・');
         throw err(`メソッド参照 ${n.text} は、ここで渡される引数（${fd.params.join(', ')}）では呼べません（${forms}）`, n.loc, 'incompatible types: invalid method reference');
       }
-      body(typeof r === 'function' && ps ? r(ps) : r);
+      body(typeof r === 'function' && ps ? r(ps) : typeof r === 'function' && o.name !== 'Math' ? r(fd?.params ?? []) : r);
     }
   }
 
@@ -2018,7 +2233,7 @@ export function check(ast, classes) {
           }
           locals.vars.set(d.id.name, t);
           if (!d.init) locals.infoOf(d.id.name).noInit = true;
-          if (s.kind === 'const') finals.add(d.id.name);
+          if (s.kind === 'const' && d.init) finals.add(d.id.name);   // 初期化子のない final（final int u;）は、後で 1 回だけ入れられる（checkBlankFinals）
         }
         return;
       case 'ExpressionStatement': expr(s.expression, locals, ctx); return;
@@ -2897,6 +3112,11 @@ export function check(ast, classes) {
         }
         asStaticMember(c, null);
       }
+      // 組み込みの関数型インターフェースを継いだインターフェースの default メソッドの中の apply(x) は、this のメソッド（台帳 XR-082）
+      else if (!ctx.isStatic && ctx.cls.kind === 'interface' && lookupOrder(ctx.cls).some(x => x.builtin && Object.hasOwn(FUNCTIONAL, x.name)
+        && (builtinAbstracts(x.name, []).some(a => a.name === c.name) || Object.hasOwn(FUNCTIONAL_DEFAULTS[x.name] ?? {}, c.name)))) {
+        asStaticMember(c, null);
+      }
     }
     if (n.constructorCall) return 'void';
     const userCall = (cls, name, { staticOnly = false, fromStatic = false, recv = null } = {}) => {
@@ -3179,6 +3399,15 @@ export function check(ast, classes) {
     }
     const cls = classes.get(baseType(ot));
     if (cls && findMethods(cls, name).length) return userCall(cls, name, { recv: ot });
+    // 組み込みの関数型インターフェースを継いだ自作のインターフェース（R<F> extends Function<R<F>, F>）の値は、そのインターフェースとして呼ぶ（台帳 XR-082）
+    if (cls && !pre?.viaBuiltin) {
+      const k = lookupOrder(cls).find(x => x.builtin && Object.hasOwn(FUNCTIONAL, x.name)
+        && (builtinAbstracts(x.name, []).some(a => a.name === name) || Object.hasOwn(FUNCTIONAL_DEFAULTS[x.name] ?? {}, name)));
+      if (k) {
+        const args = superTypeArgs(cls, k.name, ot) ?? [];
+        return callTypeInner(n, locals, ctx, argTypes, fnTargets, { ...pre, ot: args.length ? `${k.name}<${args.join(',')}>` : k.name, viaBuiltin: true });
+      }
+    }
     if (cls?.kind === 'enum' && ENUM_METHODS[name]) return ENUM_METHODS[name];
     // Thread と、extends Thread のクラスの start・join など（ADR-023）。join は検査例外 InterruptedException を投げうる
     // equals・hashCode・toString は Object のもの（下の受け皿へ）

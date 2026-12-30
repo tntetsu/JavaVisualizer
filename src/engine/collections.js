@@ -12,7 +12,7 @@
  * argTypes は静的な検査が付けた引数の型（remove(int) と remove(Object) の区別に使う）。
  */
 import {
-  JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num, varargs,
+  JavaError, makeString, makeChar, makeDouble, makeList, isList, isString, isChar, isDouble, isInt, isLong, isBool, num, varargs, isCharArray, charsText,
 } from './values.js';
 import { JClass, ObjectClass, makeObject } from './objects.js';
 import { isBigInteger, bigCompare } from './bigint.js';
@@ -113,7 +113,9 @@ export function callListMethod(list, name, args, ctx, argTypes = []) {
   const need = () => { if (!mutable) throw unsupported(); };
   const checkIndex = (i) => { if (i < 0 || i >= list.length) throw oob(i, list.length); };
   const indexOf = (o) => list.findIndex(x => ctx.equals(o, x));
-  const a0 = args[0];
+  // 位置の引数に char を渡すと、文字コードの int になる（get・set・位置つきの add／addAll・位置で消す remove。台帳 XR-082）
+  const byPos = name === 'get' || name === 'set' || ((name === 'add' || name === 'addAll') && args.length === 2) || (name === 'remove' && argTypes[0] === 'char');
+  const a0 = byPos && isChar(args[0]) ? args[0].code : args[0];
   switch (name) {
     case 'size': return list.length;
     case 'isEmpty': return list.length === 0;
@@ -222,22 +224,30 @@ export const isStringBuilder = (v) => v !== null && typeof v === 'object' && v._
 /** new StringBuilder()・new StringBuilder("abc")・new StringBuilder(16) */
 export function makeStringBuilder(args, ctx) {
   const o = makeObject(StringBuilderClass);
-  o.fields.value = S(args.length && !isInt(args[0]) ? ctx.str(args[0]) : '');
+  o.fields.value = S(args.length && !isInt(args[0]) && !isChar(args[0]) ? ctx.str(args[0]) : '');   // int・char は容量
   return o;
 }
 
 const sioobe = (msg) => new JavaError('StringIndexOutOfBoundsException', msg);
 
-/** 文字（char）を 1 文字の文字列に、ほかは String.valueOf に */
-const piece = (v, ctx) => (isChar(v) ? String.fromCharCode(v.code) : ctx.str(v));
+/** 文字（char）を 1 文字の文字列に、char[] を文字の並びに、ほかは String.valueOf に */
+const piece = (v, ctx) => (isChar(v) ? String.fromCharCode(v.code) : isCharArray(v) ? charsText(v) : ctx.str(v));
 
 export function callStringBuilderMethod(sb, name, args, ctx) {
   const s = sb.fields.value.s;
   const set = (t) => { sb.fields.value = S(t); return sb; };
-  const a0 = args[0];
+  // 位置・長さの引数に char を渡すと、文字コードの int になる（台帳 XR-082）
+  const a0 = name !== 'append' && isChar(args[0]) ? args[0].code : args[0];
   switch (name) {
-    case 'append': return set(s + piece(a0, ctx));
+    case 'append':
+      if (args.length === 3 && isCharArray(a0)) {   // append(char[], 始まり, 個数)
+        const off = num(args[1]), len = num(args[2]);
+        if (off < 0 || len < 0 || off + len > a0.length) throw new JavaError('IndexOutOfBoundsException', `Range [${off}, ${off + len}) out of bounds for length ${a0.length}`);
+        return set(s + charsText(a0.slice(off, off + len)));
+      }
+      return set(s + piece(a0, ctx));
     case 'insert':
+      if (isCharArray(args[1]) && (a0 < 0 || a0 > s.length)) throw sioobe(`Range [${a0}, ${s.length}) out of bounds for length ${s.length}`);
       if (a0 < 0 || a0 > s.length) throw sioobe(`offset ${a0}, length ${s.length}`);
       return set(s.slice(0, a0) + piece(args[1], ctx) + s.slice(a0));
     case 'reverse': return set([...s].reverse().join(''));
@@ -254,7 +264,7 @@ export function callStringBuilderMethod(sb, name, args, ctx) {
       if (a0 < 0 || a0 >= s.length) throw sioobe(`index ${a0},length ${s.length}`);
       return set(s.slice(0, a0) + s.slice(a0 + 1));
     case 'delete': {
-      const end = Math.min(args[1], s.length);
+      const end = Math.min(num(args[1]), s.length);
       if (a0 < 0 || a0 > end) throw sioobe(`Range [${a0}, ${end}) out of bounds for length ${s.length}`);   // JDK 21 と同じ文面
       return set(s.slice(0, a0) + s.slice(end));
     }

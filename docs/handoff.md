@@ -2,7 +2,20 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直してコミット済み・push はまだ）
+## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**台帳 XR-082・XR-085 の Java の分を直してコミットした（0.1.19。push・Release・公開はまだ）**）
+
+### 進行中の作業（2026-12-30。台帳 XR-082・XR-085。Visualizers-papers のセッションの依頼）
+
+- **直したもの（コミット済み。push していない）**：`src/engine/builtins.js`・`check.js`・`collections.js`・`interpreter.js`・`values.js`
+  - XR-082 のエラーなしで違うもの：`new String(char[])`・`new String(char[], 始まり, 個数)`・`String.valueOf(char[], 始まり, 個数)`・`StringBuilder` の `append(char[])`／`append(char[], 始まり, 個数)`／`insert(位置, char[])`（`values.js` の `isCharArray`・`charsText`・`charsRange`）。`Integer.toHexString('Z')` など `Integer` の static メソッドに char
+  - 同じ原因で見つけて直したもの（どれもエラーなしで違った）：`Character.isLetter(90)` など int（コードポイント）を渡す形（`toUpperCase(int)` は int を返す）、`Arrays.fill(double[], int)`（要素の型に広げる）、リストの `get`・`set`・`remove`・位置つきの `add` の位置に char、文字列・`StringBuilder` の位置の引数に char、`new StringBuilder('Z')`（容量）、`Random` の種・上限・コレクションの容量に char
+  - XR-082 の正しいのに止まるもの：初期化子のない `final`（`check.js` の `checkBlankFinals`。2 回入れる・ループの中で入れるは javac と同じ文面の誤り）、`default` が `throw` の `switch` の後の変数、ラムダ式の中で値を入れる前の変数を使う誤り、`V<?>`・`V<? extends Number>`（`satisfiesBound`）、`? extends Object` のキャプチャの上限、`interface R<F> extends Function<R<F>, F>` へのラムダ式と `apply` の呼び出し（`fiDescriptor`・`callTypeInner`）
+  - XR-085：`new AbstractMap.SimpleEntry<>(…)`・`implements LongSupplier`・`extends LinkedList<T>` は「まだ対応していません」と知らせる（`check.js` の `NESTED_JDK`・`interpreter.js` の `missingSuper`）。**`AbstractMap.SimpleEntry` は次の版（0.1.20）で対応する（2026-12-30、田中さんが決めた。`new AbstractMap.SimpleEntry<>(k, v)` を `Map.Entry` として動かす）**。`LongSupplier` の実装・コレクションの継承は、知らせるだけのまま
+- **テスト**：足した（`tests/cases/char_array_strings.java`・`blank_final_paths.java`・`wildcard_bounded_class.java`、`tests/compile-errors/` の `blank_final_*`・`lambda_uses_unassigned`・`switch_default_no_assign`・`wildcard_*out_of_bounds`、`tests/adr-examples.test.js` の「ADR-034 例 6」）。関係するテスト 1371 件は通過。版を 0.1.19 にした（`src/lib/version.js`・README・`docs/library*.md`・`lib/example.html`）。`docs/development-plan.md` に経緯を 1 段落足した（新しい ADR はない）
+- **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.3%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 84 通りをすべて検出、`test:alone` 通過。0.1.18 とのトレースの比べ（`scripts/compare-traces.mjs`）は 174 本すべて同じ
+- **まだ**：台帳（XR-082 を done、XR-085 に Java の分が済んだと書く）→ 依頼元に返事。**push・公開・Release（0.1.19）は田中さんに確認してから**。その後、0.1.20 で `AbstractMap.SimpleEntry`
+- **注意**：この日、同じ機械で PyVisualizer のセッションがわざと壊す確認（mutation）を流していてメモリが足りず、このセッションが 2 回切れた。重い確認は、ほかのセッションと重ならないときに 1 つずつ流す
+- 分かったこと（直していない）：ラベルつきの `continue` で外のループに戻る道で final に入れると、javac は `might already have been assigned`、こちらは `might be assigned in loop`（どちらも誤りにはなる）。`for (final String s : a) { s = "x"; }` を誤りにしない（元から）。キャプチャの値の四則（`V<? extends Integer>` の `v.get() + 1`）が誤りになる（元から）
 
 ### 今の状態
 
@@ -22,12 +35,12 @@
   - 確かめたこと：新旧のタグの JS のエンジンで、依頼に書かれた振る舞いの変化（本文が `{ }` のアロー関数の後の改行で文を終える・同じ行の `x => { }(1)` は構文エラー・`**`／`&&`／`...` の Unexpected token の文面が字句の全体・続けて読むのが正しい形は同じ）。Java のサイトの 79 ファイルは新旧のエンジンで同じ（JS のエンジンは Java のサイトに入らない。test:dom は流していない）。タグだけの作業ツリーで CI と同じ手順（`npm ci`・`build:interp`・`coverage:check`・ビルド）が通る。わざと壊す確認（mutation）は CI の 2 通り
   - push は依頼元のセッションが行った（このセッションではしていない）。CI run 52545229154 は build 成功。公開はしていない（表示は変わらない）。台帳 XR-037 の 1 行はコミットだけ（push しない）
   - 依頼元に知らせたこと（JS の側。Java には関係しない）：`const a = ** 2;` は新旧どちらのエンジンでも `ReferenceError: ** 2; is not defined`（本物の Node は `SyntaxError: Unexpected token '**'`）
-- **台帳 XR-077（画面のテスト・撮影の一時ファイル `web/samples/_shot-<pid>-<n>.json` が残り、公開の成果物にも載る）＝ 直してコミットした（push はまだ。田中さんの確認を取ってから）**（PyVisualizer のセッション「_shot の一時ファイル残留」の依頼。PyVisualizer 8e57363 と同じ形）
+- **台帳 XR-077（画面のテスト・撮影の一時ファイル `web/samples/_shot-<pid>-<n>.json` が残り、公開の成果物にも載る）＝ 直してコミットした（`cdb6b55`。台帳の行は agentic-coding-notes `4afc58b`。依頼元に返事済み。どちらも田中さんの許可で push 済み。CI run 52651130779 の build 成功）**（PyVisualizer のセッション「_shot の一時ファイル残留」の依頼。PyVisualizer 8e57363 と同じ形）
   - 直したもの：`scripts/lib/java-page.mjs`（`close()` とプロセスの終わりに消す）、`scripts/build.mjs` の `removeStaleShots`（置いたプロセスがもう動いていない分を、ビルドの始めに消す）、`tests/ui-deep-recursion.test.js` の 2 つ目のテスト（直す前は失敗、直した後は通る）。手元に残っていた 153 個は消えた
   - 一緒に：Cpp-HAR-044 を読み、「理由のない行」の読み方の決まりだけを `docs/harness/README.md` に写して印を上げた
   - 確認：`coverage:check` は理由のない行 0（13590/13635）、`test:dom` は 35 本・2485 件同じ、わざと壊す確認（mutation）は変わった 2 通りを検出、`test:alone` 通過。流した後の `_shot-*.json` は 0 個
   - 公開中のサイトに載っている 1 個（`_shot-6315-0.json`）は、次の公開で消える
-- コミットしていない変更：なし
+- コミットしていない変更：コミットの番号を書いたこの引継ぎの更新だけ（次の作業のコミットと一緒に出す）
   - 分かったこと（直していない）：`if (o instanceof String x) …;` の `x` は、`if` の後もそのブロックの終わりまで見える（ADR-008 で決めたゆるめの扱い）。変数の状態の比較の道具（JDI）は、ライブラリが `Main::size` のようなメソッド参照を呼ぶと、1 回の呼び出しを 2 回記録する（こちらは 1 回で正しい。題材はラムダ式で書く）
 - Release の手順：`node scripts/build-lib.mjs --release`（作業ツリーがきれいなとき）→ `gh release create` → `gh workflow run deploy.yml --ref main`
 
@@ -40,7 +53,7 @@
 5. **0.1.16〜0.1.18・台帳 XR-075 の追記**：済み。0.1.15〜0.1.18 のまとめの報告も済み（2026-12-29 の応答）
 6. その次は決まっていない（`BigDecimal` はほかの言語に相当するものがないので見送り）
 7. タグ上げ（`multilang-lezer-2026.12.29`）：済み（CI run 52545229154 成功）
-8. XR-077：台帳の JavaVisualizer の行へのチェックと依頼元への返事（コミットの直後に行う）。push は田中さんの確認を取ってから
+8. XR-077 の Java の分：済み（公開中のサイトの 1 個は、次の公開で消える）
 9. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
 
 ### 利用者とのやり取りで決まっていること

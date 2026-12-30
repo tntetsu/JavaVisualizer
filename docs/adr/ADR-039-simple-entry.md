@@ -20,15 +20,16 @@
 
 ## 利用者に見える例
 
-例は `tests/adr-examples.test.js` の「ADR-039 例 1〜3」。本物の Java との突き合わせは `tests/cases/simple_entry.java`（出力と変数の状態）と `tests/compile-errors/simple_entry_*.java`。
+例は `tests/adr-examples.test.js` の「ADR-039 例 1〜4」。本物の Java との突き合わせは `tests/cases/simple_entry.java`（出力と変数の状態）と `tests/compile-errors/simple_entry_*.java`。
 
 1. **変数の見え方**：`AbstractMap.SimpleEntry<String, Integer> e = new AbstractMap.SimpleEntry<>("a", 1);` の `e` は、`key` と `value` の 2 つの欄を持つ物として見える（見出しは `AbstractMap.SimpleEntry`）。`e.setValue(5);` を実行すると `value` が 5 に変わり、同じ物を指す別の変数からも 5 に見える
 2. **`Map.Entry` として使える**：`Map.Entry<String, Integer>` の変数・引数・リストの要素に入れられ、`Map.entry("k", 1)` と `equals` で等しい。`SimpleImmutableEntry` の `setValue` は、その行で `UnsupportedOperationException`
 3. **誤りの知らせ方**：import がなければ、その行のコンパイルエラー（「AbstractMap を使うには、ファイルの先頭に import java.util.AbstractMap; を書きます」）。`SimpleEntry` とだけ書いたら、`AbstractMap.SimpleEntry` と書くか `import java.util.AbstractMap.SimpleEntry;` を書くように知らせる
+4. **`Map.Entry` の下の型**（2026-12-31 に直した）：`AbstractMap.SimpleEntry<String, Integer> e` の変数の型は `SimpleEntry<String,Integer>` と見える。`Map.Entry<String, Integer>` の変数には入れられるが、逆（`Map.Entry` の値を `SimpleEntry` の変数に）と、`SimpleImmutableEntry` の値を `SimpleEntry` の変数に入れるのは、その行のコンパイルエラー（「Entry<String,Integer> の値は SimpleEntry<String,Integer> の変数に入れられません」。英語は `javac` と同じ `incompatible types: Entry<String,Integer> cannot be converted to SimpleEntry<String,Integer>`）。`e instanceof AbstractMap.SimpleEntry` は、`SimpleEntry` で作った組だけ `true`
 
 ## 決定
 
-- 型 `AbstractMap.SimpleEntry<K,V>`・`AbstractMap.SimpleImmutableEntry<K,V>` は、`Map.Entry<K,V>` として読む（パーサーが型の名前を置き換える）。変数の型の表示は `Entry<String,Integer>` になる
+- 型 `AbstractMap.SimpleEntry<K,V>`・`AbstractMap.SimpleImmutableEntry<K,V>` は、`Map.Entry<K,V>` の下の別々の型（型の名前は `SimpleEntry`・`SimpleImmutableEntry`。静的な検査の `COLL_SUPER`）。変数の型の表示は `SimpleEntry<String,Integer>`。**2026-12-31 に決め直した**：0.1.20・0.1.21 では `Map.Entry<K,V>` として読んでいた（パーサーが型の名前を `Entry` に置き換えた）ので、誤りの文面の型の名前が本物と違い、本物では通らない代入（`Map.Entry` の値・`SimpleImmutableEntry` の値を `SimpleEntry` の変数に）とキャスト・`==` が通っていた。オーバーロード（`f(Map.Entry)` と `f(AbstractMap.SimpleEntry)`）・`instanceof`・キャストは、値の種類の印で選ぶ
 - 値は `Map.Entry` と同じ形（`key`・`value`）に、種類の印（`SimpleEntry` か `SimpleImmutableEntry` か）を足す。画面の見出しと `getClass()` の名前に使う
 - 書き方は 3 つ：`AbstractMap.SimpleEntry`（`import java.util.AbstractMap;` か `java.util.*`）、`java.util.AbstractMap.SimpleEntry`（import なし）、`SimpleEntry`（`import java.util.AbstractMap.SimpleEntry;`）
 - JSON の形は `Map.Entry` と同じ `{"type": "entry", "key": ..., "value": ...}`（約束した形は変えない）
@@ -36,6 +37,7 @@
 
 ## まだ扱わないもの
 
-- 型が合わないときの文面の型の名前は `Entry<String,Integer>`（本物は `SimpleEntry<String,Integer>`）
+- 型引数の数の誤り（`AbstractMap.SimpleEntry<String>`）は誤りにしない（`Map<String>` なども同じ。組み込みの総称の型の型引数の数は調べていない）
+- 1 つのファイルで `AbstractMap.SimpleEntry` と書いた所があると、ほかの所の import なしの `SimpleEntry` も通る（本物は `cannot find symbol`）
 - `SimpleEntry` を継ぐクラス（`class P extends AbstractMap.SimpleEntry<…>`）。「まだ対応していません」と知らせる
-- `Map.Entry.comparingByKey()`・`comparingByValue()`（今は「Map に Entry はありません」と出る。知らせ方は直していない）
+- `Map.Entry.comparingByKey()`・`comparingByValue()`（0.1.21 から「まだ対応していません」と知らせる。ADR-034 の例 7）

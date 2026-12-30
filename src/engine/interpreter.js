@@ -231,7 +231,7 @@ const JDK_PARAMS = {
   List: { get: 'int', remove: 'int', set: 'int, Object' },
   Entry: { setValue: 'Object' },
 };
-const JDK_FAMILY = { HashMap: 'Map', TreeMap: 'Map', LinkedHashMap: 'Map', ConcurrentHashMap: 'Map', Map: 'Map', ArrayList: 'List', List: 'List', Entry: 'Entry' };
+const JDK_FAMILY = { HashMap: 'Map', TreeMap: 'Map', LinkedHashMap: 'Map', ConcurrentHashMap: 'Map', Map: 'Map', ArrayList: 'List', List: 'List', Entry: 'Entry', SimpleEntry: 'Entry', SimpleImmutableEntry: 'Entry' };
 
 /** 呼び出しの式のメソッドの書き方（"Node.move(int, String)"）。静的な検査が付けた型の印から作る */
 function methodDescriptor(node, rt) {
@@ -240,7 +240,7 @@ function methodDescriptor(node, rt) {
   const name = node.callee.type === 'Identifier' ? node.callee.name : node.callee.property.name;
   const fam = JDK_FAMILY[baseType(recv)];
   if (fam) {
-    const cls = baseType(recv) === 'Entry' ? 'Map$Entry' : baseType(recv);
+    const cls = baseType(recv) === 'Entry' ? 'Map$Entry' : JDK_FAMILY[baseType(recv)] === 'Entry' ? `AbstractMap$${baseType(recv)}` : baseType(recv);
     return `java.util.${cls}.${name}(${JDK_PARAMS[fam][name] ?? ''})`;
   }
   // クラスの名前は本物の名前（Main$Box）、引数の型は型パラメータを消した型（T → Object）
@@ -304,10 +304,10 @@ const arrayKind = (arrType) => {
  */
 function missingSuper(kind, t, loc, imports) {
   const base = baseType(t), pkg = packageOf(base, imports);
-  // Map.Entry を実装する・AbstractMap.SimpleEntry を継ぐ（型の名前はどちらも Entry と読んでいる。ADR-039）
-  if (base === 'Entry') {
-    return compileError(`${kind === 'class' ? 'AbstractMap.SimpleEntry を継ぐ（extends）' : 'Map.Entry を実装する（implements）'}書き方は、このツールはまだ対応していません`, loc,
-      `${kind === 'class' ? 'extending java.util.AbstractMap.SimpleEntry' : 'implementing java.util.Map.Entry'} is not supported yet`);
+  // Map.Entry を実装する・AbstractMap.SimpleEntry を継ぐ（ADR-039）
+  if (base === 'Entry' || base === 'SimpleEntry' || base === 'SimpleImmutableEntry') {
+    return compileError(`${base === 'Entry' ? 'Map.Entry を実装する（implements）' : `AbstractMap.${base} を継ぐ（extends）`}書き方は、このツールはまだ対応していません`, loc,
+      `${base === 'Entry' ? 'implementing java.util.Map.Entry' : `extending java.util.AbstractMap.${base}`} is not supported yet`);
   }
   if (pkg) {
     return compileError(`${base}（${pkg}.${base}）を${kind === 'class' ? '継ぐ（extends）' : '実装する・継ぐ（implements・extends）'}書き方は、このツールはまだ対応していません`, loc,
@@ -1098,6 +1098,7 @@ function argDistance(v, t) {
   if (/^(Set|HashSet|TreeSet|LinkedHashSet)$/.test(baseType(t))) return isSet(v) ? 0 : -1;
   if (baseType(t) === 'Collection') return isList(v) || isSet(v) ? 1 : -1;   // ArrayDeque・PriorityQueue も（印は __jlist。ADR-019）
   if (baseType(t) === 'Entry') return isEntry(v) ? 0 : -1;
+  if (/^Simple(Immutable)?Entry$/.test(baseType(t)) && !isJObject(v)) return isEntry(v) && v.__jentryKind === baseType(t) ? 0 : -1;   // ADR-039
   if (isJObject(v)) {
     let dist = 0;
     for (let k = v.cls; k; k = k.superClass, dist++) if (k.name === baseType(t)) return dist;
@@ -1767,6 +1768,7 @@ function instanceOf(v, t, rt = null) {
   if (t === 'Map' || t === 'Set' || t === 'Collection' || t === 'Entry') {
     return t === 'Map' ? isMap(v) : t === 'Set' ? isSet(v) : t === 'Entry' ? isEntry(v) : isList(v) || isSet(v);
   }
+  if ((t === 'SimpleEntry' || t === 'SimpleImmutableEntry') && isEntry(v)) return v.__jentryKind === t;   // AbstractMap の中のクラス（ADR-039）
   if (MAP_KINDS.has(t)) return isMap(v) && (v.kind === t || (t === 'HashMap' && v.kind === 'LinkedHashMap'));
   if (SET_KINDS.has(t)) return isSet(v) && (v.__jset === t || (t === 'HashSet' && v.__jset === 'LinkedHashSet'));
   if (t === 'StringBuilder') return isStringBuilder(v);
@@ -2795,6 +2797,7 @@ function binaryTypeName(t, rt) {
   const b = baseType(t), cls = rt.classes.get(b) ?? BUILTIN_CLASSES.get(b);
   if (cls) return cls.binaryName;
   if (b === 'Entry') return 'java.util.Map$Entry';
+  if (b === 'SimpleEntry' || b === 'SimpleImmutableEntry') return `java.util.AbstractMap$${b}`;
   return `java.${LANG_NAMES.test(b) ? 'lang' : STREAM_NAMES.test(b) ? 'util.stream' : /^(ConcurrentHashMap|Executors)$/.test(b) ? 'util.concurrent' : 'util'}.${b}`;
 }
 /** 配列の型（要素の型 elem）のクラスの名前。[I・[[Ljava.lang.String; と、int[]・String[][] */

@@ -13,7 +13,7 @@
  * 自作の総称クラス・総称メソッド（ADR-015）：型パラメータは今の型の表 tvars で型として扱い、呼び出しごとに型引数を決めて（推論）
  * 呼び出しの式に印（typeArgMap）を付ける。評価器はその印で、変数の型を実際の型で見せる。
  */
-import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType, boxType, baseType, typeArgs } from './values.js';
+import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unboxType as unboxBox, boxType, baseType, typeArgs } from './values.js';
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
 import { BIGINTEGER_METHODS } from './bigint.js';
 import { TIME, TIME_SUPER, TIME_COMPARABLE } from './time.js';
@@ -66,6 +66,17 @@ function captureType(t, classes) {
     return name;
   }).join(',')}>`;
 }
+/**
+ * 上限がラッパー型の型パラメータ・キャプチャの値（T extends Integer・V<? extends Integer> の get()）は、そのラッパー型として計算できる（JLS 5.1.8）。
+ * 上限がラッパー型でなければ、そのまま（? extends String の値の + は、javac も誤りにする）
+ */
+function boxView(t) {
+  let v = t;
+  for (let k = 0; k < 20 && typeof v === 'string' && (isCap(v) || tvars.has(v)); k++) v = isCap(v) ? captures.get(v).upper : tvars.get(v);
+  return BOXES[v] ? v : t;
+}
+/** ラッパー型（と、上限がラッパー型の型パラメータ・キャプチャ）から取り出した基本型 */
+const unboxType = (t) => unboxBox(boxView(t));
 /** キャプチャを戻す（var の型・評価器への印に使う）：一番外の CAP#n は上限、型引数の中の CAP#n はもとのワイルドカード */
 function uncapture(t, top = true) {
   if (typeof t !== 'string' || !t.includes('CAP#')) return t;
@@ -139,6 +150,7 @@ const COLL_SUPER = {
   ArrayList: ['List', 'Collection'], List: ['Collection'], Collection: [],
   HashSet: ['Set', 'Collection'], LinkedHashSet: ['HashSet', 'Set', 'Collection'], TreeSet: ['Set', 'Collection'], Set: ['Collection'],
   HashMap: ['Map'], LinkedHashMap: ['HashMap', 'Map'], TreeMap: ['Map'], Map: [], Entry: [], Iterator: [],
+  SimpleEntry: ['Entry'], SimpleImmutableEntry: ['Entry'],   // AbstractMap の中のクラス（ADR-039）
   ConcurrentHashMap: ['Map'],   // java.util.concurrent（ADR-023 段階 2）
   // キュー・スタック（ADR-019）
   LinkedList: ['List', 'Deque', 'Queue', 'Collection'], Stack: ['List', 'Collection'],
@@ -244,6 +256,8 @@ function fiDescriptor(t0, classes) {
 
 /** 外側のクラスの名前を付けて書く、Java のクラスの中のクラス（名前 → 外側のクラス。ADR-039） */
 const NESTED_JDK = { SimpleEntry: 'AbstractMap', SimpleImmutableEntry: 'AbstractMap' };
+/** Map.Entry と、その下の型（ADR-039） */
+const ENTRY_TYPES = new Set(['Entry', 'SimpleEntry', 'SimpleImmutableEntry']);
 
 /** ストリーム・Optional の型（ADR-011） */
 const STREAM_TYPES = new Set(['Stream', 'IntStream', 'DoubleStream', 'Optional', 'OptionalInt', 'OptionalDouble']);
@@ -264,13 +278,14 @@ function assignable(from, to, classes, node) {
   if (from === null || to === null || to === 'var') return true;
   if (from === to) return true;
   // キャプチャ（ADR-026）：CAP#n の値は上限の型として入る。CAP#n に入るのは、下限（? super X の X）に入るものと null だけ
-  if (isCap(from)) return to === 'Object' || (!isPrimitiveType(to) && assignable(captures.get(from).upper, to, classes));
+  // 上限がラッパー型なら、取り出して基本型にも入る（int k = v.get();。JLS 5.1.8）
+  if (isCap(from)) return to === 'Object' || assignable(captures.get(from).upper, to, classes);
   if (isCap(to)) return from === 'null' || (!!captures.get(to).lower && assignable(from, captures.get(to).lower, classes));
   // 型パラメータ（ADR-015）：T の値は Object と境界の型に入る。T の変数に入るのは T と null だけ
   if (tvars.has(from)) {
     if (to === 'Object') return true;
     const b = tvars.get(from);
-    return !!b && !isPrimitiveType(to) && assignable(b, to, classes);
+    return !!b && assignable(b, to, classes);
   }
   if (tvars.has(to)) return from === 'null';
   if (isTimeType(from, classes) && TIME_SUPER[from]?.includes(to)) return true;
@@ -1020,15 +1035,16 @@ function checkBlankFinals(body) {
     }
     return new Set([...pa, name]);
   };
-  /** 文の中で、名前 name に値を入れている最初の所 */
-  const firstAssign = (n, name) => {
+  /** 文の中で、名前 name に値を入れている最初の所 { loc, nested }。nested は、内側のループの中にあるか */
+  const firstAssign = (n, name, nested = false, root = n) => {
     if (!n || typeof n !== 'object') return null;
-    if (Array.isArray(n)) { for (const x of n) { const r = firstAssign(x, name); if (r) return r; } return null; }
-    if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === name) return n.left.loc;
-    if (n.type === 'UpdateExpression' && n.argument.type === 'Identifier' && n.argument.name === name) return n.argument.loc;
+    if (Array.isArray(n)) { for (const x of n) { const r = firstAssign(x, name, nested, root); if (r) return r; } return null; }
+    if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === name) return { loc: n.left.loc, nested };
+    if (n.type === 'UpdateExpression' && n.argument.type === 'Identifier' && n.argument.name === name) return { loc: n.argument.loc, nested };
+    const inLoop = nested || (n !== root && LOOP_TYPES.test(n.type));
     for (const k of Object.keys(n)) {
       if (k === 'loc' || k === 'end' || k === 'range') continue;
-      const r = firstAssign(n[k], name);
+      const r = firstAssign(n[k], name, inLoop, root);
       if (r) return r;
     }
     return null;
@@ -1047,7 +1063,10 @@ function checkBlankFinals(body) {
     const inner = declared(s);
     for (const name of back) {
       if (entry.has(name) || !blank.has(name) || inner.has(name)) continue;
-      throw err(`final の変数 ${name} に、ループの中で値を入れています（繰り返すと 2 回入るので、final の変数には入れられません）`, firstAssign(s, name) ?? s.loc, `variable ${name} might be assigned in loop`);
+      // javac は、内側のループの中の代入（continue outer; で外のループに戻る形）を「もう入っているかもしれない」と知らせる
+      const at = firstAssign(s, name);
+      throw err(`final の変数 ${name} に、ループの中で値を入れています（繰り返すと 2 回入るので、final の変数には入れられません）`, at?.loc ?? s.loc,
+        at?.nested ? `variable ${name} might already have been assigned` : `variable ${name} might be assigned in loop`);
     }
   };
 
@@ -1650,7 +1669,7 @@ export function check(ast, classes) {
     const argTypes = argTypes0.map(boundView);
     if (!n.genericType?.endsWith('<>') || n.typeArgs?.length) return null;
     const a = argTypes[0], ta = typeArgs(a ?? '');
-    if (!ta.length || !COLL_SUPER[baseType(a)] || /^(Entry|Iterator)$/.test(baseType(a)) || isMap !== MAP_TYPES.has(baseType(a))) return null;
+    if (!ta.length || !COLL_SUPER[baseType(a)] || (ENTRY_TYPES.has(baseType(a)) || baseType(a) === 'Iterator') || isMap !== MAP_TYPES.has(baseType(a))) return null;
     const args = isMap ? ta : [ta[0]];
     markType(n, 'elemType', args[0]);
     markType(n, 'typeArgs', args);
@@ -1658,7 +1677,6 @@ export function check(ast, classes) {
   }
 
   /** final のローカル変数の名前（メソッドごとに作り直す） */
-  let finals = new Set();
   /** ラムダ式がとらえた外側の変数（{ scope, name, loc }）。メソッドの最後に、実質的に final かを調べる（ADR-010） */
   let captured = [];
   const effectivelyFinal = (inner) => `local variables referenced from ${inner ? 'an inner class' : 'a lambda expression'} must be final or effectively final`;
@@ -1761,7 +1779,6 @@ export function check(ast, classes) {
     // 初期化ブロック（ADR-035）
     for (const b of cls.node?.body.body.filter(m => m.type === 'InitializerBlock') ?? []) {
       setTvars(cls, b.static);
-      finals = new Set();
       if (!outer) captured = [];
       stmt(b.body, outer ? new Locals(outer.locals, captureMark(cls, cls), cls) : new Locals(), { handled: [], ...fieldCtx, isStatic: b.static, initializer: true });
       if (!outer) checkCaptured();
@@ -1783,9 +1800,9 @@ export function check(ast, classes) {
     if (!m.body) return;   // 抽象メソッド（本体なし）
     const locals = outer ? new Locals(outer.locals, captureMark(cls, m), cls) : new Locals();
     m.params.forEach((p, i) => locals.vars.set(p, m.paramTypes[i]));
+    (m.node?.value?.params ?? []).forEach(p => { if (p.final) locals.infoOf(p.name).final = 'param'; });
     // handled：いま捕まえられる例外の型（外側の try の catch と、メソッドの throws）。内側の try で積む
     const ctx = { cls, isStatic: m.static, method: m, handled: [...(m.throws ?? [])], ...(outer ? { outerCtx: outer.ctx } : {}) };
-    finals = new Set();
     if (!outer) captured = [];
     stmt(m.body, locals, ctx);
     if (!outer) checkCaptured();   // 匿名クラスの中の分は、囲むメソッドの最後にまとめて調べる
@@ -1897,7 +1914,7 @@ export function check(ast, classes) {
     cls.anon.type = type;
     if (sup.kind === 'interface') cls.node.interfaces = [type]; else cls.node.superClass.name = type;
     anonTypes.set(cls.name, type);
-    const saved = { tvars, classTvarNames, finals };
+    const saved = { tvars, classTvarNames };
     cls.anonTvars = tvars;
     cls.captures = new Map();
     const outer = { locals, ctx };
@@ -1905,7 +1922,7 @@ export function check(ast, classes) {
     checkFields(cls, outer);
     checkOverrides(cls);
     for (const m of [...cls.methods.values()].flat()) checkMethod(cls, m, outer);
-    ({ tvars, classTvarNames, finals } = saved);
+    ({ tvars, classTvarNames } = saved);
     markType(n, 'anonCaptures', cls.captures);
     return cls.name;
   }
@@ -1916,12 +1933,12 @@ export function check(ast, classes) {
     const ta = n.typeArgs ?? (n.elemType ? [n.elemType] : MAP_TYPES.has(n.callee.name) ? ['Object', 'Object'] : ['Object']);
     const type = type0.endsWith('<>') ? `${n.callee.name}<${ta.join(',')}>` : type0;
     const cls = classes.get(n.initBlocks);
-    const saved = { tvars, classTvarNames, finals };
+    const saved = { tvars, classTvarNames };
     cls.anon.type = type;
     cls.anonTvars = tvars;
     cls.captures = new Map();
     checkFields(cls, { locals, ctx }, type);
-    ({ tvars, classTvarNames, finals } = saved);
+    ({ tvars, classTvarNames } = saved);
     return type0;
   }
 
@@ -1969,6 +1986,11 @@ export function check(ast, classes) {
     }
     if (base === 'float') throw err('float はまだ対応していません（小数は double を使います）', loc, 'float is not supported yet');
     if (isPrimitiveType(base) || base === 'var' || base === 'void' || base === 'String' || base === 'Object' || base === 'Number') return;
+    // AbstractMap.SimpleEntry：パーサーが、AbstractMap の中のクラスとして書いてあると確かめた名前だけ（印は import の形。ADR-039）
+    if (Object.hasOwn(NESTED_JDK, base) && !classes.has(base)) {
+      if (ast.imports.some(i => new RegExp(`^import\\s+java\\.util\\.${NESTED_JDK[base]}\\.(${base}|\\*)\\s*;`).test(i.trim()))) return;
+      throw err(`${base} を使うには、${NESTED_JDK[base]}.${base} と書くか、ファイルの先頭に import java.util.${NESTED_JDK[base]}.${base}; を書きます`, loc, 'cannot find symbol');
+    }
     if (base === 'Scanner' || base === 'Random' || COLL_SUPER[base]) { needImport(base === 'Entry' ? 'Map' : base, loc); return; }
     if ((JAVA_ATOMIC.has(base) || JAVA_CONCURRENT.has(base) || JAVA_LOCKS.has(base)) && !classes.has(base)) {
       needImport(base, loc);
@@ -1988,10 +2010,6 @@ export function check(ast, classes) {
     if (classes.has(base) || BUILTIN_CLASSES.has(base) || BOXES[base]) return;
     const known = missingClass(base, ast.imports);
     if (known) throw err(known[0], loc, known[1]);
-    // import なしの SimpleEntry（AbstractMap の中のクラス。ADR-039）
-    if (Object.hasOwn(NESTED_JDK, base)) {
-      throw err(`${base} を使うには、${NESTED_JDK[base]}.${base} と書くか、ファイルの先頭に import java.util.${NESTED_JDK[base]}.${base}; を書きます`, loc, 'cannot find symbol');
-    }
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
 
@@ -2018,7 +2036,11 @@ export function check(ast, classes) {
         throw err(`${inner ? '匿名クラス・メソッドの中のクラス' : 'ラムダ式'}の中から、外側の変数 ${name} に値を入れることはできません`, target.loc, effectivelyFinal(inner));
       }
       if (f.scope.resources?.has(name)) throw err(`try (…) の資源の変数 ${name} には、値を入れ直せません`, target.loc, `auto-closeable resource ${name} may not be assigned`);
-      if (finals.has(name)) throw err(`final の変数 ${name} には、値を入れ直せません`, target.loc, `cannot assign a value to final variable ${name}`);
+      // final かどうかは、宣言したスコープの変数ごとに持つ（別のブロックの同じ名前の変数は別の変数）
+      const fin = f.scope.info.get(name)?.final;
+      if (fin === 'param') throw err(`final の引数 ${name} には、値を入れ直せません`, target.loc, `final parameter ${name} may not be assigned`);
+      if (fin === 'loop') throw err(`拡張 for 文の final の変数 ${name} には、値を入れ直せません`, target.loc, `variable ${name} might already have been assigned`);
+      if (fin) throw err(`final の変数 ${name} には、値を入れ直せません`, target.loc, `cannot assign a value to final variable ${name}`);
       const info = f.scope.infoOf(name);
       if (compound) info.compound++; else info.assigns++;
       return;
@@ -2199,7 +2221,7 @@ export function check(ast, classes) {
   }
 
   function cond(n, locals, ctx) {
-    const t = expr(n, locals, ctx);
+    const t = boxView(expr(n, locals, ctx));
     markUnbox(n, t, 'boolean');
     if (t !== null && t !== 'boolean' && t !== 'Boolean') {
       const hint = n.type === 'AssignmentExpression' && n.operator === '=' ? '（等しいかを調べるときは「=」ではなく「==」を使います）' : '';
@@ -2233,25 +2255,25 @@ export function check(ast, classes) {
           }
           locals.vars.set(d.id.name, t);
           if (!d.init) locals.infoOf(d.id.name).noInit = true;
-          if (s.kind === 'const' && d.init) finals.add(d.id.name);   // 初期化子のない final（final int u;）は、後で 1 回だけ入れられる（checkBlankFinals）
+          if (s.kind === 'const' && d.init) locals.infoOf(d.id.name).final = 'local';   // 初期化子のない final（final int u;）は、後で 1 回だけ入れられる（checkBlankFinals）
         }
         return;
       case 'ExpressionStatement': expr(s.expression, locals, ctx); return;
       case 'LocalClassDeclaration': {   // ADR-036
         const cls = classes.get(s.name);
         if (!cls.inner) {   // record・enum・interface は static：外側の変数は使えない
-          const saved = { tvars, classTvarNames, finals, captured };
+          const saved = { tvars, classTvarNames, captured };
           checkDuplicates(cls);
           checkClass(cls, null, locals);
-          ({ tvars, classTvarNames, finals, captured } = saved);
+          ({ tvars, classTvarNames, captured } = saved);
           return;
         }
-        const saved = { tvars, classTvarNames, finals };
+        const saved = { tvars, classTvarNames };
         cls.anonTvars = tvars;
         cls.captures = new Map();
         checkDuplicates(cls);
         checkClass(cls, { locals, ctx });
-        ({ tvars, classTvarNames, finals } = saved);
+        ({ tvars, classTvarNames } = saved);
         return;
       }
       case 'IfStatement': cond(s.test, locals, ctx); stmt(s.consequent, new Locals(locals), ctx); stmt(s.alternate, new Locals(locals), ctx); return;
@@ -2280,6 +2302,7 @@ export function check(ast, classes) {
         if (s.varType !== 'var' && !assignable(et, vt, classes)) throw incompatible(et, vt, s.left.loc);
         if (locals.declared(s.left.name)) throw redeclared(s.left.name, s.left.loc, ctx);
         inner.vars.set(s.left.name, vt);
+        if (s.final) inner.infoOf(s.left.name).final = 'loop';
         stmt(s.body, inner, ctx);
         return;
       }
@@ -2346,6 +2369,7 @@ export function check(ast, classes) {
           h.types.forEach(t => knownType(t, h.loc));
           const inner = new Locals(locals);
           inner.vars.set(h.param.name, h.types.length === 1 ? h.types[0] : 'Exception');
+          if (h.param.final) inner.infoOf(h.param.name).final = 'param';
           stmt(h.body, inner, ctx);
         }
         stmt(s.finalizer, locals, ctx);
@@ -2524,6 +2548,7 @@ export function check(ast, classes) {
     if (arr(a) || arr(b)) { const o = baseType(arr(a) ? b : a); return SOLID.has(o) || classes.has(o) || Object.hasOwn(COLL_SUPER, o); }
     const x = baseType(a), y = baseType(b);
     if (x === y || subtypeOf(a, b) || subtypeOf(b, a) || assignable(a, b, classes) || assignable(b, a, classes)) return false;
+    if (Object.hasOwn(NESTED_JDK, x) && Object.hasOwn(NESTED_JDK, y) && !classes.has(x) && !classes.has(y)) return true;   // SimpleEntry と SimpleImmutableEntry は別のクラス（ADR-039）
     if (SOLID.has(x) || SOLID.has(y)) {
       const o = SOLID.has(x) ? y : x, solid = SOLID.has(x) ? x : y;
       if (classes.get(o)?.kind === 'interface') return solid !== 'BigInteger';   // BigInteger は final ではない
@@ -3379,7 +3404,7 @@ export function check(ast, classes) {
       if (hasMethod(fb, name)) throw noMethod(fb, name, c.loc);
       throw err(`${fb} に ${name}(…) はありません（${fb} の値で呼べるのは ${fd.name}(…) です）`, c.loc, 'cannot find symbol');
     }
-    if (baseType(ot) === 'Entry') return entryCallType(name, ot, argTypes, c.loc);
+    if (ENTRY_TYPES.has(baseType(ot)) && !classes.has(baseType(ot))) return entryCallType(name, ot, argTypes, c.loc);
     if (baseType(ot) === 'Iterator' && !classes.has('Iterator')) return iteratorCallType(name, ot, c.loc);
     if (baseType(ot) === 'Iterable' && !classes.has('Iterable')) {
       const E = typeArgs(ot)[0] ?? 'Object';
@@ -3584,8 +3609,7 @@ export function check(ast, classes) {
       }
       case 'BinaryExpression': {
         // T extends Integer の値も計算できる（T extends String の値の + は、javac も誤りにする。ADR-033）
-        const num = (t) => { const v = boundView(t); return BOXES[v] ? v : t; };
-        const a0 = num(expr(n.left, locals, ctx)), b0 = num(expr(n.right, locals, ctx));
+        const a0 = boxView(expr(n.left, locals, ctx)), b0 = boxView(expr(n.right, locals, ctx));
         const op = n.operator;
         if (op === '+' && (a0 === 'String' || b0 === 'String')) { markType(n, 'concat', true); return 'String'; }   // 文字列の変数が null でも連結（null1）
         // == と != は、両方がラッパー型なら参照の比較、片方だけならアンボクシングして値の比較（ADR-007）
@@ -3616,7 +3640,7 @@ export function check(ast, classes) {
       }
       case 'LogicalExpression': cond(n.left, locals, ctx); cond(n.right, locals, ctx); return 'boolean';
       case 'UnaryExpression': {
-        const t0 = boundView(expr(n.argument, locals, ctx));
+        const t0 = boxView(boundView(expr(n.argument, locals, ctx)));
         const t = unboxType(t0);
         markUnbox(n.argument, t0, t);
         if (n.operator === '!') { if (t !== null && t !== 'boolean') throw err('「!」は boolean の値に使います', n.loc, `bad operand type ${t} for unary operator '!'`); return 'boolean'; }
@@ -3819,12 +3843,12 @@ export function check(ast, classes) {
           }
           return 'Random';
         }
-        // new AbstractMap.SimpleEntry<>(k, v)・new AbstractMap.SimpleEntry<>(entry)（SimpleImmutableEntry も。型は Map.Entry<K,V>。ADR-039）
+        // new AbstractMap.SimpleEntry<>(k, v)・new AbstractMap.SimpleEntry<>(entry)（SimpleImmutableEntry も。型は SimpleEntry<K,V>：Map.Entry<K,V> の下の型。ADR-039）
         if ((name === 'SimpleEntry' || name === 'SimpleImmutableEntry') && !classes.has(name)) {
           if (!n.callee.qualified && !ast.imports.some(i => /^import\s+java\.util\.(\*|AbstractMap)\s*;/.test(i.trim()))) {
             throw err('AbstractMap を使うには、ファイルの先頭に import java.util.AbstractMap; を書きます', n.loc, 'package AbstractMap does not exist');
           }
-          const fromEntry = argTypes.length === 1 && (argTypes[0] === null || argTypes[0] === 'null' || baseType(argTypes[0]) === 'Entry');
+          const fromEntry = argTypes.length === 1 && (argTypes[0] === null || argTypes[0] === 'null' || ENTRY_TYPES.has(baseType(argTypes[0])));
           if (!(argTypes.length === 2 || fromEntry)) {
             throw err(`${name} を作るときに渡せるのは、キーと値 か Map.Entry です`, n.loc,
               n.genericType?.endsWith('<>') ? `cannot infer type arguments for ${name}<>` : `no suitable constructor found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})`);
@@ -3844,7 +3868,7 @@ export function check(ast, classes) {
             if (ta.length !== 2) ta = null;
           }
           markType(n, 'entryKind', name);
-          return ta ? `Entry<${ta.join(',')}>` : 'Entry';
+          return ta ? `${name}<${ta.join(',')}>` : name;
         }
         const cls = classes.get(name);
         if (cls?.kind === 'enum') throw err(`enum の ${name} は new で作れません（定数を使います）`, n.loc, 'enum classes may not be instantiated');
@@ -3908,6 +3932,9 @@ export function check(ast, classes) {
           if (!assignable(boxType(t), n.targetType, classes)) throw bad(strNum);
         }
         if (t !== n.targetType && isPrimitiveType(t ?? '') && isPrimitiveType(n.targetType) && (t === 'boolean' || n.targetType === 'boolean')) throw bad();
+        // SimpleEntry と SimpleImmutableEntry は別のクラス：どちらからどちらへもキャストできない（ADR-039）
+        const [cf, ct] = [baseType(t ?? ''), baseType(n.targetType)];
+        if (cf !== ct && Object.hasOwn(NESTED_JDK, cf) && Object.hasOwn(NESTED_JDK, ct) && !classes.has(cf) && !classes.has(ct)) throw bad();
         return n.targetType;
       }
       case 'InstanceofExpression':

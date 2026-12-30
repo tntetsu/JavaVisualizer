@@ -213,3 +213,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-30（2 回目）**：`AbstractMap.SimpleEntry`・`SimpleImmutableEntry`（キーと値の組）を足した（台帳 XR-085 の Java の分の続き。[ADR-039](adr/ADR-039-simple-entry.md)）。型は `Map.Entry` として読み、値は `Map.Entry` と同じ作りに種類の印を足すので、新しいノード型・値の JSON の形はない。ライブラリ 0.1.20。
 
 **2026-12-30（3 回目）**：`Map.Entry.comparingByKey()`・`comparingByValue()` を「まだ対応していません」と知らせるようにした（前は「Map に Entry はありません」という書き間違いの知らせだった。`check.js` の `callType` の始め。ADR-034 の例 7 のテスト）。インタープリター単体 0.1.21。
+
+**2026-12-31**：0.1.19〜0.1.21 で見つけて直していなかった違いを直した（田中さん「直していない違いも直してください」）。(1) `AbstractMap.SimpleEntry`・`SimpleImmutableEntry` を `Map.Entry` の下の別々の型にした（ADR-039 の決定を直した。文面の型の名前が本物と同じになり、本物では通らない代入・キャスト・`==` が誤りになる）。(2) `final` かどうかを名前でなく変数ごとに持つ（`Locals` の `info` の `final`）：`final` の引数・`catch`・拡張 `for` の変数への代入を誤りにし、別のブロックの同じ名前の変数を誤って止めない。(3) 内側のループの中の `final` への代入で外のループに戻る形の文面を `javac` に合わせた（`checkBlankFinals` の `firstAssign` の `nested`）。(4) 上限がラッパー型のキャプチャ・型パラメータの値の計算（`check.js` の `boxView`・`unboxType`）。インタープリター単体 0.1.22。

@@ -2228,3 +2228,18 @@ test('ADR-039 例 3：import がなければ、その行のコンパイルエラ
   saysJaEn(withMethods('    static class Q implements Map.Entry<String, Integer> { }', ''), 'Map.Entry を実装する（implements）書き方は、このツールはまだ対応していません', 'implementing java.util.Map.Entry is not supported yet');
   assert.deepEqual(output(`import java.util.AbstractMap.SimpleEntry;\n${main('        SimpleEntry<String, Integer> e = new SimpleEntry<>("a", 1);\n        System.out.println(e);')}`), ['a=1']);
 });
+
+test('ADR-039 例 4：SimpleEntry は Map.Entry の下の型。変数の型は SimpleEntry<String,Integer> と見え、Map.Entry・SimpleImmutableEntry の値は入れられない（日英）', () => {
+  const src = entryMain('AbstractMap.SimpleEntry<String, Integer> e = new AbstractMap.SimpleEntry<>("a", 1);', 'var v = new AbstractMap.SimpleImmutableEntry<>("b", 2);', 'Map.Entry<String, Integer> up = e;', 'System.out.println((up instanceof AbstractMap.SimpleEntry) + " " + (Map.entry("a", 1) instanceof AbstractMap.SimpleEntry));');
+  assert.deepEqual(output(src), ['true false']);
+  const { trace } = new JavaDebugger(src);
+  const types = trace.findLast(ev => ev.callStack.at(-1)?.varTypes?.up).callStack.at(-1).varTypes;
+  assert.equal(types.e, 'SimpleEntry<String,Integer>');
+  assert.equal(types.up, 'Entry<String,Integer>');
+  assert.equal(types.v, 'SimpleImmutableEntry');
+  saysJaEn(entryMain('Map.Entry<String, Integer> f = Map.entry("a", 1);', 'AbstractMap.SimpleEntry<String, Integer> h = f;'),
+    'Entry<String,Integer> の値は SimpleEntry<String,Integer> の変数に入れられません', 'incompatible types: Entry<String,Integer> cannot be converted to SimpleEntry<String,Integer>');
+  saysJaEn(entryMain('var g = new AbstractMap.SimpleImmutableEntry<>("a", 1);', 'AbstractMap.SimpleEntry<String, Integer> h = g;'),
+    'SimpleImmutableEntry<String,Integer> の値は SimpleEntry<String,Integer> の変数に入れられません', 'incompatible types: SimpleImmutableEntry<String,Integer> cannot be converted to SimpleEntry<String,Integer>');
+  saysJaEn(entryMain('var e = new AbstractMap.SimpleEntry<>("a", 1);', 'String s = e;'), 'SimpleEntry<String,Integer> の値は String の変数に入れられません', 'incompatible types: SimpleEntry<String,Integer> cannot be converted to String');
+});

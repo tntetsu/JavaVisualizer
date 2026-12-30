@@ -326,19 +326,19 @@ export function parse(source) {
     const m = /^(?:(java\.util\.)?AbstractMap\.)?(SimpleEntry|SimpleImmutableEntry)$/.exec(t);
     if (!m) return null;
     if (t === m[2] && !new RegExp(`import\\s+java\\.util\\.AbstractMap\\.(${m[2]}|\\*)\\s*;`).test(source)) return null;
-    qualifiedImports.push('import java.util.Map;');   // 型は Map.Entry として読むので、Map の import は要らない
+    qualifiedImports.push(`import java.util.AbstractMap.${m[2]};`);   // 静的な検査への印：この名前は AbstractMap の中のクラスとして書いてある
     return { name: m[2], qualified: !!m[1] || t === m[2] };
   }
   function typeOf(n) {
     switch (n.name) {
-      case 'TypeName': return simpleEntryOf(n) ? 'Entry' : text(n);
+      case 'TypeName': return simpleEntryOf(n)?.name ?? text(n);
       case 'PrimitiveType': return text(n);
       case 'var': return 'var';
       case 'void': return 'void';
       case 'ScopedTypeName': {
         qualifiedClass(n);
         const last = text(n).replace(/\s+/g, '').split('.').pop();
-        return simpleEntryOf(n) ? 'Entry' : last;   // AbstractMap.SimpleEntry<K,V> の型は Map.Entry<K,V> として読む（ADR-039）
+        return simpleEntryOf(n)?.name ?? last;   // AbstractMap.SimpleEntry<K,V> の型の名前は SimpleEntry<K,V>（Map.Entry<K,V> の下の型。ADR-039）
       }
       case 'GenericType': {
         // ArrayList<Integer> → 'ArrayList<Integer>'、ArrayList<> → 'ArrayList<>'（型引数は静的な検査で使う。ADR-007）
@@ -433,7 +433,7 @@ export function parse(source) {
     return ps.map(p => {
       const def = child(p, 'Definition') ?? child(child(p, 'VariableDeclarator'), 'Definition');
       const spread = p.name === 'SpreadParameter';
-      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) + (spread ? '[]' : '') + dimsOf(p), ...(spread ? { varargs: true } : {}) });
+      return mk('Identifier', def, { name: text(def), varType: typeOf(typeChild(p)) + (spread ? '[]' : '') + dimsOf(p), ...(spread ? { varargs: true } : {}), ...(modifiers(p).includes('final') ? { final: true } : {}) });
     });
   }
 
@@ -707,7 +707,7 @@ export function parse(source) {
           const def = child(p, 'Definition');
           const types = children(child(p, 'CatchType'), 'TypeName', 'ScopedTypeName').map(typeOf);
           return mk('CatchClause', c, {
-            param: mk('Identifier', def, { name: text(def) }), types, body: block(child(c, 'Block')),
+            param: mk('Identifier', def, { name: text(def), ...(modifiers(p).includes('final') ? { final: true } : {}) }), types, body: block(child(c, 'Block')),
             head: { loc: pm.loc(c.from), end: pm.end(p.to) },
           });
         });
@@ -963,7 +963,7 @@ export function parse(source) {
         const full = typeOf(t);
         // callee はクラス名（型引数なし）。型引数つきの型は genericType に残す（new ArrayList<>() の <> は代入先から決まる）
         const al = child(n, 'ArgumentList');
-        // new AbstractMap.SimpleEntry<>(k, v)：callee は SimpleEntry、型は Entry<…>（ADR-039）
+        // new AbstractMap.SimpleEntry<>(k, v)：callee は SimpleEntry。完全な名前で書いたかの印を付ける（ADR-039）
         const se = simpleEntryOf(t.name === 'GenericType' ? kids(t)[0] : t);
         const node = mk('NewExpression', n, { callee: mk('Identifier', t, { name: se ? se.name : full.replace(/<.*$/, ''), ...(se?.qualified ? { qualified: true } : {}) }), genericType: full, arguments: args(al) });
         const bodyNode = child(n, 'ClassBody');

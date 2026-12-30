@@ -145,7 +145,7 @@ export function typeName(v) {
   if (isList(v)) { const k = /^(List|Collection)$/.test(v.__jlist) ? 'ArrayList' : v.__jlist; return v.__jlistElem ? `${k}<${v.__jlistElem}>` : k; }
   if (isSet(v)) return v.__jsetElem ? `${v.__jset}<${v.__jsetElem}>` : v.__jset;
   if (isMap(v)) return v.keyType ? `${v.kind}<${v.keyType},${v.valType}>` : v.kind;
-  if (isEntry(v)) return 'Entry';
+  if (isEntry(v)) return v.__jentryKind ?? 'Entry';   // AbstractMap.SimpleEntry は SimpleEntry（ADR-039）
   if (isLambda(v)) return 'lambda';
   if (isArray(v)) return `${v.__jelem}[]`;
   if (isObject(v)) return v.cls.name;

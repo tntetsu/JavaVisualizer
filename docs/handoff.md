@@ -2,34 +2,26 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19（台帳 XR-082・XR-085 の Java の分）と 0.1.20（`AbstractMap.SimpleEntry`）は公開まで済み。進行中：`Map.Entry.comparingByKey()` を未対応の知らせにする（コミットしていない）**）
+## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19〜0.1.21 は公開まで済み。進行中：0.1.22（直していなかった違いの直し。コミットしていない）**）
 
-### 進行中：`Map.Entry.comparingByKey()`・`comparingByValue()` を未対応の知らせにする（2026-12-30、田中さん「未対応の知らせにしてください」）
+### 進行中：0.1.22（2026-12-31、田中さん「直していない違いも直してください」。コミットしていない・push していない）
 
-- **変えたもの（コミットしていない）**：`src/engine/check.js` の `callType` の始め（`Map.Entry.x(…)`・`java.util.Map.Entry.x(…)`・`import java.util.Map.Entry;` をした `Entry.x(…)` は `noMethod('Entry', …)`。Java にある名前なら「まだ対応していません」、ない名前はつづりの注意）、`tests/adr-examples.test.js` の「ADR-034 例 7」（直す前に失敗することを確かめた）、`scripts/mutation-check.mjs` に 1 通り、版 0.1.21（`src/lib/version.js`・README.md・README.en.md・`docs/library.md`・`docs/library.en.md`（変更の記録に 0.1.21 の行）・`lib/example.html`）、`docs/development-plan.md`（2026-12-30（3 回目）の段落）、この引継ぎ
-- **許可（2026-12-30、田中さん）**：確認が通ったら公開まで進めてよい（push・Release `java-interpreter-v0.1.21`・公開の手動の実行）
-- **まだ**：1 回目の確認は `test:dom`（35 本・2485 件が変更前と同じ）とわざと壊す確認（mutation。78 通り検出）が通った。版を上げたので 3 つの確認を流し直している（結果は scratchpad の `cov.log`・`dom.log`・`mut.log`・`done.log`）→ `test:alone` → コミット → push → CI の build → `node scripts/build-lib.mjs --release` → Release → 公開 → 公開版のハッシュの確かめ。何も push していない
+- **直したもの**（`src/engine/check.js`・`parse.js`・`interpreter.js`・`values.js`）：
+  - `AbstractMap.SimpleEntry`・`SimpleImmutableEntry` を `Map.Entry` の下の別々の型にした（[ADR-039](adr/ADR-039-simple-entry.md) の決定を直した。文面の型の名前が本物と同じ `SimpleEntry<String,Integer>`。`Map.Entry`・`SimpleImmutableEntry` の値を `SimpleEntry` の変数に入れる・キャスト・`==` は誤り）
+  - `final` かどうかを変数ごとに持つ（`Locals` の `info` の `final`）：`final` の引数・`catch (final …)`・拡張 `for` の `final` の変数への代入を誤りにする。別のブロックの同じ名前の変数を誤って止めない（どちらも調べる途中で見つけた）
+  - 内側のループの中の `final` への代入で外のループへ戻る形の文面を `javac` に合わせた（`might already have been assigned`）
+  - 上限がラッパー型のキャプチャ・型パラメータの値の計算（`V<? extends Integer>` の `v.get() + 1`・`int k = v.get();`。`boxView`・`unboxType`）
+- **テスト**：`tests/cases/` に 3 本（`simple_entry_types`・`capture_arithmetic`・`final_scopes`）、`tests/compile-errors/` に 19 本（`final_*`・`blank_final_{continue_outer,inner_break,inner_loop}`・`simple_entry_*`・`capture_*`）、`tests/adr-examples.test.js` の「ADR-039 例 4」。直す前のコードで 17 本が失敗することを確かめた。`scripts/mutation-check.mjs` に 7 通り。版 0.1.22・文書（ADR-039・CLAUDE.md・`docs/library*.md`・`docs/development-plan.md`）
+- **1 回目の確認**：`coverage:check` とわざと壊す確認（mutation）が落ちた。原因は 1 つ：元からある壊し方「final の変数への再代入を見逃す」が指す行（`finals.has(name)`）を今回書き換えていた。`scripts/mutation-check.mjs` の指す先を `if (fin) throw err(` に直し、`tests/harness.test.js` は通った（42 件）。`test:dom` が終わったら、落ちた 2 つを流し直す
+- **まだ**：3 つの確認（結果は scratchpad の `cov.log`・`dom.log`・`mut.log`・`done.log`）→ `test:alone` → コミット → push → CI の build → `node scripts/build-lib.mjs --release` → Release `java-interpreter-v0.1.22` → 公開 → 公開版のハッシュの確かめ。**許可（2026-12-31、田中さん）**：確認が通ったら 0.1.22 も公開まで進めてよい
+- 分かったこと（直していない）：キャプチャの値の `switch`（`switch (v.get())`）を javac は誤りにするが通る、`Map<String>` など組み込みの総称の型の型引数の数を調べていない、`SimpleEntry<…> h = Map.entry(…)` の文面が javac の推論の文面と違う
 
-### 0.1.20（公開まで済み。`AbstractMap.SimpleEntry`。[ADR-039](adr/ADR-039-simple-entry.md)。田中さん「SimpleEntry は次の版で対応してください」）
+### 0.1.19〜0.1.21（2026-12-30。公開まで済み。台帳 XR-082・XR-085 の Java の分、`AbstractMap.SimpleEntry`、`Map.Entry.comparingByKey()` の知らせ）
 
-- **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.4%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 98 通りをすべて検出、`test:alone` 通過。0.1.19 とのトレースの比べは 177 本すべて同じ
-- **push した**：`aeef0a2`（0.1.20。文書の直し `290efad` も一緒）。**CI run 52766141233 の build が落ちた**（Release・公開はしていない）
-  - 落ちたのは 1 件：`tests/cases/threads_latch.java` の変数の状態の比較。本物の Java の側が、CI の遅い機械で途中の `CountDownLatch(1)` を見た（ワーカーが 100・200・300 ミリ秒後に数を減らすのに、JDI で止めながら動く main が `await` に着くまでに 200 ミリ秒以上かかった）。エンジンの誤りではない。今回 `TraceStates.java` を変えたので本物の結果のキャッシュが作り直され、表に出た
-  - 直し（`b13e99c`。push 済み）：眠る時間を `Thread.sleep(2000 + 300 * id)` に（最初の `countDown` まで 2 秒。後から始めるスレッドほど長く眠るので、始める間隔のずれは余裕を増やす向き）。負荷（`yes` を 6 つ）をかけて本物の `TraceStates` を 5 回流し、変数の状態の列が 5 回とも同じことを確かめた（JDI の下での出力の順は変わりうるが、比べていない。ふつうの `java` の出力は同じ）
-- **直しの後**：`coverage:check` は理由のない行 0、わざと壊す確認（mutation）は変わった通りなし、`test:alone` 通過。CI run 52768987473（`b13e99c`）の build 成功、Release `java-interpreter-v0.1.20`（target `b13e99c`）、公開 run 52770392283 は build・deploy とも成功。公開版の `lib/java-interpreter-0.1.20.js` と `lib/java-interpreter.js` は、Release の配布物と同じハッシュ
-- **台帳**：XR-085 に「`AbstractMap.SimpleEntry` は 0.1.20 で対応した」と追記（agentic-coding-notes `fcb7475`。push 済み）。XR-085 は CppVisualizer の分が残るので `open` のまま
-- **依頼元への返事**：まだ送れていない（Visualizers-papers のセッションが一覧にない）。内容は台帳の XR-082・XR-085 に書いた
-
-### 0.1.19（2026-12-30。台帳 XR-082・XR-085。Visualizers-papers のセッションの依頼。公開まで済み）
-
-- **直したもの**：`src/engine/builtins.js`・`check.js`・`collections.js`・`interpreter.js`・`values.js`
-- **テスト**：足した（`tests/cases/char_array_strings.java`・`blank_final_paths.java`・`wildcard_bounded_class.java`、`tests/compile-errors/` の `blank_final_*`・`lambda_uses_unassigned`・`switch_default_no_assign`・`wildcard_*out_of_bounds`、`tests/adr-examples.test.js` の「ADR-034 例 6」）。関係するテスト 1371 件は通過。版を 0.1.19 にした（`src/lib/version.js`・README・`docs/library*.md`・`lib/example.html`）。`docs/development-plan.md` に経緯を 1 段落足した（新しい ADR はない）
-- **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.3%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 84 通りをすべて検出、`test:alone` 通過。0.1.18 とのトレースの比べ（`scripts/compare-traces.mjs`）は 174 本すべて同じ
-- **コミット・push・Release・公開（田中さんの許可で）**：`86fb8e4`（0.1.19）を push、CI run 52753377544 の build 成功、Release `java-interpreter-v0.1.19`、公開 run 52753964966 は build・deploy とも成功。公開版の `lib/java-interpreter-0.1.19.js` が Release と同じ、最新（`java-interpreter.js`）も 0.1.19。XR-077 の残り（公開中の `_shot-6315-0.json`）も消えた（404）
-- **台帳**：XR-082 を `done`、XR-085 に Java の分が済んだと追記（agentic-coding-notes `661fae7`。push 済み）
-- **依頼元への返事**：送れなかった（依頼元の Visualizers-papers のセッションが、もう一覧にない）。内容は台帳の XR-082・XR-085 に書いた
-- **注意**：この日、同じ機械で PyVisualizer のセッションがわざと壊す確認（mutation）を流していてメモリが足りず、このセッションが 2 回切れた。重い確認は、ほかのセッションと重ならないときに 1 つずつ流す
-- 分かったこと（直していない）：ラベルつきの `continue` で外のループに戻る道で final に入れると、javac は `might already have been assigned`、こちらは `might be assigned in loop`（どちらも誤りにはなる）。`for (final String s : a) { s = "x"; }` を誤りにしない（元から）。キャプチャの値の四則（`V<? extends Integer>` の `v.get() + 1`）が誤りになる（元から）
+- **コミット・Release・公開**：0.1.19 は `86fb8e4`・公開 run 52753964966、0.1.20 は `aeef0a2`・`b13e99c`（CI の遅い機械で落ちた題材 `threads_latch` の直し）・公開 run 52770392283、0.1.21 は `7bab871`・公開 run 52774151699。どれも Release `java-interpreter-v0.1.x` があり、公開版は Release の配布物と同じハッシュ
+- **台帳**：XR-082 を `done`、XR-085 に Java の分が済んだと追記（agentic-coding-notes `661fae7`・`fcb7475`。push 済み）。XR-085 は CppVisualizer の分が残るので `open`
+- **依頼元への返事**：送れていない（Visualizers-papers のセッションが一覧にない）。内容は台帳の XR-082・XR-085 に書いた
+- **注意**：2026-12-30 は、同じ機械で PyVisualizer のセッションがわざと壊す確認（mutation）を流していてメモリが足りず、このセッションが 2 回切れた。重い確認は、ほかのセッションと重ならないときに流す
 
 ### 今の状態
 
@@ -66,9 +58,9 @@
 4. **0.1.15・台帳 XR-075 の追記**：済み
 5. **0.1.16〜0.1.18・台帳 XR-075 の追記**：済み。0.1.15〜0.1.18 のまとめの報告も済み（2026-12-29 の応答）
 6. その次は決まっていない（`BigDecimal` はほかの言語に相当するものがないので見送り）
-7. タグ上げ（`multilang-lezer-2026.12.29`）：済み（CI run 52545229154 成功）
-8. XR-077 の Java の分：済み（公開中のサイトの 1 個は、次の公開で消える）
-9. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
+7. タグ上げ（`multilang-lezer-2026.12.29`）・XR-077 の Java の分：済み（CI run 52545229154 成功。公開中のサイトに残っていた 1 個も消えた）
+8. 画面の新しいタグ `multilang-2026.12.15` は Java の画面に違いがないので、次に画面のタグを上げるときに一緒に
+9. **候補（急がない。2026-12-30、田中さん）**：`Map.Entry.comparingByKey()`・`comparingByValue()` に対応する（今は「まだ対応していません」と知らせる。0.1.21）。引数なしの 2 つと、比べ方を渡す形（`comparingByValue(Comparator.reverseOrder())`）を一緒に。`entrySet().stream().sorted(Map.Entry.comparingByValue())` は開発でときどき使う形。次に Java の扱う範囲を広げるときに
 
 ### 利用者とのやり取りで決まっていること
 

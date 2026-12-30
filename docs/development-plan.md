@@ -211,3 +211,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-30**：台帳 XR-082・XR-085 の Java の分（Visualizers-papers の評価の測り直しで見つかった違い）。エラーなしで本物と違う答えになる所を直した：`new String(char の配列)`・`StringBuilder` の `append(char の配列)` が `[C@…` になる、`Integer.toHexString('Z')` など int の引数に char を渡すと `0` になる。同じ原因を探して、`Character.isLetter(90)`（int を渡す形）・`Arrays.fill(double の配列, 3)`・リストや文字列の位置に char を渡す形も直した。正しいのに止まる所も直した：初期化子のない `final`（`final int u; if (…) u = 1; else u = 2;`。2 回入れる・ループの中で入れるは javac と同じ文面の誤りにする）、`default` で例外を投げる `switch` の後の変数、`V<T extends Number>` への `V<?>`、`Function` を継いだ自作のインターフェースへのラムダ式。まだ対応していない `AbstractMap.SimpleEntry`・`implements LongSupplier`・`extends LinkedList<T>` は、書き間違いではなく「まだ対応していません」と知らせる（ADR-034 の続き）。新しい ADR はない（台帳 XR-069 のときと同じ扱い）。ライブラリ 0.1.19。
 
 **2026-12-30（2 回目）**：`AbstractMap.SimpleEntry`・`SimpleImmutableEntry`（キーと値の組）を足した（台帳 XR-085 の Java の分の続き。[ADR-039](adr/ADR-039-simple-entry.md)）。型は `Map.Entry` として読み、値は `Map.Entry` と同じ作りに種類の印を足すので、新しいノード型・値の JSON の形はない。ライブラリ 0.1.20。
+
+**2026-12-30（3 回目）**：`Map.Entry.comparingByKey()`・`comparingByValue()` を「まだ対応していません」と知らせるようにした（前は「Map に Entry はありません」という書き間違いの知らせだった。`check.js` の `callType` の始め。ADR-034 の例 7 のテスト）。インタープリター単体 0.1.21。

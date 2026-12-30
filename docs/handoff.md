@@ -2,33 +2,32 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19（台帳 XR-082・XR-085 の Java の分）は公開まで済み。進行中：0.1.20（`AbstractMap.SimpleEntry`。コミット済み、公開の途中）**）
+## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19（台帳 XR-082・XR-085 の Java の分）と 0.1.20（`AbstractMap.SimpleEntry`）は公開まで済み。進行中：`Map.Entry.comparingByKey()` を未対応の知らせにする（コミットしていない）**）
 
-### 進行中：0.1.20（`AbstractMap.SimpleEntry`。[ADR-039](adr/ADR-039-simple-entry.md)。田中さん「SimpleEntry は次の版で対応してください」）
+### 進行中：`Map.Entry.comparingByKey()`・`comparingByValue()` を未対応の知らせにする（2026-12-30、田中さん「未対応の知らせにしてください」）
 
-- **コミットしたもの**：`src/engine/parse.js`（`simpleEntryOf`。型の名前を `Entry` に）・`check.js`（`new` の検査・import の検査）・`maps.js`（`simpleEntry`）・`interpreter.js`（`new`・`getClass()` の名前・`missingSuper`）・`values.js`（記録の写しで種類の印を保つ）・`src/lang/java.js`（見出し `AbstractMap.SimpleEntry`）・`tests/tools/TraceStates.java`・テスト（`tests/cases/simple_entry.java`・`tests/compile-errors/simple_entry_*.java`・`tests/adr-examples.test.js` の「ADR-039 例 1〜3」）・`scripts/mutation-check.mjs`（5 通り足した）・ADR-039・写しの文書（印を ADR-039 に）・版 0.1.20
+- **変えたもの（コミットしていない）**：`src/engine/check.js` の `callType` の始め（`Map.Entry.x(…)`・`java.util.Map.Entry.x(…)`・`import java.util.Map.Entry;` をした `Entry.x(…)` は `noMethod('Entry', …)`。Java にある名前なら「まだ対応していません」、ない名前はつづりの注意）、`tests/adr-examples.test.js` の「ADR-034 例 7」（直す前に失敗することを確かめた）、`scripts/mutation-check.mjs` に 1 通り、版 0.1.21（`src/lib/version.js`・README.md・README.en.md・`docs/library.md`・`docs/library.en.md`（変更の記録に 0.1.21 の行）・`lib/example.html`）、`docs/development-plan.md`（2026-12-30（3 回目）の段落）、この引継ぎ
+- **許可（2026-12-30、田中さん）**：確認が通ったら公開まで進めてよい（push・Release `java-interpreter-v0.1.21`・公開の手動の実行）
+- **まだ**：1 回目の確認は `test:dom`（35 本・2485 件が変更前と同じ）とわざと壊す確認（mutation。78 通り検出）が通った。版を上げたので 3 つの確認を流し直している（結果は scratchpad の `cov.log`・`dom.log`・`mut.log`・`done.log`）→ `test:alone` → コミット → push → CI の build → `node scripts/build-lib.mjs --release` → Release → 公開 → 公開版のハッシュの確かめ。何も push していない
+
+### 0.1.20（公開まで済み。`AbstractMap.SimpleEntry`。[ADR-039](adr/ADR-039-simple-entry.md)。田中さん「SimpleEntry は次の版で対応してください」）
+
 - **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.4%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 98 通りをすべて検出、`test:alone` 通過。0.1.19 とのトレースの比べは 177 本すべて同じ
-- **許可（2026-12-30、田中さん）**：確認が通ったら 0.1.20 を公開まで進めてよい（push は文書の直し `290efad` も一緒）。台帳 XR-085 への追記のコミットと push も進めてよい
 - **push した**：`aeef0a2`（0.1.20。文書の直し `290efad` も一緒）。**CI run 52766141233 の build が落ちた**（Release・公開はしていない）
   - 落ちたのは 1 件：`tests/cases/threads_latch.java` の変数の状態の比較。本物の Java の側が、CI の遅い機械で途中の `CountDownLatch(1)` を見た（ワーカーが 100・200・300 ミリ秒後に数を減らすのに、JDI で止めながら動く main が `await` に着くまでに 200 ミリ秒以上かかった）。エンジンの誤りではない。今回 `TraceStates.java` を変えたので本物の結果のキャッシュが作り直され、表に出た
-  - 直し（作業ツリー。コミットしていない）：眠る時間を `Thread.sleep(2000 + 300 * id)` に（最初の `countDown` まで 2 秒。後から始めるスレッドほど長く眠るので、始める間隔のずれは余裕を増やす向き）。負荷（`yes` を 6 つ）をかけて本物の `TraceStates` を 5 回流し、変数の状態の列が 5 回とも同じことを確かめた（JDI の下での出力の順は変わりうるが、比べていない。ふつうの `java` の出力は同じ）
-- **まだ**：`coverage:check`・`mutation:check` を流し直している（結果は scratchpad の `cov.log`・`mut.log`）→ `test:alone` → 直しをコミット → push → CI の build → Release `java-interpreter-v0.1.20`（Release は直しのコミットから作る）→ 公開 → 公開版の確かめ → 台帳 XR-085 に追記して push
-- 分かったこと（直していない）：`Map.Entry.comparingByKey()`・`comparingByValue()` は「Map に Entry はありません」と出る（未対応の知らせになっていない）
+  - 直し（`b13e99c`。push 済み）：眠る時間を `Thread.sleep(2000 + 300 * id)` に（最初の `countDown` まで 2 秒。後から始めるスレッドほど長く眠るので、始める間隔のずれは余裕を増やす向き）。負荷（`yes` を 6 つ）をかけて本物の `TraceStates` を 5 回流し、変数の状態の列が 5 回とも同じことを確かめた（JDI の下での出力の順は変わりうるが、比べていない。ふつうの `java` の出力は同じ）
+- **直しの後**：`coverage:check` は理由のない行 0、わざと壊す確認（mutation）は変わった通りなし、`test:alone` 通過。CI run 52768987473（`b13e99c`）の build 成功、Release `java-interpreter-v0.1.20`（target `b13e99c`）、公開 run 52770392283 は build・deploy とも成功。公開版の `lib/java-interpreter-0.1.20.js` と `lib/java-interpreter.js` は、Release の配布物と同じハッシュ
+- **台帳**：XR-085 に「`AbstractMap.SimpleEntry` は 0.1.20 で対応した」と追記（agentic-coding-notes `fcb7475`。push 済み）。XR-085 は CppVisualizer の分が残るので `open` のまま
+- **依頼元への返事**：まだ送れていない（Visualizers-papers のセッションが一覧にない）。内容は台帳の XR-082・XR-085 に書いた
 
 ### 0.1.19（2026-12-30。台帳 XR-082・XR-085。Visualizers-papers のセッションの依頼。公開まで済み）
 
 - **直したもの**：`src/engine/builtins.js`・`check.js`・`collections.js`・`interpreter.js`・`values.js`
-  - XR-082 のエラーなしで違うもの：`new String(char[])`・`new String(char[], 始まり, 個数)`・`String.valueOf(char[], 始まり, 個数)`・`StringBuilder` の `append(char[])`／`append(char[], 始まり, 個数)`／`insert(位置, char[])`（`values.js` の `isCharArray`・`charsText`・`charsRange`）。`Integer.toHexString('Z')` など `Integer` の static メソッドに char
-  - 同じ原因で見つけて直したもの（どれもエラーなしで違った）：`Character.isLetter(90)` など int（コードポイント）を渡す形（`toUpperCase(int)` は int を返す）、`Arrays.fill(double[], int)`（要素の型に広げる）、リストの `get`・`set`・`remove`・位置つきの `add` の位置に char、文字列・`StringBuilder` の位置の引数に char、`new StringBuilder('Z')`（容量）、`Random` の種・上限・コレクションの容量に char
-  - XR-082 の正しいのに止まるもの：初期化子のない `final`（`check.js` の `checkBlankFinals`。2 回入れる・ループの中で入れるは javac と同じ文面の誤り）、`default` が `throw` の `switch` の後の変数、ラムダ式の中で値を入れる前の変数を使う誤り、`V<?>`・`V<? extends Number>`（`satisfiesBound`）、`? extends Object` のキャプチャの上限、`interface R<F> extends Function<R<F>, F>` へのラムダ式と `apply` の呼び出し（`fiDescriptor`・`callTypeInner`）
-  - XR-085：`new AbstractMap.SimpleEntry<>(…)`・`implements LongSupplier`・`extends LinkedList<T>` は「まだ対応していません」と知らせる（`check.js` の `NESTED_JDK`・`interpreter.js` の `missingSuper`）。**`AbstractMap.SimpleEntry` は次の版（0.1.20）で対応する（2026-12-30、田中さんが決めた。`new AbstractMap.SimpleEntry<>(k, v)` を `Map.Entry` として動かす）**。`LongSupplier` の実装・コレクションの継承は、知らせるだけのまま
 - **テスト**：足した（`tests/cases/char_array_strings.java`・`blank_final_paths.java`・`wildcard_bounded_class.java`、`tests/compile-errors/` の `blank_final_*`・`lambda_uses_unassigned`・`switch_default_no_assign`・`wildcard_*out_of_bounds`、`tests/adr-examples.test.js` の「ADR-034 例 6」）。関係するテスト 1371 件は通過。版を 0.1.19 にした（`src/lib/version.js`・README・`docs/library*.md`・`lib/example.html`）。`docs/development-plan.md` に経緯を 1 段落足した（新しい ADR はない）
 - **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.3%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 84 通りをすべて検出、`test:alone` 通過。0.1.18 とのトレースの比べ（`scripts/compare-traces.mjs`）は 174 本すべて同じ
 - **コミット・push・Release・公開（田中さんの許可で）**：`86fb8e4`（0.1.19）を push、CI run 52753377544 の build 成功、Release `java-interpreter-v0.1.19`、公開 run 52753964966 は build・deploy とも成功。公開版の `lib/java-interpreter-0.1.19.js` が Release と同じ、最新（`java-interpreter.js`）も 0.1.19。XR-077 の残り（公開中の `_shot-6315-0.json`）も消えた（404）
 - **台帳**：XR-082 を `done`、XR-085 に Java の分が済んだと追記（agentic-coding-notes `661fae7`。push 済み）
 - **依頼元への返事**：送れなかった（依頼元の Visualizers-papers のセッションが、もう一覧にない）。内容は台帳の XR-082・XR-085 に書いた
-- **コミットしたが push していないもの**：`docs/library.md`・`docs/library.en.md` の「変更の記録」の直し（`86fb8e4` で、版の番号の置き換えが 0.1.18 の行と「0.1.18 から」まで 0.1.19 に変えていた。0.1.18 に戻し、0.1.19 の行を足した）と、この引継ぎ。文書だけなので、次の作業のコミットと一緒に出す（push は確認を取る）。**版の番号を置き換えるときは、変更の記録の行を巻き込まないよう、置き換えた後の差分を読む**
-- **次**：0.1.20 で `AbstractMap.SimpleEntry`（田中さんが決めた。`new AbstractMap.SimpleEntry<>(k, v)` を `Map.Entry` として動かす。`getKey`・`getValue`・`setValue`・`toString`（`a=1`）・`equals`・`hashCode`、変数の状態の比較（`TraceStates.java`）、`known-names` の `OWN`、ADR）
 - **注意**：この日、同じ機械で PyVisualizer のセッションがわざと壊す確認（mutation）を流していてメモリが足りず、このセッションが 2 回切れた。重い確認は、ほかのセッションと重ならないときに 1 つずつ流す
 - 分かったこと（直していない）：ラベルつきの `continue` で外のループに戻る道で final に入れると、javac は `might already have been assigned`、こちらは `might be assigned in loop`（どちらも誤りにはなる）。`for (final String s : a) { s = "x"; }` を誤りにしない（元から）。キャプチャの値の四則（`V<? extends Integer>` の `v.get() + 1`）が誤りになる（元から）
 

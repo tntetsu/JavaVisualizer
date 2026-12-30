@@ -3055,6 +3055,14 @@ export function check(ast, classes) {
    */
   function callType(n, locals, ctx) {
     const c = n.callee;
+    // Map.Entry.comparingByKey() など、Map.Entry の static メソッドにはまだ対応していない（ADR-034）
+    if (c.type === 'MemberExpression' && !n.constructorCall) {
+      const typeName = (o, name) => o.type === 'Identifier' && o.name === name && locals.get(name) === undefined && !fieldInScope(ctx, name) && !classes.has(name);
+      const o = c.object;
+      const nested = o.type === 'MemberExpression' && !o.computed && o.property.name === 'Entry' && typeName(o.object, 'Map');
+      const imported = typeName(o, 'Entry') && ast.imports.some(i => /^import\s+java\.util\.Map\.(\*|Entry)\s*;/.test(i.trim()));
+      if (nested || imported) throw noMethod('Entry', c.property.name, n.loc, 'Map.Entry');
+    }
     // 受け手の型を引数より先に求める（stream().collect(Collectors.groupingBy(s -> …)) の s の型を、引数の中で使う。ADR-011）
     if (c.object?.anonymous) markType(c.object, 'standalone', true);
     const pre = c.type === 'MemberExpression' && c.object.type !== 'Super' && !n.constructorCall ? { ot: expr(c.object, locals, ctx) } : null;

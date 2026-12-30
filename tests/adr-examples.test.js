@@ -1951,6 +1951,16 @@ test('ADR-034 例 6（台帳 XR-085）：implements LongSupplier・extends Linke
   saysJaEn(withMethods('    static class L implements Bar<String> { }', ''), 'インターフェース Bar が見つかりません', 'cannot find symbol');
 });
 
+test('ADR-034 例 7：Map.Entry.comparingByKey()・comparingByValue() は未対応の知らせ、書き間違いはつづりの注意（日英）', () => {
+  const sort = (call) => `import java.util.*;\n${main(`        List<Map.Entry<String, Integer>> es = new ArrayList<>(Map.of("b", 2).entrySet());\n        es.sort(${call});`)}`;
+  saysJaEn(sort('Map.Entry.comparingByKey()'), 'Map.Entry の comparingByKey(…) は Java にはありますが、このツールはまだ対応していません', 'Entry.comparingByKey(…) exists in Java, but it is not supported yet');
+  saysJaEn(sort('Map.Entry.comparingByValue()'), 'Map.Entry の comparingByValue(…) は Java にはありますが、このツールはまだ対応していません', 'Entry.comparingByValue(…) exists in Java, but it is not supported yet');
+  saysJaEn(sort('Map.Entry.comparingByValue(Comparator.reverseOrder())'), 'このツールはまだ対応していません', 'Entry.comparingByValue(…) exists in Java, but it is not supported yet');
+  saysJaEn(sort('java.util.Map.Entry.comparingByKey()'), 'このツールはまだ対応していません', 'Entry.comparingByKey(…) exists in Java, but it is not supported yet');
+  saysJaEn(`import java.util.Map.Entry;\n${sort('Entry.comparingByKey()')}`, 'このツールはまだ対応していません', 'Entry.comparingByKey(…) exists in Java, but it is not supported yet');
+  saysJaEn(sort('Map.Entry.comparingByKeys()'), 'Map.Entry に comparingByKeys(…) はありません（つづりを確かめてください）', 'cannot find symbol');
+});
+
 test('ADR-034 例 5：パッケージ名から書いた java.util.concurrent.Executors が動く', () => {
   assert.deepEqual(output(main('        var p = java.util.concurrent.Executors.newFixedThreadPool(1);\n        p.submit(() -> System.out.println("run"));\n        p.shutdown();')), ['run']);
 });

@@ -208,6 +208,8 @@ const MUTATIONS = [
     from: "if (v && v.__type__ === 'JEntry' && v.__jentryKind !== undefined) {", to: "if (false) {", test: 'tests/adr-examples.test.js' },
   { name: 'SimpleEntry：import のない AbstractMap.SimpleEntry を通す（ADR-039）', file: 'src/engine/check.js',
     from: "if (!n.callee.qualified && !ast.imports.some(i => /^import\\s+java\\.util\\.(\\*|AbstractMap)\\s*;/.test(i.trim()))) {", to: "if (false) {", test: 'tests/adr-examples.test.js' },
+  { name: 'Map.Entry.comparingByKey() を、書き間違いのように知らせる（ADR-034 例 7）', file: 'src/engine/check.js',
+    from: "if (nested || imported) throw noMethod('Entry'", to: "if (false) throw noMethod('Entry'", test: 'tests/adr-examples.test.js' },
   { name: 'char の配列：new String(char[]) を、配列の名前（[C@…）にする（台帳 XR-082）', file: 'src/engine/interpreter.js',
     from: "if (isCharArray(args[0]) && (args.length === 1 || args.length === 3)) {", to: "if (false) {", test: 'tests/oracle.test.js' },
   { name: 'final：初期化子のない final に 2 回入れても通す（台帳 XR-082）', file: 'src/engine/check.js',

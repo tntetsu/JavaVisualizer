@@ -102,8 +102,22 @@ const javaVisualizerPlugin = {
   },
 };
 
+/**
+ * 画面のテスト・撮影（scripts/lib/java-page.mjs）が置いた一時的な JSON（web/samples/_shot-<pid>-<n>.json）のうち、
+ * 置いたプロセスがもう動いていないものを消す（強制終了で残ったものが、公開の成果物に載らないように。台帳 XR-077）。
+ * 動いているプロセスのものは、並んで流れているテストのものなので残す
+ */
+function removeStaleShots() {
+  for (const f of readdirSync(join(WEB, 'samples'))) {
+    const pid = Number(f.match(/^_shot-(\d+)-\d+\.json$/)?.[1]);
+    if (!pid) continue;
+    try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') rmSync(join(WEB, 'samples', f), { force: true }); }
+  }
+}
+
 export async function build() {
   mkdirSync(join(WEB, 'samples'), { recursive: true });
+  removeStaleShots();
   const html = readFileSync(join(JSV, 'web/index.html'), 'utf8')
     .replace('<title>JSVisualizer</title>', '<title>JavaVisualizer</title>')
     .replace('<h1 class="app-title">JSVisualizer</h1>', '<h1 class="app-title">JavaVisualizer</h1>');

@@ -10,7 +10,7 @@
  * lang（表示の言語 'ja' | 'en'）、stdin（入力欄に入れる文字列）
  */
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from '../build.mjs';
 import { serveFree } from './serve-free.mjs';
@@ -25,6 +25,11 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
   const { ctx } = srv;
   const browser = await chromium.launch();
   let n = 0;
+  // 書いたプログラムの一時的な JSON。close() で消す。close() まで行かずに終わったとき（テストの失敗など）は、プロセスの終わりに消す
+  // （残すと、テストの後のビルドに混じって公開の成果物に載る。台帳 XR-077）
+  const temps = [];
+  const removeTemps = () => { for (const f of temps.splice(0)) rmSync(f, { force: true }); };
+  process.once('exit', removeTemps);
 
   async function open({ sample, code, human = 0, expr = 0, end = false, humanBack = 0, tab = null, stdin = '', lang = null, viewport = { width: 1500, height: 950 } }) {
     let json = `/samples/${sample}.json`;
@@ -32,6 +37,7 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
       // 書いたプログラムは、配信している web/samples/ に一時的な JSON として置く（web/ は git に入らない）
       json = `/samples/_shot-${process.pid}-${n++}.json`;
       mkdirSync(join(WEB, 'samples'), { recursive: true });
+      temps.push(join(WEB, json));
       writeFileSync(join(WEB, json), JSON.stringify({ title: 'shot', code }));
     }
     const page = await browser.newPage({ viewport });
@@ -62,6 +68,6 @@ export async function openSite({ port = Number(process.env.UI_PORT ?? 8161), reb
 
   return {
     open,
-    async close() { await browser.close(); await ctx.dispose(); },
+    async close() { await browser.close(); await ctx.dispose(); removeTemps(); process.off('exit', removeTemps); },
   };
 }

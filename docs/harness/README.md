@@ -1,4 +1,4 @@
-<!-- 反映済み: Cpp-HAR-043 -->
+<!-- 反映済み: Cpp-HAR-044 -->
 # ハーネス（エージェントが動く環境）の記録
 
 JavaVisualizer のハーネス（テスト・オラクル・hooks・権限・CI・スクリプト）と、その変更の記録。計画は [harness-plan.md](../harness-plan.md)。
@@ -20,7 +20,7 @@ CLAUDE.md のルールのうち、仕組みで強制しているもの。仕組�
 | リポジトリの直下に、決まったもの以外を置かない | テスト（Cpp-HAR-006） | `tests/harness.test.js` |
 | テストが通り、通っていない行に理由がある状態で main に入れる。公開は手動の実行だけ | CI（[`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)。push・プルリクエストで `npm run coverage:check`、本物の Java との比較を含む） | `tests/harness.test.js`（CI の参照するタグと CLAUDE.md の一致、公開のジョブが手動の実行だけ） |
 | 文書だけの push では CI を走らせない。push の CI が公開の手動の実行を取り消さない | [`deploy.yml`](../../.github/workflows/deploy.yml) の push の `paths-ignore`（`docs/**`・`*.md`）と、`concurrency` の `group` にイベントの種類（Cpp-HAR-028。HAR-010） | `tests/harness.test.js` |
-| `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる | `tests/harness.test.js` |
+| `src/`・`tests/`・`samples/` を変えたら、コミットの前に `npm run coverage:check` を通す | `coverage:check` が通ると印（`.harness/coverage.json`、確かめたファイルの中身のハッシュ）を書き、hook [`.claude/hooks/commit-gate.py`](../../.claude/hooks/commit-gate.py) が `git commit` の前に照らし合わせる。「理由のない行」が一度でも出たら、流し直して通っても測り方のぶれで済ませず、その行に届くテストがあるかを確かめる（文章だけのルール。Cpp-HAR-044。向こうの題材とエンジンの直しは C++ だけのことなので写さない） | `tests/harness.test.js` |
 | 画面に出るもの（エンジン・言語プロファイル・画面の入口・サンプル）を変えたら、コミットの前に `npm run test:dom` を流し、違いを読む | `test:dom` が全サンプルを比べ終わると印（`.harness/test-dom.json`、表示が変わったサンプルの数も）を書き、`commit-gate.py` が照らし合わせる。表示が変わったときは、コミットのメッセージに「test:dom」と意図した違いを書かないと通さない | `tests/harness.test.js` |
 | テスト・hook・ソースを変えたら、わざと壊したコードをテストが見つけることを確かめる（テストを弱めない） | [`scripts/mutation-check.mjs`](../../scripts/mutation-check.mjs)（`npm run mutation:check`）が、表の壊し方のうち、前に通ってから壊し方・壊すファイル・テストのファイルが変わった通りだけを流し、見つけた通りの鍵を印（`.harness/mutation.json`）に書く。`commit-gate.py` がコミットするファイルに関わる通りの印を照らし合わせる。全部の通り（`--all`）は高々 1 日 1 回、人の手で流し、1 日以上たったら SessionStart の hook（`handoff-show.py`）が知らせる（Cpp-HAR-036。台帳 XR-034。HAR-017）。テストはプロセスグループごと止め、前の回が残した一時的な作業ツリーを起動のときに片付ける（Cpp-HAR-037。台帳 XR-035。HAR-019） | `tests/harness.test.js` |
 | 画面（JSVisualizer の作業ブランチ）にタグを付ける前に、JS・Python・Java・C の画面が変わらないことを確かめる | `commit-gate.py` が `../JSVisualizer-multilang` での `git tag` の前に、CppVisualizer の印（`../CppVisualizer/.harness/siblings.json`。CppVisualizer の `node scripts/check-siblings.mjs --all` が書く）を照らし合わせる | `tests/harness.test.js` |

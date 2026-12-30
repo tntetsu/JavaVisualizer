@@ -9,11 +9,20 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { openSite } from '../scripts/lib/java-page.mjs';
 import { MAX_CALL_DEPTH } from '../src/engine/interpreter.js';
 
+// 動いていないプロセスが残した一時的な JSON（pid は Linux の上限より大きい数）。ビルドが消すことを下のテストで確かめる（台帳 XR-077）
+const SAMPLES = new URL('../web/samples/', import.meta.url).pathname;
+const STALE = `${SAMPLES}_shot-2000000000-0.json`;
+
 let site;
-before(async () => { site = await openSite({ port: 8167 }); });
+before(async () => {
+  mkdirSync(SAMPLES, { recursive: true });
+  writeFileSync(STALE, '{}');
+  site = await openSite({ port: 8167 });
+});
 after(async () => { await site?.close(); });
 
 test(`HAR-014：止まらない再帰が上限（${MAX_CALL_DEPTH.toLocaleString()} 段）で止まったあとも、画面が最後まで進み、全タブでエラーが出ない`, async () => {
@@ -34,4 +43,13 @@ test(`HAR-014：止まらない再帰が上限（${MAX_CALL_DEPTH.toLocaleString
     await page.waitForTimeout(200);
   }
   assert.deepEqual(page.errors, []);
+});
+
+test('書いたプログラムの一時的な JSON（web/samples/_shot-*.json）を残さない：閉じたら消える。動いていないプロセスの分はビルドが消す（台帳 XR-077）', async () => {
+  const mine = () => readdirSync(SAMPLES).filter(f => f.startsWith(`_shot-${process.pid}-`));
+  assert.ok(mine().length > 0, '前のテストが置いた一時的な JSON がない（このテストが何も確かめていない）');
+  await site.close();
+  site = null;
+  assert.deepEqual(mine(), []);
+  assert.equal(existsSync(STALE), false, 'ビルドが、動いていないプロセスの一時的な JSON を消していない');
 });

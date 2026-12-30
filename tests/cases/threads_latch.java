@@ -8,7 +8,7 @@ public class Main {
         for (int i = 0; i < 3; i++) {
             int id = i;
             new Thread(() -> {
-                try { Thread.sleep(100 * (3 - id)); } catch (InterruptedException e) { }
+                try { Thread.sleep(2000 + 300 * id); } catch (InterruptedException e) { }
                 synchronized (LOCK) { done++; }
                 System.out.println("worker " + id + " done");
                 latch.countDown();

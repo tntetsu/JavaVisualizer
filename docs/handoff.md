@@ -9,7 +9,10 @@
 - **コミットしたもの**：`src/engine/parse.js`（`simpleEntryOf`。型の名前を `Entry` に）・`check.js`（`new` の検査・import の検査）・`maps.js`（`simpleEntry`）・`interpreter.js`（`new`・`getClass()` の名前・`missingSuper`）・`values.js`（記録の写しで種類の印を保つ）・`src/lang/java.js`（見出し `AbstractMap.SimpleEntry`）・`tests/tools/TraceStates.java`・テスト（`tests/cases/simple_entry.java`・`tests/compile-errors/simple_entry_*.java`・`tests/adr-examples.test.js` の「ADR-039 例 1〜3」）・`scripts/mutation-check.mjs`（5 通り足した）・ADR-039・写しの文書（印を ADR-039 に）・版 0.1.20
 - **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.4%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 98 通りをすべて検出、`test:alone` 通過。0.1.19 とのトレースの比べは 177 本すべて同じ
 - **許可（2026-12-30、田中さん）**：確認が通ったら 0.1.20 を公開まで進めてよい（push は文書の直し `290efad` も一緒）。台帳 XR-085 への追記のコミットと push も進めてよい
-- **まだ**：push → CI の build → Release `java-interpreter-v0.1.20` → 公開 → 公開版の確かめ → 台帳 XR-085 に追記して push
+- **push した**：`aeef0a2`（0.1.20。文書の直し `290efad` も一緒）。**CI run 52766141233 の build が落ちた**（Release・公開はしていない）
+  - 落ちたのは 1 件：`tests/cases/threads_latch.java` の変数の状態の比較。本物の Java の側が、CI の遅い機械で途中の `CountDownLatch(1)` を見た（ワーカーが 100・200・300 ミリ秒後に数を減らすのに、JDI で止めながら動く main が `await` に着くまでに 200 ミリ秒以上かかった）。エンジンの誤りではない。今回 `TraceStates.java` を変えたので本物の結果のキャッシュが作り直され、表に出た
+  - 直し（作業ツリー。コミットしていない）：眠る時間を `Thread.sleep(2000 + 300 * id)` に（最初の `countDown` まで 2 秒。後から始めるスレッドほど長く眠るので、始める間隔のずれは余裕を増やす向き）。負荷（`yes` を 6 つ）をかけて本物の `TraceStates` を 5 回流し、変数の状態の列が 5 回とも同じことを確かめた（JDI の下での出力の順は変わりうるが、比べていない。ふつうの `java` の出力は同じ）
+- **まだ**：`coverage:check`・`mutation:check` を流し直している（結果は scratchpad の `cov.log`・`mut.log`）→ `test:alone` → 直しをコミット → push → CI の build → Release `java-interpreter-v0.1.20`（Release は直しのコミットから作る）→ 公開 → 公開版の確かめ → 台帳 XR-085 に追記して push
 - 分かったこと（直していない）：`Map.Entry.comparingByKey()`・`comparingByValue()` は「Map に Entry はありません」と出る（未対応の知らせになっていない）
 
 ### 0.1.19（2026-12-30。台帳 XR-082・XR-085。Visualizers-papers のセッションの依頼。公開まで済み）

@@ -2,7 +2,15 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**台帳 XR-082・XR-085 の Java の分を直して 0.1.19 を公開した。次は 0.1.20 で `AbstractMap.SimpleEntry`**）
+## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19（台帳 XR-082・XR-085 の Java の分）は公開まで済み。進行中：0.1.20（`AbstractMap.SimpleEntry`。コミット済み、公開の途中）**）
+
+### 進行中：0.1.20（`AbstractMap.SimpleEntry`。[ADR-039](adr/ADR-039-simple-entry.md)。田中さん「SimpleEntry は次の版で対応してください」）
+
+- **コミットしたもの**：`src/engine/parse.js`（`simpleEntryOf`。型の名前を `Entry` に）・`check.js`（`new` の検査・import の検査）・`maps.js`（`simpleEntry`）・`interpreter.js`（`new`・`getClass()` の名前・`missingSuper`）・`values.js`（記録の写しで種類の印を保つ）・`src/lang/java.js`（見出し `AbstractMap.SimpleEntry`）・`tests/tools/TraceStates.java`・テスト（`tests/cases/simple_entry.java`・`tests/compile-errors/simple_entry_*.java`・`tests/adr-examples.test.js` の「ADR-039 例 1〜3」）・`scripts/mutation-check.mjs`（5 通り足した）・ADR-039・写しの文書（印を ADR-039 に）・版 0.1.20
+- **確認**：`coverage:check` は理由のない行 0（行 99.7%・分岐 94.4%）、`test:dom` は 35 本・2485 件が変更前と同じ、わざと壊す確認（mutation）は変わった 98 通りをすべて検出、`test:alone` 通過。0.1.19 とのトレースの比べは 177 本すべて同じ
+- **許可（2026-12-30、田中さん）**：確認が通ったら 0.1.20 を公開まで進めてよい（push は文書の直し `290efad` も一緒）。台帳 XR-085 への追記のコミットと push も進めてよい
+- **まだ**：push → CI の build → Release `java-interpreter-v0.1.20` → 公開 → 公開版の確かめ → 台帳 XR-085 に追記して push
+- 分かったこと（直していない）：`Map.Entry.comparingByKey()`・`comparingByValue()` は「Map に Entry はありません」と出る（未対応の知らせになっていない）
 
 ### 0.1.19（2026-12-30。台帳 XR-082・XR-085。Visualizers-papers のセッションの依頼。公開まで済み）
 

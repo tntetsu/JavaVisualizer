@@ -227,6 +227,15 @@ export function javaCloneHook(v, clone, seen) {
     for (const k of Object.keys(v.fields)) c.fields[k] = clone(v.fields[k]);
     return c;
   }
+  // AbstractMap.SimpleEntry の組は、種類の印（列挙されない __jentryKind。画面の見出しに使う）を保って複製する（ADR-039）
+  if (v && v.__type__ === 'JEntry' && v.__jentryKind !== undefined) {
+    const c = { __type__: 'JEntry', key: undefined, value: undefined };
+    seen.set(v, c);
+    Object.defineProperty(c, '__jentryKind', { value: v.__jentryKind, enumerable: false });
+    c.key = clone(v.key);
+    c.value = clone(v.value);
+    return c;
+  }
   // enum の定数は、名前と序数の印（列挙されない __enum）を保って複製する（ADR-008）
   if (v && v.__type__ === 'JObject' && v.__enum !== undefined) {
     const c = { __type__: 'JObject', cls: v.cls, fields: {} };

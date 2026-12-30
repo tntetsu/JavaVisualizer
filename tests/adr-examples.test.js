@@ -1942,9 +1942,7 @@ test('ADR-034 例 4：ほかのライブラリの import から来た名前は�
   }
 });
 
-test('ADR-034 例 6（台帳 XR-085）：AbstractMap.SimpleEntry・implements LongSupplier・extends LinkedList<T> は未対応、書き間違いの extends はつづりの注意（日英）', () => {
-  saysJaEn(`import java.util.*;\n${main('        Map.Entry<String, Integer> e = new AbstractMap.SimpleEntry<String, Integer>("a", 1);')}`,
-    'AbstractMap.SimpleEntry は Java にはありますが、このツールはまだ対応していません', 'AbstractMap.SimpleEntry exists in Java, but it is not supported yet');
+test('ADR-034 例 6（台帳 XR-085）：implements LongSupplier・extends LinkedList<T> は未対応、書き間違いの extends はつづりの注意（日英）', () => {
   saysJaEn(`import java.util.function.LongSupplier;\n${withMethods('    static class C implements LongSupplier { public long getAsLong() { return 5L; } }', '')}`,
     'LongSupplier（java.util.function.LongSupplier）を実装する・継ぐ（implements・extends）書き方は、このツールはまだ対応していません', 'implementing java.util.function.LongSupplier is not supported yet');
   saysJaEn(`import java.util.*;\n${withMethods('    static class L<T> extends LinkedList<T> { }', '')}`,
@@ -2185,4 +2183,38 @@ test('ADR-038：now() は今の日付。Thread.sleep で眠った分だけ、時
   const [year, ms] = output(`import java.time.*;\npublic class Main {\n    public static void main(String[] args) throws InterruptedException {\n        LocalDateTime a = LocalDateTime.now();\n        Thread.sleep(3000);\n        System.out.println(LocalDate.now().getYear());\n        System.out.println(Duration.between(a, LocalDateTime.now()).toMillis());\n    }\n}\n`);
   assert.ok(Math.abs(Number(year) - new Date().getFullYear()) <= 1);
   assert.ok(Number(ms) >= 2990 && Number(ms) < 60000, ms);
+});
+
+// ── ADR-039 AbstractMap.SimpleEntry（キーと値の組） ──
+
+const entryMain = (...body) => `import java.util.*;\n${main(body.map(l => `        ${l}`).join('\n'))}`;
+
+test('ADR-039 例 1：new AbstractMap.SimpleEntry<>("a", 1) の変数は key と value を持つ物に見え、setValue で value が変わる（同じ物を指す変数からも）', () => {
+  const src = entryMain('AbstractMap.SimpleEntry<String, Integer> e = new AbstractMap.SimpleEntry<>("a", 1);', 'Map.Entry<String, Integer> same = e;', 'e.setValue(5);', 'System.out.println(e + " " + same.getValue());');
+  assert.deepEqual(output(src), ['a=5 5']);
+  const { trace } = new JavaDebugger(src);
+  const at = (ev) => ev.env.find(f => 'same' in f);
+  const first = trace.find(ev => at(ev)?.same), last = trace.findLast(ev => at(ev)?.same);
+  const e = at(first).e;
+  assert.equal(javaValueModel.kind(e), 'object');
+  assert.deepEqual(javaValueModel.entries(e).map(([k, v]) => [k, javai.repr(v)]), [['key', 'a'], ['value', '1']]);
+  assert.equal(javaValueModel.label(e), 'AbstractMap.SimpleEntry');
+  assert.equal(at(last).e, at(last).same);
+  assert.deepEqual(javaValueModel.entries(at(last).same).map(([k, v]) => [k, javai.repr(v)]), [['key', 'a'], ['value', '5']]);
+  assert.deepEqual(javai.toJSON(at(last).e), { type: 'entry', key: { type: 'String', value: 'a' }, value: 5 });
+});
+
+test('ADR-039 例 2：Map.Entry として渡せる・比べられる。SimpleImmutableEntry の setValue は UnsupportedOperationException', () => {
+  assert.deepEqual(output(entryMain('Map.Entry<String, Integer> a = new AbstractMap.SimpleEntry<>("k", 1);', 'List<Map.Entry<String, Integer>> list = new ArrayList<>();', 'list.add(a);',
+    'System.out.println(list + " " + a.equals(Map.entry("k", 1)) + " " + a.getClass().getName());')), ['[k=1] true java.util.AbstractMap$SimpleEntry']);
+  assert.throws(() => new JavaDebugger(entryMain('Map.Entry<String, Integer> f = new AbstractMap.SimpleImmutableEntry<>("z", 9);', 'f.setValue(1);')), /5行目.*java\.lang\.UnsupportedOperationException/);
+});
+
+test('ADR-039 例 3：import がなければ、その行のコンパイルエラー。SimpleEntry とだけ書いたら書き方を知らせる（日英）', () => {
+  saysJaEn(main('        var e = new AbstractMap.SimpleEntry<>("a", 1);'), 'AbstractMap を使うには、ファイルの先頭に import java.util.AbstractMap; を書きます', 'package AbstractMap does not exist');
+  saysJaEn(entryMain('SimpleEntry<String, Integer> e = null;'), 'SimpleEntry を使うには、AbstractMap.SimpleEntry と書くか、ファイルの先頭に import java.util.AbstractMap.SimpleEntry; を書きます', 'cannot find symbol');
+  saysJaEn(entryMain('Map.Entry<String, Integer> e = new AbstractMap.SimpleEntry<>("a");'), 'SimpleEntry を作るときに渡せるのは、キーと値 か Map.Entry です', 'cannot infer type arguments for SimpleEntry<>');
+  saysJaEn(withMethods('    static class P extends AbstractMap.SimpleEntry<String, Integer> { P() { super("a", 1); } }', ''), 'AbstractMap.SimpleEntry を継ぐ（extends）書き方は、このツールはまだ対応していません', 'extending java.util.AbstractMap.SimpleEntry is not supported yet');
+  saysJaEn(withMethods('    static class Q implements Map.Entry<String, Integer> { }', ''), 'Map.Entry を実装する（implements）書き方は、このツールはまだ対応していません', 'implementing java.util.Map.Entry is not supported yet');
+  assert.deepEqual(output(`import java.util.AbstractMap.SimpleEntry;\n${main('        SimpleEntry<String, Integer> e = new SimpleEntry<>("a", 1);\n        System.out.println(e);')}`), ['a=1']);
 });

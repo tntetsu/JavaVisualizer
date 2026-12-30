@@ -338,7 +338,8 @@ public class TraceStates {
                 if (e1 instanceof ObjectReference r && r.referenceType().name().equals("java.lang.Object")) { } else if (e1 != null) ks.add(e1);
                 return setRepr(ks, depth, true);
             }
-            case "java.util.HashMap$Node", "java.util.HashMap$TreeNode", "java.util.LinkedHashMap$Entry", "java.util.TreeMap$Entry", "java.util.KeyValueHolder" -> {
+            case "java.util.HashMap$Node", "java.util.HashMap$TreeNode", "java.util.LinkedHashMap$Entry", "java.util.TreeMap$Entry", "java.util.KeyValueHolder",
+                 "java.util.AbstractMap$SimpleEntry", "java.util.AbstractMap$SimpleImmutableEntry" -> {
                 if (depth >= 3) return "…=…";
                 return repr(o.getValue(fieldOf(t, "key")), depth + 1) + "=" + repr(o.getValue(fieldOf(t, "value")), depth + 1);
             }

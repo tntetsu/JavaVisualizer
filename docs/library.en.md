@@ -16,7 +16,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.19.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.20.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ One ES module with no other dependencies (the shared core and `@lezer/java` are 
 Download `java-interpreter-X.Y.Z.js` from [the GitHub Releases](https://github.com/tntetsu/JavaVisualizer/releases) and import it (not on npm yet; Node 22 or later).
 
 ```js
-import { run } from './java-interpreter-0.1.19.js';
+import { run } from './java-interpreter-0.1.20.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 `java-interpreter-cli-X.Y.Z.mjs` in the Release (one file with the library bundled in).
 
 ```bash
-node java-interpreter-cli-0.1.19.mjs Main.java                  # print the output
-node java-interpreter-cli-0.1.19.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
-node java-interpreter-cli-0.1.19.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
+node java-interpreter-cli-0.1.20.mjs Main.java                  # print the output
+node java-interpreter-cli-0.1.20.mjs Main.java input.txt        # Scanner reads input.txt (same as --stdin input.txt)
+node java-interpreter-cli-0.1.20.mjs Main.java --trace out.json # write the trace as JSON (the traceToJSON form)
 ```
 
 | Option | Meaning |
@@ -79,7 +79,7 @@ Only the following exports are promised. Engine internals (the internal value re
 | `repr(value, result?)` | `String.valueOf(value)` (the same string as `println`). With `result`, user-defined `toString()` is called |
 | `typeName(value)` | The runtime type name of a value (`int`, `String`, `int[]`, `ArrayList<Integer>`, `Node`) |
 | `traceToJSON(trace, options?)` | Turns the whole trace into a JSON-ready form (for saving learning logs) |
-| `VERSION` | The version (`'0.1.19'`) |
+| `VERSION` | The version (`'0.1.20'`) |
 | `BUILD` | Build information `{ version, core, coreCommit, commit, source }` (shared core tag and commit, JavaVisualizer commit) |
 
 ### run(source, options?)
@@ -362,6 +362,7 @@ Old versions are not fixed (a bug fix is a new PATCH). The contents of a pinned-
 | 0.1.17 | 2026-12-29 | Added `java.math.BigInteger` ([ADR-037](adr/ADR-037-big-integer.md)). Its JSON form is the new `{"type": "BigInteger", "value": "..."}`. **Fixed**: `==` between types that real Java rejects at compile time (`s == 'a'`, `s == 5`, unrelated classes) silently gave `false`. No new event node types; the common core is the same. Traces of the samples and test programs that ran on 0.1.16 are the same (334 compared with `compare-lib-release.mjs`; only the programs added in this version differ) |
 | 0.1.18 | 2026-12-29 | Added dates and times (`LocalDate`, `LocalTime`, `LocalDateTime`, `Period`, `Duration`, `DayOfWeek`, `Month`, `ChronoUnit`, `DateTimeFormatter`; [ADR-038](adr/ADR-038-dates-and-times.md)). Their JSON form is the new `{"type": "LocalDate", "value": "2026-12-29"}`. **Fixed**: `List.of(array)`, `Set.of(array)` and `Stream.of(array)` made a list of one array instead of its elements; `Collectors.toMap(..., TreeMap::new)` gave the wrong order and `groupingBy(..., TreeMap::new, ...)` stopped with an internal error; a misspelled enum constant in `case` is now a compile error. No new event node types; the common core is the same. The traces of the samples and test programs that ran on 0.1.17 are the same (338 compared with `compare-lib-release.mjs`; only the programs added in this version differ) |
 | 0.1.19 | 2026-12-30 | Fixed results that differed from real Java without an error: `new String(char[])` and `StringBuilder.append(char[])` gave `[C@…`; `Integer.toHexString('Z')` and the other static methods of `Integer` gave `0` for a `char`; `Character.isLetter(90)` (an `int` code point); `Arrays.fill(doubleArray, 3)`; a `char` as a list index or a string position. Fixed correct programs that were rejected: a `final` local variable without an initializer (`final int u; if (c) u = 1; else u = 2;`; assigning it twice or in a loop is a compile error with the `javac` message), a variable used after a `switch` whose `default` throws, `V<?>` for `class V<T extends Number>`, a lambda assigned to an interface that extends `Function`. `AbstractMap.SimpleEntry`, `implements LongSupplier` and `extends LinkedList<T>` are reported as not supported yet. The API, the trace fields and the JSON form of values are unchanged |
+| 0.1.20 | 2026-12-30 | Added `AbstractMap.SimpleEntry` and `AbstractMap.SimpleImmutableEntry` (`new AbstractMap.SimpleEntry<>(k, v)`; [ADR-039](adr/ADR-039-simple-entry.md)). Their JSON form is the same `{"type": "entry", …}` as `Map.Entry`. The fully qualified `java.util.Map.Entry<K,V>` is now accepted. The API, the trace fields and the JSON form of values are unchanged |
 | 0.1.3 | 2026-12-13 | Wider Java: `java.util.Random` (with a seed, the same sequence as real Java; [ADR-022](adr/ADR-022-java-util-random.md)), `Arrays.asList` (a list backed by the array; [ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)), generic interfaces and inheriting generic classes ([ADR-025](adr/ADR-025-generic-interfaces.md)), wildcards ([ADR-026](adr/ADR-026-wildcards.md)), `flatMap` ([ADR-011](adr/ADR-011-streams.md) addendum), `new Scanner("…")` (reading a string; [ADR-005](adr/ADR-005-scanner-input.md) addendum), and threads (`Thread`, `synchronized`, `AtomicInteger`, `ExecutorService`, `Future`, `CountDownLatch`, `ReentrantLock`, `wait`/`notify`, `ConcurrentHashMap`; [ADR-023](adr/ADR-023-threads.md)). New result fields `stderr` (the line of an exception in another thread; `output` is standard output only) and `races`, `level` in `consoleLogs`, event fields `flows` and `races` (`flow` was already written since 0.1.2 and is now documented), `flows: false` for `traceToJSON`, and `--no-flows` for the CLI. A deadlock and a pool that was never shut down are `runtime-error` (`'Deadlock'`, `'PoolNotShutdown'`). The JSON form of values is unchanged (threads, pools, `Future` and so on use the object form). Also, the group in `toString()` of a terminated thread is now empty as in real Java (`Thread[#3,Thread-0,5,]`). Of the samples and test programs that ran on 0.1.2, the traces of 3 changed, all bugs in 0.1.2: calling a `default` method on a lambda value of your own interface called the lambda body instead (the output differed from real Java; [ADR-025](adr/ADR-025-generic-interfaces.md)), `new Scanner("…")` did not read the string and threw `InputMismatchException`, and `new Scanner((String) null)` did not throw `NullPointerException` (`compare-lib-release.mjs`; the other 30 of the 33 that differ are programs that now run). Same shared core |
 | 0.1.2 | 2026-12-12 | Wider Java: queues and stacks (`ArrayDeque`, `LinkedList`, `Stack`, `PriorityQueue`; [ADR-019](adr/ADR-019-queues-and-stacks.md)), `record`, variable-arity parameters, try-with-resources and type patterns in `switch` ([ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)), and your own `Iterable` and `Iterator` ([ADR-021](adr/ADR-021-user-iterables.md)). New event node types `ResourceClose` and `IteratorCall`. The JSON form of values is unchanged (queues and stacks use the list form; records and your own iterators use the object form). Traces of the samples and test programs that ran on 0.1.1 are the same (`compare-lib-release.mjs`; the 14 that differ are programs that now run). Same shared core |
 

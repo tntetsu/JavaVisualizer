@@ -242,7 +242,7 @@ function fiDescriptor(t0, classes) {
   return { name: abs[0].name, params: abs[0].paramTypes.map(sub), ret: sub(abs[0].returnType), throws: abs[0].throws ?? [] };
 }
 
-/** よく使う、Java のクラスの中のクラス（まだ対応していない。名前 → 外側のクラス） */
+/** 外側のクラスの名前を付けて書く、Java のクラスの中のクラス（名前 → 外側のクラス。ADR-039） */
 const NESTED_JDK = { SimpleEntry: 'AbstractMap', SimpleImmutableEntry: 'AbstractMap' };
 
 /** ストリーム・Optional の型（ADR-011） */
@@ -1988,9 +1988,9 @@ export function check(ast, classes) {
     if (classes.has(base) || BUILTIN_CLASSES.has(base) || BOXES[base]) return;
     const known = missingClass(base, ast.imports);
     if (known) throw err(known[0], loc, known[1]);
-    // Java のクラスの中のクラス（new AbstractMap.SimpleEntry<>(k, v)）は、名前の表にないので、ここで知らせる（台帳 XR-085）
+    // import なしの SimpleEntry（AbstractMap の中のクラス。ADR-039）
     if (Object.hasOwn(NESTED_JDK, base)) {
-      throw err(`${NESTED_JDK[base]}.${base} は Java にはありますが、このツールはまだ対応していません`, loc, `${NESTED_JDK[base]}.${base} exists in Java, but it is not supported yet`);
+      throw err(`${base} を使うには、${NESTED_JDK[base]}.${base} と書くか、ファイルの先頭に import java.util.${NESTED_JDK[base]}.${base}; を書きます`, loc, 'cannot find symbol');
     }
     throw err(`型 ${base} が見つかりません（クラス名のつづりを確かめてください）`, loc, 'cannot find symbol');
   }
@@ -3810,6 +3810,33 @@ export function check(ast, classes) {
             throw err('Random を作るときに渡せるのは、種（long の整数）だけです', n.loc, `no suitable constructor found for Random(${argTypes.join(',')})`);
           }
           return 'Random';
+        }
+        // new AbstractMap.SimpleEntry<>(k, v)・new AbstractMap.SimpleEntry<>(entry)（SimpleImmutableEntry も。型は Map.Entry<K,V>。ADR-039）
+        if ((name === 'SimpleEntry' || name === 'SimpleImmutableEntry') && !classes.has(name)) {
+          if (!n.callee.qualified && !ast.imports.some(i => /^import\s+java\.util\.(\*|AbstractMap)\s*;/.test(i.trim()))) {
+            throw err('AbstractMap を使うには、ファイルの先頭に import java.util.AbstractMap; を書きます', n.loc, 'package AbstractMap does not exist');
+          }
+          const fromEntry = argTypes.length === 1 && (argTypes[0] === null || argTypes[0] === 'null' || baseType(argTypes[0]) === 'Entry');
+          if (!(argTypes.length === 2 || fromEntry)) {
+            throw err(`${name} を作るときに渡せるのは、キーと値 か Map.Entry です`, n.loc,
+              n.genericType?.endsWith('<>') ? `cannot infer type arguments for ${name}<>` : `no suitable constructor found for ${name}(${argTypes.length ? argTypes.join(',') : 'no arguments'})`);
+          }
+          const diamond = !!n.genericType?.endsWith('<>');
+          const explicit = typeArgs(n.genericType ?? '');
+          let ta = explicit.length === 2 ? explicit : n.typeArgs?.length === 2 ? n.typeArgs : null;
+          if (ta && !fromEntry) {
+            argTypes.forEach((t, i) => {
+              if (assignable(t, ta[i], classes, n.arguments[i])) return;
+              throw err(`${name}<${ta.join(', ')}> の${i === 0 ? 'キー' : '値'}に、${t} の値は入れられません`, n.arguments[i].loc,
+                diamond ? `incompatible types: cannot infer type arguments for ${name}<>` : `no suitable constructor found for ${name}(${argTypes.join(',')})`);
+            });
+          }
+          if (!ta && diamond) {
+            ta = fromEntry ? typeArgs(argTypes[0] ?? '') : argTypes.map(t => (t && t !== 'null' ? boxType(t) : 'Object'));
+            if (ta.length !== 2) ta = null;
+          }
+          markType(n, 'entryKind', name);
+          return ta ? `Entry<${ta.join(',')}>` : 'Entry';
         }
         const cls = classes.get(name);
         if (cls?.kind === 'enum') throw err(`enum の ${name} は new で作れません（定数を使います）`, n.loc, 'enum classes may not be instantiated');

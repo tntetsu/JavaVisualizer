@@ -108,7 +108,7 @@ export const javaValueModel = {
     if (isList(v)) return `${listName(v)}(${v.length})`;   // ArrayList<Integer>(3)。配列の int[3] と書き分ける
     if (isSet(v)) return `${setName(v)}(${v.length})`;
     if (isMap(v)) return `${mapName(v)}(${v.entries.length})`;
-    if (isEntry(v)) return 'Map.Entry';
+    if (isEntry(v)) return v.__jentryKind ? `AbstractMap.${v.__jentryKind}` : 'Map.Entry';
     if (v.__type__ === 'JOptional') return v.kind;
     if (isArray(v)) return `${v.__jelem ?? '?'}[${v.length}]`;
     if (isObject(v)) return objName(v);
@@ -119,7 +119,7 @@ export const javaValueModel = {
     if (isList(v)) return listName(v);
     if (isSet(v)) return setName(v);
     if (isMap(v)) return mapName(v);
-    if (isEntry(v)) return 'Map.Entry';
+    if (isEntry(v)) return v.__jentryKind ? `AbstractMap.${v.__jentryKind}` : 'Map.Entry';
     if (v.__type__ === 'JOptional') return v.kind;
     if (isArray(v)) return `${v.__jelem ?? '?'}[]`;
     if (isObject(v)) return objName(v);

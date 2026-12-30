@@ -39,7 +39,7 @@ import {
 } from './collections.js';
 import {
   MAP_KINDS, SET_KINDS, constructMap, constructSet, callMapMethod, callSetMethod, callEntryMethod, createMapBuiltins,
-  mapString, setString, entryString, mapHashCode, setHashCode, entryHashCode, entryEquals, sourceMap, VOID,
+  mapString, setString, entryString, mapHashCode, setHashCode, entryHashCode, entryEquals, simpleEntry, sourceMap, VOID,
 } from './maps.js';
 import { nativeLambda, createFunctionBuiltins, functionalDefault } from './lambdas.js';
 import {
@@ -304,6 +304,11 @@ const arrayKind = (arrType) => {
  */
 function missingSuper(kind, t, loc, imports) {
   const base = baseType(t), pkg = packageOf(base, imports);
+  // Map.Entry を実装する・AbstractMap.SimpleEntry を継ぐ（型の名前はどちらも Entry と読んでいる。ADR-039）
+  if (base === 'Entry') {
+    return compileError(`${kind === 'class' ? 'AbstractMap.SimpleEntry を継ぐ（extends）' : 'Map.Entry を実装する（implements）'}書き方は、このツールはまだ対応していません`, loc,
+      `${kind === 'class' ? 'extending java.util.AbstractMap.SimpleEntry' : 'implementing java.util.Map.Entry'} is not supported yet`);
+  }
   if (pkg) {
     return compileError(`${base}（${pkg}.${base}）を${kind === 'class' ? '継ぐ（extends）' : '実装する・継ぐ（implements・extends）'}書き方は、このツールはまだ対応していません`, loc,
       `${kind === 'class' ? 'extending' : 'implementing'} ${pkg}.${base} is not supported yet`);
@@ -2396,6 +2401,15 @@ function* _eval(node, env, rt, depth, callDepth) {
           throw e;
         }
       }
+      if ((name === 'SimpleEntry' || name === 'SimpleImmutableEntry') && !rt.classes.has(name)) {
+        // new AbstractMap.SimpleEntry<>(k, v)・new AbstractMap.SimpleEntry<>(entry)（ADR-039）
+        const args = yield* evAll(node.arguments);
+        if (args.length === 1) {
+          if (args[0] === null) throw new JavaError('NullPointerException', null, node.loc);
+          return simpleEntry(name, args[0].key, args[0].value);
+        }
+        return simpleEntry(name, args[0], args[1]);
+      }
       if (name === 'Random' && !rt.classes.has('Random')) {
         // new Random()・new Random(種)（ADR-022）
         const args = charsAsInts(yield* evAll(node.arguments));
@@ -2798,6 +2812,7 @@ function classNames(v, rt) {
   else if (isList(v)) name = /^(List|Collection)$/.test(v.__jlist) ? null : `java.util.${v.__jlist}`;
   else if (isSet(v)) name = v.__jset === 'Set' || v.__jview ? null : `java.util.${v.__jset}`;
   else if (isMap(v)) name = v.kind === 'Map' ? null : v.kind === 'ConcurrentHashMap' ? 'java.util.concurrent.ConcurrentHashMap' : `java.util.${v.kind}`;
+  else if (isEntry(v) && v.__jentryKind) name = `java.util.AbstractMap$${v.__jentryKind}`;
   else if (isBigInteger(v)) name = 'java.math.BigInteger';
   else if (isTime(v)) name = `${TIME[v.kind].pkg}.${v.kind}`;
   else if (isOptional(v)) name = `java.util.${v.kind}`;

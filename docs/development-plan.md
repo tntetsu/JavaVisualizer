@@ -1,6 +1,6 @@
 # JavaVisualizer 開発計画（初版 2026-11-25、Phase 0〜4 の結果を反映 2026-11-26）
 
-<!-- 反映済み: ADR-038 -->
+<!-- 反映済み: ADR-039 -->
 
 出発点は [PyVisualizer の docs/multilang-plan.md](../../PyVisualizer/docs/multilang-plan.md)（4.2 節）。PyVisualizer の [開発計画書](../../PyVisualizer/docs/development-plan.md) と同じ構成・同じ進め方にする。
 
@@ -209,3 +209,5 @@ Java は実行の前にコンパイルし、型の誤りなどを見つける。
 **2026-12-29（11 回目）**：台帳 XR-075 の続き。日付と時刻（`LocalDate`・`LocalTime`・`LocalDateTime`・`Period`・`Duration` など）を足し、`List.of(配列)` が配列 1 つのリストになる誤り、`enum` の `case` の書き間違いを見逃す誤りなどを直した。[ADR-038](adr/ADR-038-dates-and-times.md)。ライブラリ 0.1.18
 
 **2026-12-30**：台帳 XR-082・XR-085 の Java の分（Visualizers-papers の評価の測り直しで見つかった違い）。エラーなしで本物と違う答えになる所を直した：`new String(char の配列)`・`StringBuilder` の `append(char の配列)` が `[C@…` になる、`Integer.toHexString('Z')` など int の引数に char を渡すと `0` になる。同じ原因を探して、`Character.isLetter(90)`（int を渡す形）・`Arrays.fill(double の配列, 3)`・リストや文字列の位置に char を渡す形も直した。正しいのに止まる所も直した：初期化子のない `final`（`final int u; if (…) u = 1; else u = 2;`。2 回入れる・ループの中で入れるは javac と同じ文面の誤りにする）、`default` で例外を投げる `switch` の後の変数、`V<T extends Number>` への `V<?>`、`Function` を継いだ自作のインターフェースへのラムダ式。まだ対応していない `AbstractMap.SimpleEntry`・`implements LongSupplier`・`extends LinkedList<T>` は、書き間違いではなく「まだ対応していません」と知らせる（ADR-034 の続き）。新しい ADR はない（台帳 XR-069 のときと同じ扱い）。ライブラリ 0.1.19。
+
+**2026-12-30（2 回目）**：`AbstractMap.SimpleEntry`・`SimpleImmutableEntry`（キーと値の組）を足した（台帳 XR-085 の Java の分の続き。[ADR-039](adr/ADR-039-simple-entry.md)）。型は `Map.Entry` として読み、値は `Map.Entry` と同じ作りに種類の印を足すので、新しいノード型・値の JSON の形はない。ライブラリ 0.1.20。

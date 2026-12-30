@@ -317,12 +317,29 @@ export function parse(source) {
 
   // ── 型 ──
   /** 型のノード → 型の文字列 */
+  /**
+   * AbstractMap.SimpleEntry・AbstractMap.SimpleImmutableEntry の型の名前なら、その名前（ADR-039）。
+   * import java.util.AbstractMap.SimpleEntry; と書いてあれば、SimpleEntry だけでも
+   */
+  function simpleEntryOf(n) {
+    const t = text(n).replace(/\s+/g, '');
+    const m = /^(?:(java\.util\.)?AbstractMap\.)?(SimpleEntry|SimpleImmutableEntry)$/.exec(t);
+    if (!m) return null;
+    if (t === m[2] && !new RegExp(`import\\s+java\\.util\\.AbstractMap\\.(${m[2]}|\\*)\\s*;`).test(source)) return null;
+    qualifiedImports.push('import java.util.Map;');   // 型は Map.Entry として読むので、Map の import は要らない
+    return { name: m[2], qualified: !!m[1] || t === m[2] };
+  }
   function typeOf(n) {
     switch (n.name) {
-      case 'PrimitiveType': case 'TypeName': return text(n);
+      case 'TypeName': return simpleEntryOf(n) ? 'Entry' : text(n);
+      case 'PrimitiveType': return text(n);
       case 'var': return 'var';
       case 'void': return 'void';
-      case 'ScopedTypeName': qualifiedClass(n); return text(n).replace(/\s+/g, '').split('.').pop();
+      case 'ScopedTypeName': {
+        qualifiedClass(n);
+        const last = text(n).replace(/\s+/g, '').split('.').pop();
+        return simpleEntryOf(n) ? 'Entry' : last;   // AbstractMap.SimpleEntry<K,V> の型は Map.Entry<K,V> として読む（ADR-039）
+      }
       case 'GenericType': {
         // ArrayList<Integer> → 'ArrayList<Integer>'、ArrayList<> → 'ArrayList<>'（型引数は静的な検査で使う。ADR-007）
         const [base, targs] = kids(n);
@@ -855,6 +872,9 @@ export function parse(source) {
     if (n.name !== 'FieldAccess' && n.name !== 'ScopedTypeName') return null;
     // java.util.function.Function・java.util.stream.Collectors も（ADR-010・011）
     const m = text(n).replace(/\s+/g, '').match(/^java\.([a-z]\w*(?:\.[a-z]\w*)*)\.([A-Z]\w*)$/);
+    // java.util.Map.Entry・java.util.AbstractMap.SimpleEntry（クラスの中の型）は、外側のクラスを import したのと同じ（ADR-039）
+    const nested = n.name === 'ScopedTypeName' && text(n).replace(/\s+/g, '').match(/^java\.util\.(Map|AbstractMap)\.[A-Z]\w*$/);
+    if (nested) qualifiedImports.push(`import java.util.${nested[1]};`);
     if (!m) return null;
     qualifiedImports.push(`import java.${m[1]}.${m[2]};`);
     return mk('Identifier', n, { name: m[2], qualified: true });
@@ -943,7 +963,9 @@ export function parse(source) {
         const full = typeOf(t);
         // callee はクラス名（型引数なし）。型引数つきの型は genericType に残す（new ArrayList<>() の <> は代入先から決まる）
         const al = child(n, 'ArgumentList');
-        const node = mk('NewExpression', n, { callee: mk('Identifier', t, { name: full.replace(/<.*$/, '') }), genericType: full, arguments: args(al) });
+        // new AbstractMap.SimpleEntry<>(k, v)：callee は SimpleEntry、型は Entry<…>（ADR-039）
+        const se = simpleEntryOf(t.name === 'GenericType' ? kids(t)[0] : t);
+        const node = mk('NewExpression', n, { callee: mk('Identifier', t, { name: se ? se.name : full.replace(/<.*$/, ''), ...(se?.qualified ? { qualified: true } : {}) }), genericType: full, arguments: args(al) });
         const bodyNode = child(n, 'ClassBody');
         if (!bodyNode) return node;
         // 匿名クラス（ADR-028）：クラスの宣言は入れ子のクラスと同じ所に置き、式には名前（Main$1）だけを持たせる。

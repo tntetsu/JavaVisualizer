@@ -73,6 +73,17 @@ export function immutableEntry(key, value) {
   return e;
 }
 
+/**
+ * new AbstractMap.SimpleEntry<>(k, v)（書き換えられる組）・new AbstractMap.SimpleImmutableEntry<>(k, v)（書き換えられない組）。
+ * キー・値は null でもよい。kind は本物のクラスの名前（getClass()・画面の見出しに使う。ADR-039）
+ */
+export function simpleEntry(kind, key, value) {
+  const e = newEntry(key, value, 0, 0);
+  if (kind === 'SimpleImmutableEntry') Object.defineProperty(e, '__immutable', { value: true, enumerable: false });
+  Object.defineProperty(e, '__jentryKind', { value: kind, enumerable: false });
+  return e;
+}
+
 /** 'chm'（ConcurrentHashMap）は、探し方・並べ方は 'hash' と同じ（2 倍にするときの順だけが違う） */
 const order = (m) => (ORDER[m.kind] === 'chm' ? 'hash' : ORDER[m.kind]);
 const isChm = (m) => m.kind === 'ConcurrentHashMap';
@@ -471,7 +482,7 @@ export function callEntryMethod(e, name, args, ctx) {
   switch (name) {
     case 'getKey': return e.key;
     case 'getValue': return e.value;
-    case 'setValue': { if (e.__immutable) throw new JavaError('UnsupportedOperationException', 'not supported'); const old = e.value; e.value = args[0]; return old; }
+    case 'setValue': { if (e.__immutable) throw new JavaError('UnsupportedOperationException', e.__jentryKind ? null : 'not supported'); const old = e.value; e.value = args[0]; return old; }
     case 'toString': return S(entryString(e, ctx));
     case 'equals': return entryEquals(e, args[0], ctx);
     case 'hashCode': return entryHash(e, ctx);

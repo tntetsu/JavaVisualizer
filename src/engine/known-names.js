@@ -151,8 +151,20 @@ const FIELDS = {
   Collections: 'EMPTY_LIST,EMPTY_MAP,EMPTY_SET',
   TimeUnit: 'DAYS,HOURS,MICROSECONDS,MILLISECONDS,MINUTES,NANOSECONDS,SECONDS',
 };
+/** 型パラメータの数 → 総称のクラスの名前（表のパッケージの公開のクラスと Map.Entry など。x は、同じ名前で数が違うもの） */
+const ARITY = {
+  1: 'AbstractCollection,AbstractList,AbstractQueue,AbstractSequentialList,AbstractSet,ArrayBlockingQueue,ArrayDeque,ArrayList,AtomicIntegerFieldUpdater,AtomicLongFieldUpdater,AtomicMarkableReference,AtomicReference,AtomicReferenceArray,AtomicStampedReference,BinaryOperator,BlockingDeque,BlockingQueue,Callable,Class,ClassValue,Collection,Comparable,Comparator,CompletableFuture,CompletionService,CompletionStage,ConcurrentLinkedDeque,ConcurrentLinkedQueue,ConcurrentSkipListSet,Constructor,Consumer,CopyOnWriteArrayList,CopyOnWriteArraySet,CountedCompleter,DelayQueue,Deque,DirectoryStream,DoubleFunction,Enum,EnumSet,Enumeration,EventListenerProxy,Exchanger,ExecutorCompletionService,FileVisitor,ForkJoinTask,Future,FutureTask,HashSet,HttpResponse,InheritableThreadLocal,IntFunction,Iterable,Iterator,LinkedBlockingDeque,LinkedBlockingQueue,LinkedHashSet,LinkedList,LinkedTransferQueue,List,ListIterator,LongFunction,NavigableSet,ObjDoubleConsumer,ObjIntConsumer,ObjLongConsumer,Optional,Predicate,PriorityBlockingQueue,PriorityQueue,PrivilegedAction,PrivilegedExceptionAction,Queue,RecursiveTask,RunnableFuture,RunnableScheduledFuture,ScheduledFuture,ScopedValue,SecureDirectoryStream,SequencedCollection,SequencedSet,ServiceLoader,Set,SimpleFileVisitor,SocketOption,SortedSet,Spliterator,Stack,Stream,StructuredTaskScope,SubmissionPublisher,Supplier,SynchronousQueue,TemporalQuery,ThreadLocal,ToDoubleFunction,ToIntFunction,ToLongFunction,TransferQueue,TreeSet,TypeVariable,UnaryOperator,Vector,WatchEvent',
+  2: 'AbstractMap,AtomicReferenceFieldUpdater,BaseStream,BiConsumer,BiPredicate,ConcurrentHashMap,ConcurrentMap,ConcurrentNavigableMap,ConcurrentSkipListMap,Dictionary,Entry,EnumMap,Function,HashMap,Hashtable,IdentityHashMap,LinkedHashMap,Map,NavigableMap,PrimitiveIterator,SequencedMap,SimpleEntry,SimpleImmutableEntry,SortedMap,ToDoubleBiFunction,ToIntBiFunction,ToLongBiFunction,TreeMap,WeakHashMap',
+  3: 'BiFunction,Collector',
+};
 
 const has = (table, owner, name) => Object.hasOwn(table, owner) && table[owner].split(',').includes(name);
+
+/** 本物の Java のクラス name の型パラメータの数（Map は 2、String は 0）。表にない名前・同じ名前で数が違うものは null */
+export function typeArity(name) {
+  for (const [count, names] of Object.entries(ARITY)) if (names.split(',').includes(name)) return count === 'x' ? null : Number(count);
+  return Object.keys(PACKAGES).some(p => has(PACKAGES, p, name)) ? 0 : null;
+}
 
 /** 本物の Java のクラス name のパッケージ（java.math など）。なければ null。同じ名前が 2 つあれば、import したほうを選ぶ */
 export function packageOf(name, imports = []) {

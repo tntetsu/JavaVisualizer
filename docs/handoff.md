@@ -2,19 +2,18 @@
 
 この文書には**今の状態だけ**を書く（次のセッションが、これだけを読んで始められるように）。応答を終える前に「0. 最新」を書き直す（Stop の hook `.claude/hooks/handoff-gate.py` が強制する）。セッションが変わったら、古い「0. 最新」は [handoff-history.md](handoff-history.md) の先頭へ移す。この文書に `## 0` の節は 1 つだけ、全体で 80 行まで（`tests/docs.test.js` が強制する）。
 
-## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19〜0.1.21 は公開まで済み。進行中：0.1.22（直していなかった違いの直し。コミットしていない）**）
+## 0. 最新（2026-12-30。0.1.18 と JS のエンジンのタグ上げ（`multilang-lezer-2026.12.29`）まで push 済み・CI 成功。台帳 XR-077（一時ファイルの残り）を直して push 済み・CI 成功。**0.1.19〜0.1.22 は公開まで済み。進行中：0.1.23（直していなかった違いの直し。コミットしていない）**）
 
-### 進行中：0.1.22（2026-12-31、田中さん「直していない違いも直してください」。コミットしていない・push していない）
+### 進行中：0.1.23（2026-12-31、田中さん「直していない違いも直してください」の 2 回目。コミットしていない・push していない）
 
-- **直したもの**（`src/engine/check.js`・`parse.js`・`interpreter.js`・`values.js`）：
-  - `AbstractMap.SimpleEntry`・`SimpleImmutableEntry` を `Map.Entry` の下の別々の型にした（[ADR-039](adr/ADR-039-simple-entry.md) の決定を直した。文面の型の名前が本物と同じ `SimpleEntry<String,Integer>`。`Map.Entry`・`SimpleImmutableEntry` の値を `SimpleEntry` の変数に入れる・キャスト・`==` は誤り）
-  - `final` かどうかを変数ごとに持つ（`Locals` の `info` の `final`）：`final` の引数・`catch (final …)`・拡張 `for` の `final` の変数への代入を誤りにする。別のブロックの同じ名前の変数を誤って止めない（どちらも調べる途中で見つけた）
-  - 内側のループの中の `final` への代入で外のループへ戻る形の文面を `javac` に合わせた（`might already have been assigned`）
-  - 上限がラッパー型のキャプチャ・型パラメータの値の計算（`V<? extends Integer>` の `v.get() + 1`・`int k = v.get();`。`boxView`・`unboxType`）
-- **テスト**：`tests/cases/` に 3 本（`simple_entry_types`・`capture_arithmetic`・`final_scopes`）、`tests/compile-errors/` に 19 本（`final_*`・`blank_final_{continue_outer,inner_break,inner_loop}`・`simple_entry_*`・`capture_*`）、`tests/adr-examples.test.js` の「ADR-039 例 4」。直す前のコードで 17 本が失敗することを確かめた。`scripts/mutation-check.mjs` に 7 通り。版 0.1.22・文書（ADR-039・CLAUDE.md・`docs/library*.md`・`docs/development-plan.md`）
-- **1 回目の確認**：`coverage:check` とわざと壊す確認（mutation）が落ちた。原因は 1 つ：元からある壊し方「final の変数への再代入を見逃す」が指す行（`finals.has(name)`）を今回書き換えていた。`scripts/mutation-check.mjs` の指す先を `if (fin) throw err(` に直し、`tests/harness.test.js` は通った（42 件）。`test:dom` が終わったら、落ちた 2 つを流し直す
-- **まだ**：3 つの確認（結果は scratchpad の `cov.log`・`dom.log`・`mut.log`・`done.log`）→ `test:alone` → コミット → push → CI の build → `node scripts/build-lib.mjs --release` → Release `java-interpreter-v0.1.22` → 公開 → 公開版のハッシュの確かめ。**許可（2026-12-31、田中さん）**：確認が通ったら 0.1.22 も公開まで進めてよい
-- 分かったこと（直していない）：キャプチャの値の `switch`（`switch (v.get())`）を javac は誤りにするが通る、`Map<String>` など組み込みの総称の型の型引数の数を調べていない、`SimpleEntry<…> h = Map.entry(…)` の文面が javac の推論の文面と違う
+- **直したもの**（`src/engine/check.js`・`parse.js`・`known-names.js`、`tests/tools/KnownNames.java`・`scripts/gen-known-names.mjs`）：組み込みの総称の型の型引数の数（`Map<String>`・`String<Integer>`。本物の JDK から作る表 `ARITY`）、キャプチャ・型パラメータの値の `switch` の `case` の定数、ほかの所で `AbstractMap.SimpleEntry` と書いたファイルの import なしの `SimpleEntry`、総称の static メソッドの結果を合わない型に入れたときの文面（`ArrayList<String> x = List.of("a");`。`return` も）。比べる途中で見つけた元からの誤り：`new ArrayList<>(コレクション)` などの写す元の要素の型を調べていなかった（`ArrayList<String>` に `Integer` が入った。`checkCopyElems`）
+- **テスト**：`tests/compile-errors/` に 31 本（`type_args_*`・`switch_capture_*`・`switch_tvar`・`simple_entry_bare_mixed`・`infer_*`・`copy_ctor_*`。直す前のコードで 31 本とも失敗）、`tests/cases/copy_ctor_types.java`。`scripts/mutation-check.mjs` に 7 通り。版 0.1.23・文書（ADR-039・CLAUDE.md・`docs/library*.md`・`docs/development-plan.md`）
+- **まだ**：3 つの確認（結果は scratchpad の `cov.log`・`dom.log`・`mut.log`・`done.log`）→ `test:alone` → 0.1.22 とのトレースの比べ → コミット → push → CI の build → `node scripts/build-lib.mjs --release` → Release `java-interpreter-v0.1.23` → 公開 → 公開版のハッシュの確かめ。**許可（2026-12-31、田中さん）**：確認が通ったら 0.1.23 も公開まで進めてよい
+- 分かったこと（直していない）：`Collection<Integer> c = List.of("a");`・`collect(Collectors.toList())`・条件式（`? :`）の中の総称のメソッドは、誤りにはなるが文面が javac の推論の文面と違う。`Set<> m = null;`（`new` でない所の `<>`）を誤りにしない。写す元が呼び出しで要素の型を `Object` とまとめたもの（`new ArrayList<String>(List.of(new Object()))`）は調べない
+
+### 0.1.22（2026-12-31。公開まで済み。`SimpleEntry` を `Map.Entry` の下の別の型に・`final` の引数などへの代入・キャプチャの値の計算）
+
+- **コミット・Release・公開**：`433008e`、CI run 52781944743、Release `java-interpreter-v0.1.22`、公開 run 52782864653（build・deploy とも成功）。公開版は Release の配布物と同じハッシュ。0.1.21 とのトレースの比べは、`simple_entry.java` の型の名前（`Entry` → `SimpleEntry`）だけが違う（意図どおり）
 
 ### 0.1.19〜0.1.21（2026-12-30。公開まで済み。台帳 XR-082・XR-085 の Java の分、`AbstractMap.SimpleEntry`、`Map.Entry.comparingByKey()` の知らせ）
 

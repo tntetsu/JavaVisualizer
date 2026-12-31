@@ -314,6 +314,7 @@ export function parse(source) {
   });
   const unsupported = (what, n) => { const p = pm.loc(n.from); throw new JavaUnsupportedError(what, p.line, p.column); };
   const qualifiedImports = [];   // 完全な名前で書いた java.util などのクラス（import したものとして数える）
+  const bareNested = [];   // import なしで書いた SimpleEntry など（自作のクラスでなければ誤り。静的な検査が調べる。ADR-039）
 
   // ── 型 ──
   /** 型のノード → 型の文字列 */
@@ -325,7 +326,7 @@ export function parse(source) {
     const t = text(n).replace(/\s+/g, '');
     const m = /^(?:(java\.util\.)?AbstractMap\.)?(SimpleEntry|SimpleImmutableEntry)$/.exec(t);
     if (!m) return null;
-    if (t === m[2] && !new RegExp(`import\\s+java\\.util\\.AbstractMap\\.(${m[2]}|\\*)\\s*;`).test(source)) return null;
+    if (t === m[2] && !new RegExp(`import\\s+java\\.util\\.AbstractMap\\.(${m[2]}|\\*)\\s*;`).test(source)) { bareNested.push({ name: t, loc: pm.loc(n.from) }); return null; }
     qualifiedImports.push(`import java.util.AbstractMap.${m[2]};`);   // 静的な検査への印：この名前は AbstractMap の中のクラスとして書いてある
     return { name: m[2], qualified: !!m[1] || t === m[2] };
   }
@@ -1049,5 +1050,6 @@ export function parse(source) {
   }
   // 名前で引くので、同じ名前のクラスがほかにあると区別できない（本物は Main$1Node・Main$2Node）
   for (const d of body) if (d.local && body.some(o => o !== d && o.id.name === d.id.name)) throw new JavaUnsupportedError('ほかのクラスと同じ名前の、メソッドの中のクラス', d.loc.line, d.loc.column);
-  return { type: 'Program', body, imports: [...imports, ...qualifiedImports, ...staticImports.map(s => `import ${s.pkg}.${s.owner};`)], staticImports, loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
+  const program = { type: 'Program', body, imports: [...imports, ...qualifiedImports, ...staticImports.map(s => `import ${s.pkg}.${s.owner};`)], staticImports, loc: { line: 1, column: 1 }, end: null, range: [0, source.length] };
+  return Object.defineProperty(program, 'bareNested', { value: bareNested, enumerable: false });
 }

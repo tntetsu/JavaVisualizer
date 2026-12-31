@@ -34,10 +34,9 @@
 - 書き方は 3 つ：`AbstractMap.SimpleEntry`（`import java.util.AbstractMap;` か `java.util.*`）、`java.util.AbstractMap.SimpleEntry`（import なし）、`SimpleEntry`（`import java.util.AbstractMap.SimpleEntry;`）
 - JSON の形は `Map.Entry` と同じ `{"type": "entry", "key": ..., "value": ...}`（約束した形は変えない）
 - 完全な名前の `java.util.Map.Entry<K,V>` も読めるようにした（元は `Map` の import を求めて止まっていた）
+- 0.1.23（2026-12-31）：型引数の数の誤り（`AbstractMap.SimpleEntry<String>`）を誤りにする（組み込みの総称の型すべて。本物の JDK から作った表 `known-names.js` の `ARITY`）。import なしの `SimpleEntry` は、ほかの所で `AbstractMap.SimpleEntry` と書いていても誤り（パーサーが書いた場所を `bareNested` に残し、静的な検査が調べる）
 
 ## まだ扱わないもの
 
-- 型引数の数の誤り（`AbstractMap.SimpleEntry<String>`）は誤りにしない（`Map<String>` なども同じ。組み込みの総称の型の型引数の数は調べていない）
-- 1 つのファイルで `AbstractMap.SimpleEntry` と書いた所があると、ほかの所の import なしの `SimpleEntry` も通る（本物は `cannot find symbol`）
 - `SimpleEntry` を継ぐクラス（`class P extends AbstractMap.SimpleEntry<…>`）。「まだ対応していません」と知らせる
 - `Map.Entry.comparingByKey()`・`comparingByValue()`（0.1.21 から「まだ対応していません」と知らせる。ADR-034 の例 7）

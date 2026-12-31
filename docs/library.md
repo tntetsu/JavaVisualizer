@@ -16,7 +16,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 
 ```html
 <script type="module">
-  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.22.js';
+  import { run, createDebugger, toJSON } from 'https://tntetsu.github.io/JavaVisualizer/lib/java-interpreter-0.1.23.js';
 
   const result = run(`public class Main {
     public static void main(String[] args) {
@@ -41,7 +41,7 @@ JavaVisualizer のエンジンを、画面とは別に「Java のインタープ
 [GitHub の Release](https://github.com/tntetsu/JavaVisualizer/releases) から `java-interpreter-X.Y.Z.js` を取ってきて import する（npm にはまだ出していない。Node 22 以上）。
 
 ```js
-import { run } from './java-interpreter-0.1.22.js';
+import { run } from './java-interpreter-0.1.23.js';
 const { status, output, error } = run(source, { stdin: '3\n4\n' });
 ```
 
@@ -50,9 +50,9 @@ const { status, output, error } = run(source, { stdin: '3\n4\n' });
 Release の `java-interpreter-cli-X.Y.Z.mjs`（ライブラリを中に含めた 1 ファイル）。
 
 ```bash
-node java-interpreter-cli-0.1.22.mjs Main.java                  # 出力を表示する
-node java-interpreter-cli-0.1.22.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
-node java-interpreter-cli-0.1.22.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
+node java-interpreter-cli-0.1.23.mjs Main.java                  # 出力を表示する
+node java-interpreter-cli-0.1.23.mjs Main.java input.txt        # Scanner が input.txt を読む（--stdin input.txt も同じ）
+node java-interpreter-cli-0.1.23.mjs Main.java --trace out.json # トレースを JSON で書く（traceToJSON の形）
 ```
 
 | 選択肢 | 意味 |
@@ -79,7 +79,7 @@ node java-interpreter-cli-0.1.22.mjs Main.java --trace out.json # トレース�
 | `repr(value, result?)` | `String.valueOf(value)`（`println` と同じ文字列）。`result` を渡すと利用者の `toString()` を呼ぶ |
 | `typeName(value)` | 実行時の値の型の名前（`int`・`String`・`int[]`・`ArrayList<Integer>`・`Node`） |
 | `traceToJSON(trace, options?)` | トレース全体を JSON にできる形にする（学習ログの保存用） |
-| `VERSION` | 版（`'0.1.22'`） |
+| `VERSION` | 版（`'0.1.23'`） |
 | `BUILD` | 作ったときの情報 `{ version, core, coreCommit, commit, source }`（共通コアのタグとコミット、JavaVisualizer のコミット） |
 
 ### run(source, options?)
@@ -365,6 +365,7 @@ for (dbg.humanStep(); !dbg.isDone(); dbg.humanStep()) {
 | 0.1.20 | 2026-12-30 | `AbstractMap.SimpleEntry`・`AbstractMap.SimpleImmutableEntry`（キーと値の組。`new AbstractMap.SimpleEntry<>(k, v)`）を足した（[ADR-039](adr/ADR-039-simple-entry.md)）。値の JSON の形は `Map.Entry` と同じ `{"type": "entry", …}`。完全な名前の `java.util.Map.Entry<K,V>` が読めるようになった。API・トレースの欄・値の JSON の形は同じ |
 | 0.1.21 | 2026-12-30 | `Map.Entry.comparingByKey()`・`comparingByValue()` を、書き間違い（`cannot find symbol`）ではなく「まだ対応していません」と知らせるようにした（`java.util.Map.Entry.…` と、`import java.util.Map.Entry;` をした `Entry.…` も）。API・トレースの欄・値の JSON の形は同じ |
 | 0.1.22 | 2026-12-31 | 本物と違う所を直した。**誤りにしていなかったもの**：`final` の引数・`catch (final …)` の変数・拡張 `for` の `final` の変数への代入、`Map.Entry` の値や `SimpleImmutableEntry` の値を `AbstractMap.SimpleEntry` の変数に入れる・キャストする・`==` で比べる。**正しいのに止まっていたもの**：上限がラッパー型のワイルドカード・型パラメータの値の計算（`V<? extends Integer>` の `v.get() + 1`・`int k = v.get();`）、別のブロックの `final` の変数と同じ名前の変数への代入。**文面**：`AbstractMap.SimpleEntry` は `Map.Entry` の下の別の型になり、変数の型と誤りの文面は `SimpleEntry<String,Integer>`（[ADR-039](adr/ADR-039-simple-entry.md)）。内側のループの中で `final` の変数に入れて外のループへ戻る形の文面を `javac` に合わせた。API・トレースの欄・値の JSON の形は同じ（トレースの変数の型の欄 `varTypes` の `Entry<…>` が、`SimpleEntry` の変数では `SimpleEntry<…>` になる） |
+| 0.1.23 | 2026-12-31 | 本物と違う所を直した。**誤りにしていなかったもの**：`ArrayList<String>` に `Integer` のリストを写す `new ArrayList<>(…)`（マップ・集合・キューも。エラーなしで、中身が型と食い違っていた）、組み込みの総称の型の型引数の数（`Map<String>`・`String<Integer>`）、ワイルドカード・型パラメータの値の `switch` の `case` の定数（`switch (v.get()) { case 3: … }`）、ほかの所で `AbstractMap.SimpleEntry` と書いたファイルの import なしの `SimpleEntry`。**文面**：総称の static メソッドの結果を合わない型に入れたとき（`ArrayList<String> x = List.of("a");`・`return List.of("a");`）の文面を `javac` に合わせた。API・トレースの欄・値の JSON の形は同じ |
 | 0.1.3 | 2026-12-13 | 扱える Java を広げた：`java.util.Random`（種を決めれば本物と同じ列。[ADR-022](adr/ADR-022-java-util-random.md)）、`Arrays.asList`（配列を指すリスト。[ADR-024](adr/ADR-024-arrays-aslist-deeptostring.md)）、総称のインターフェース・総称クラスの継承（[ADR-025](adr/ADR-025-generic-interfaces.md)）、ワイルドカード（[ADR-026](adr/ADR-026-wildcards.md)）、`flatMap`（[ADR-011](adr/ADR-011-streams.md) の追記）、`new Scanner("…")`（文字列を読む。[ADR-005](adr/ADR-005-scanner-input.md) の追記）、スレッド（`Thread`・`synchronized`・`AtomicInteger`・`ExecutorService`・`Future`・`CountDownLatch`・`ReentrantLock`・`wait`／`notify`・`ConcurrentHashMap`。[ADR-023](adr/ADR-023-threads.md)）。結果に `stderr`（ほかのスレッドの例外の 1 行。`output` は標準出力だけ）と `races`、`consoleLogs` に `level`、イベントに `flows`・`races`（`flow` は 0.1.2 から書いていたが、説明に載せた）、`traceToJSON` に `flows: false`、CLI に `--no-flows`。デッドロックと `shutdown()` を忘れたプールは `runtime-error`（`'Deadlock'`・`'PoolNotShutdown'`）。値の JSON の形は同じ（スレッド・プール・`Future` などはオブジェクトの形）。あわせて、終わったスレッドの `toString()` のグループを本物と同じ空にした（`Thread[#3,Thread-0,5,]`）。0.1.2 で動いていた題材とテストのプログラムのうち、トレースが変わったのは 3 本で、どれも 0.1.2 の誤り：自作のインターフェースのラムダ式の値で `default` メソッドを呼ぶと、ラムダ式の本体を呼んでいた（出力が本物と違った。[ADR-025](adr/ADR-025-generic-interfaces.md)）、`new Scanner("…")` が文字列を読まず `InputMismatchException` になった、`new Scanner((String) null)` が `NullPointerException` にならなかった（`compare-lib-release.mjs`。違う 33 本のうち、ほかの 30 本は新しく動くプログラム）。共通コアは同じ |
 | 0.1.2 | 2026-12-12 | 扱える Java を広げた：キュー・スタック（`ArrayDeque`・`LinkedList`・`Stack`・`PriorityQueue`。[ADR-019](adr/ADR-019-queues-and-stacks.md)）、`record`・可変長引数・try-with-resources・`switch` の型パターン（[ADR-020](adr/ADR-020-records-varargs-resources-patterns.md)）、自作の `Iterable`・`Iterator`（[ADR-021](adr/ADR-021-user-iterables.md)）。新しいイベントのノード型 `ResourceClose`・`IteratorCall`。値の JSON の形は同じ（キュー・スタックはリストの形。record・自作のイテレーターはオブジェクトの形）。0.1.1 で動いていた題材とテストのプログラムのトレースは同じ（`compare-lib-release.mjs`。違う 14 本は、新しく動くプログラム）。共通コアは同じ |
 

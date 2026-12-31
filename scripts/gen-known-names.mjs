@@ -22,7 +22,7 @@ const OWN = `
   java.util.function.Function java.util.function.BiFunction java.util.function.UnaryOperator java.util.function.BinaryOperator java.util.function.Predicate java.util.function.BiPredicate java.util.function.Consumer java.util.function.BiConsumer java.util.function.Supplier java.util.function.IntBinaryOperator java.util.function.IntUnaryOperator java.util.function.IntPredicate java.util.function.IntFunction java.util.function.IntConsumer java.util.function.ToIntFunction java.util.function.ToDoubleFunction java.util.function.DoubleUnaryOperator java.util.function.DoublePredicate java.util.function.DoubleConsumer java.util.function.DoubleBinaryOperator
 `.trim().split(/\s+/);
 
-const tables = { P: {}, M: {}, F: {} };
+const tables = { P: {}, M: {}, F: {}, A: {} };
 const out = execFileSync('java', ['-XX:-UsePerfData', join(ROOT, 'tests/tools/KnownNames.java'), ...OWN], { encoding: 'utf8', maxBuffer: 1 << 26 });
 for (const l of out.split('\n')) {
   const [kind, name, list = ''] = l.split(' ');
@@ -40,6 +40,10 @@ ${rows(tables.M)}
 /** エンジンが持つクラス → 公開のフィールドの名前 */
 const FIELDS = {
 ${rows(tables.F)}
+};
+/** 型パラメータの数 → 総称のクラスの名前（表のパッケージの公開のクラスと Map.Entry など。x は、同じ名前で数が違うもの） */
+const ARITY = {
+${rows(tables.A)}
 };
 `;
 const src = readFileSync(FILE, 'utf8');

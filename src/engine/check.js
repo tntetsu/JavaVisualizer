@@ -17,7 +17,7 @@ import { JavaCompileError, isPrimitiveType, isArrayType, elemTypeOf, BOXES, unbo
 import { BUILTIN_CLASSES, findMethods, instanceFields, findStaticField, hasInstanceField, outerClassOf, isSubtypeName, lookupOrder } from './objects.js';
 import { BIGINTEGER_METHODS } from './bigint.js';
 import { TIME, TIME_SUPER, TIME_COMPARABLE } from './time.js';
-import { hasMethod, hasField, missingMethod, missingClass } from './known-names.js';
+import { hasMethod, hasField, missingMethod, missingClass, typeArity } from './known-names.js';
 import { substType, classTypeMap, erasureMap, erasureOf, selfType, superTypeArgs, superView } from './generics.js';
 
 const err = (ja, loc, javac) => new JavaCompileError(anonText(capText(ja, true), true), loc, anonText(capText(javac, false), false));
@@ -256,6 +256,11 @@ function fiDescriptor(t0, classes) {
 
 /** 外側のクラスの名前を付けて書く、Java のクラスの中のクラス（名前 → 外側のクラス。ADR-039） */
 const NESTED_JDK = { SimpleEntry: 'AbstractMap', SimpleImmutableEntry: 'AbstractMap' };
+/** 総称の static メソッド → [型パラメータの名前, 戻り値の型]（本物の宣言のとおり。合わない型に入れたときの javac の文面に使う） */
+const STATIC_GENERIC = {
+  'List.of': ['E', 'List<E>'], 'Set.of': ['E', 'Set<E>'], 'Map.of': ['K,V', 'Map<K,V>'], 'Map.entry': ['K,V', 'Entry<K,V>'], 'Map.ofEntries': ['K,V', 'Map<K,V>'],
+  'Arrays.asList': ['T', 'List<T>'], 'Optional.of': ['T', 'Optional<T>'], 'Optional.ofNullable': ['T', 'Optional<T>'], 'Optional.empty': ['T', 'Optional<T>'], 'Stream.of': ['T', 'Stream<T>'],
+};
 /** Map.Entry と、その下の型（ADR-039） */
 const ENTRY_TYPES = new Set(['Entry', 'SimpleEntry', 'SimpleImmutableEntry']);
 
@@ -381,6 +386,12 @@ function incompatibleValue(from, to, node) {
   if (name === 'asList' && node.callee.object.name === 'Arrays' && from && baseType(from) === baseType(to)) {
     return err(`Arrays.asList(…) の結果（${from}）は ${to} の変数に入れられません（要素の型が違います。int[] は 1 つの要素になります）`, node.loc,
       'incompatible types: inference variable T has incompatible bounds');
+  }
+  // ArrayList<String> x = List.of("a");：総称の static メソッドの結果の型（List<E>）が、E をどう決めても入れる先の型にならない。javac は推論の文面で書く
+  const gen = name && node.callee.object.type === 'Identifier' ? STATIC_GENERIC[`${node.callee.object.name}.${name}`] : null;
+  if (gen && from && to && baseType(from) !== baseType(to) && !(COLL_SUPER[baseType(from)] ?? []).includes(baseType(to))) {
+    return err(`${node.callee.object.name}.${name}(…) の結果（${from}）は ${to} の変数に入れられません`, node.loc,
+      `incompatible types: no instance(s) of type variable(s) ${gen[0]} exist so that ${gen[1]} conforms to ${to}`);
   }
   // int n = Objects.requireNonNull("a")：T は参照型なので、javac は推論の文面で書く（ADR-030）
   if (/^requireNonNull(Else)?$/.test(name ?? '') && node.callee.object.name === 'Objects') {
@@ -1690,6 +1701,11 @@ export function check(ast, classes) {
     }
   }
   const imported = importedUtil(ast.imports);
+  // import なしの SimpleEntry（AbstractMap の中のクラス）。ほかの所で AbstractMap.SimpleEntry と書いていても、名前だけでは使えない（ADR-039）
+  for (const b of ast.bareNested ?? []) {
+    if (classes.has(b.name)) continue;
+    throw err(`${b.name} を使うには、${NESTED_JDK[b.name]}.${b.name} と書くか、ファイルの先頭に import java.util.${NESTED_JDK[b.name]}.${b.name}; を書きます`, b.loc, 'cannot find symbol');
+  }
   // import static java.lang.Math.max;（ADR-035）：Java にない名前は、import の行で誤りにする
   for (const s of ast.staticImports ?? []) {
     if (hasMethod(s.owner, '') === null) {
@@ -1952,6 +1968,15 @@ export function check(ast, classes) {
     }
   }
   function knownType(t, loc) {
+    knownTypeName(t, loc);
+    // 組み込みの総称の型の型引数の数（Map<String>・String<Integer>。本物の JDK の表から）
+    const base = baseType(t.replace(/(\[\])+$/, '')), n = typeArgs(t.replace(/(\[\])+$/, '')).length;
+    if (!n || classes.has(base) || tvars.has(base) || isPrimitiveType(base)) return;
+    const want = typeArity(base);
+    if (want === 0) throw err(`${base} は型パラメータを持たないので、< > の型引数は書けません`, loc, `type ${base} does not take parameters`);
+    if (want !== null && want !== n) throw err(`${base} の型引数は ${want} 個です（${n} 個書いています）`, loc, `wrong number of type arguments; required ${want}`);
+  }
+  function knownTypeName(t, loc) {
     const base = baseType(t.replace(/(\[\])+$/, ''));
     checkVisible(classes.get(base), loc);
     const targs = typeArgs(t.replace(/(\[\])+$/, ''));
@@ -2308,6 +2333,7 @@ export function check(ast, classes) {
       }
       case 'SwitchStatement': {
         const dt = expr(s.discriminant, locals, ctx);
+        checkOpenSwitch(s, dt);
         checkPatternCases(s, dt, 'statement');
         const inner = new Locals(locals);
         for (const c of s.cases) {
@@ -2333,7 +2359,7 @@ export function check(ast, classes) {
         if (rt === 'void' || (!ctx.lambda && ctx.method && ctx.method.kind === 'constructor')) {
           throw err('void のメソッドからは値を返せません（return; だけを書きます）', s.argument.loc, 'incompatible types: unexpected return value');
         }
-        if (!assignable(t, rt, classes, s.argument)) throw incompatible(t, rt, s.argument.loc);
+        if (!assignable(t, rt, classes, s.argument)) throw incompatibleValue(t, rt, s.argument);
         markUnbox(s.argument, t, rt);
         return;
       }
@@ -2436,11 +2462,25 @@ export function check(ast, classes) {
   }
 
   /**
+   * switch の値の型がキャプチャ・型パラメータ（V<? extends Integer> の get()・T extends Integer）のとき、case の定数は書けない
+   * （javac は、定数をその型に入れられないと知らせる。計算は取り出してできるのに、switch はできない）
+   */
+  function checkOpenSwitch(n, dt) {
+    if (!isCap(dt) && !tvars.has(dt)) return;
+    const lit = n.cases.flatMap(c => c.tests ?? []).find(t => t.type === 'Literal' && t.value !== null);
+    if (!lit) return;
+    const want = unboxType(dt);
+    throw err(`switch の値の型が ${dt} のときは、case に定数を書けません（${want !== dt ? `${want} の変数に入れてから switch します` : '型を決めた変数に入れてから switch します'}）`, lit.loc,
+      `incompatible types: ${lit.jtype} cannot be converted to ${dt}`);
+  }
+
+  /**
    * switch 式の型（ADR-008）。各 case の値（-> の右の式・yield）の型をまとめる。
    * default がなければ、enum のすべての定数を case に書いたときだけ通す（本物と同じ）
    */
   function switchExprType(n, locals, ctx) {
     const dt = expr(n.discriminant, locals, ctx);
+    checkOpenSwitch(n, dt);
     const enumNames = enumConstants(dt);
     const patterns = checkPatternCases(n, dt, 'expression');
     if (!patterns && !n.cases.some(c => c.default)) {
@@ -2857,6 +2897,29 @@ export function check(ast, classes) {
 
   /** 比べ方として渡せる型か（Comparator と、それを実装した自作のクラス） */
   function isComparator(t) { return baseType(t) === 'Comparator' || (classes.has(baseType(t)) && isSubtypeName(classes.get(baseType(t)), 'Comparator')); }
+
+  /**
+   * new ArrayList<>(コレクション)・new HashMap<>(マップ) の写す元の要素の型が、作る物の要素の型に入るか（ArrayList<String> に Integer のリストは写せない）。
+   * 作る物の型引数は、書いたもの（new ArrayList<String>(…)）か、代入先から決めたもの（<>）
+   */
+  function checkCopyElems(n, name, a) {
+    if (!a || !COLL_SUPER[baseType(a)] || ENTRY_TYPES.has(baseType(a))) return;
+    const isMapCls = MAP_TYPES.has(name), need = isMapCls ? 2 : 1;
+    if (isMapCls !== MAP_TYPES.has(baseType(a))) return;
+    const diamond = !!n.genericType?.endsWith('<>');
+    const explicit = typeArgs(n.genericType ?? '');
+    const want = explicit.length ? explicit : n.typeArgs ?? [], have = typeArgs(a);
+    if (want.length < need || have.length < need) return;
+    for (let i = 0; i < need; i++) {
+      const w = wildOf(have[i]);
+      const h = w ? (w.kind === 'extends' ? w.bound : null) : have[i];
+      if (h === null || wildOf(want[i]) || assignable(h, want[i], classes)) continue;
+      // Map.of("p", 1, "q", 2.5) のように、呼び出しの結果の要素の型を Object とまとめたものは、本物ではもっと細かい型（Number）なので見送る
+      if (h === 'Object' && n.arguments[0]?.type === 'CallExpression') continue;
+      throw err(`${name}<${want.join(',')}> に、${uncapture(a)} の${isMapCls ? (i === 0 ? 'キー' : '値') : '要素'}は写せません（${uncapture(h)} は ${want[i]} ではありません）`, n.loc,
+        diamond ? `incompatible types: cannot infer type arguments for ${name}<>` : `no suitable constructor found for ${name}(${a})`);
+    }
+  }
 
   function checkCollectionCtor(n, name, argTypes) {
     if (argTypes.length === 0) return;
@@ -3753,6 +3816,7 @@ export function check(ast, classes) {
         if (name === 'ArrayList' && !classes.has(name)) {
           const e = typeArgs(n.genericType ?? '')[0];
           if (e) markType(n, 'elemType', e);
+          if (argTypes.length === 1) checkCopyElems(n, name, boundView(argTypes[0]));
           return diamondFromArg(n, argTypes, false) ?? n.genericType ?? 'ArrayList';
         }
         if (name === 'StringBuilder' && !classes.has(name)) return 'StringBuilder';
@@ -3764,6 +3828,7 @@ export function check(ast, classes) {
           const ta = typeArgs(n.genericType ?? '');
           if (ta[0]) markType(n, 'elemType', ta[0]);
           checkQueueCtor(n, name, argTypes);
+          if (argTypes.length === 1) checkCopyElems(n, name, boundView(argTypes[0]));
           const E = ta[0] ?? n.typeArgs?.[0] ?? null;
           checkFnArgs([E ? `Comparator<${E}>` : 'Comparator', E ? `Comparator<${E}>` : 'Comparator']);
           return diamondFromArg(n, argTypes, false) ?? n.genericType ?? name;
@@ -3776,6 +3841,7 @@ export function check(ast, classes) {
           const ta = typeArgs(n.genericType ?? '');
           if (ta.length) markType(n, 'typeArgs', ta);
           checkCollectionCtor(n, name, argTypes);
+          if (argTypes.length === 1) checkCopyElems(n, name, boundView(argTypes[0]));
           // new TreeMap<>(比べ方)・new TreeSet<>((a, b) -> b - a)（ADR-010）
           const K = ta[0] ?? n.typeArgs?.[0] ?? null;
           checkFnArgs([K ? `Comparator<${K}>` : 'Comparator']);
